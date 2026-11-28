@@ -78,8 +78,8 @@ function parseIcalFeed(icsString) {
 
   eventBlocks.forEach(block => {
     const uidMatch = block.match(/UID:(.+)/i);
-    const startMatch = block.match(/DTSTART(?:;VALUE=DATE)?:([0-9TZ]+)/i);
-    const endMatch = block.match(/DTEND(?:;VALUE=DATE)?:([0-9TZ]+)/i);
+    const startMatch = block.match(/DTSTART(?:;[^:\r\n]+)?:([0-9TZ]+)/i);
+    const endMatch = block.match(/DTEND(?:;[^:\r\n]+)?:([0-9TZ]+)/i);
     const summaryMatch = block.match(/SUMMARY:(.+)/i);
     const descMatch = block.match(/DESCRIPTION:(.+)/i);
 

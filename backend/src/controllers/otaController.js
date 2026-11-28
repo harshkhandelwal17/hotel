@@ -297,7 +297,9 @@ exports.handleInboundEmailWebhook = async (req, res, next) => {
       guest = await Guest.create({
         hostel: config.hostel,
         fullName: parsed.guestName || 'OTA Guest',
-        mobileNumber: parsed.guestPhone || '9999999999'
+        mobileNumber: parsed.guestPhone || '9999999999',
+        idProofType: 'Other',
+        idProofNumber: 'OTA-PENDING'
       });
     }
 
@@ -439,6 +441,177 @@ exports.testParseEmail = async (req, res, next) => {
   }
 };
 
+// Core engine to sync external iCal URLs for a hostel config
+const syncHostelExternalIcal = async (config) => {
+  if (!config || !config.enabled) return { syncedCount: 0, createdCount: 0, errors: [] };
+
+  const channelsToSync = (config.channels || []).filter(c => c.enabled && c.externalIcalUrl && c.externalIcalUrl.startsWith('http'));
+  if (channelsToSync.length === 0) {
+    return { syncedCount: 0, createdCount: 0, errors: [] };
+  }
+
+  let syncedCount = 0;
+  let createdCount = 0;
+  const syncErrors = [];
+
+  for (const ch of channelsToSync) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 12000);
+      const response = await fetch(ch.externalIcalUrl, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'HotelPMS-OTA-Sync/1.0' }
+      });
+      clearTimeout(timeoutId);
+
+      if (!response.ok) throw new Error(`HTTP ${response.status} from ${ch.name}`);
+      const icsText = await response.text();
+      const events = parseIcalFeed(icsText);
+
+      ch.lastSyncAt = new Date();
+      ch.syncStatus = 'active';
+      ch.lastError = '';
+      syncedCount += events.length;
+
+      // Import events into reservations
+      for (const ev of events) {
+        if (!ev.uid || ev.uid.startsWith('stay-') || ev.uid.includes('@hotelpms.com')) {
+          continue; // skip self-generated stays to prevent loop
+        }
+
+        const existingStay = await Stay.findOne({
+          hostel: config.hostel,
+          bookingNumber: ev.uid
+        });
+
+        if (existingStay) {
+          // If dates changed in external feed, update them
+          if (ev.startDate && ev.endDate) {
+            const hasChanged = existingStay.checkInDate.getTime() !== ev.startDate.getTime() ||
+                               existingStay.expectedCheckOutDate.getTime() !== ev.endDate.getTime();
+            if (hasChanged) {
+              existingStay.checkInDate = ev.startDate;
+              existingStay.expectedCheckOutDate = ev.endDate;
+              await existingStay.save();
+            }
+          }
+          continue;
+        }
+
+        // Ignore past events ending over 24h ago
+        if (ev.endDate && ev.endDate < new Date(Date.now() - 86400000)) {
+          continue;
+        }
+
+        if (!ev.startDate || !ev.endDate) continue;
+
+        // Parse guest name from summary
+        let rawSummary = (ev.summary || '').trim();
+        let guestName = rawSummary
+          .replace(/^(Reserved|Booking|Reservation):\s*/i, '')
+          .replace(/\s*\([^)]*\)$/, '')
+          .trim();
+
+        if (!guestName || guestName.length < 2) {
+          guestName = `${ch.name} Guest`;
+        }
+
+        let guest = await Guest.findOne({
+          hostel: config.hostel,
+          fullName: guestName
+        });
+
+        if (!guest) {
+          guest = await Guest.create({
+            hostel: config.hostel,
+            fullName: guestName,
+            mobileNumber: '9999999999',
+            idProofType: 'Other',
+            idProofNumber: 'OTA-ICAL'
+          });
+        }
+
+        // Room allocation: find available room with no conflicting stay
+        const allRooms = await Room.find({ hostel: config.hostel, status: { $ne: 'Inactive' } });
+        let targetRoom = null;
+        for (const rm of allRooms) {
+          const conflict = await Stay.findOne({
+            room: rm._id,
+            status: { $in: ['Upcoming', 'Active', 'Checkout Due', 'Overdue'] },
+            checkInDate: { $lt: ev.endDate },
+            expectedCheckOutDate: { $gt: ev.startDate }
+          });
+          if (!conflict) {
+            targetRoom = rm;
+            break;
+          }
+        }
+        if (!targetRoom && allRooms.length > 0) {
+          targetRoom = allRooms[0];
+        }
+
+        if (!targetRoom) continue;
+
+        const now = new Date();
+        const isToday = ev.startDate <= now && ev.endDate >= now;
+        const initialStatus = isToday ? 'Active' : 'Upcoming';
+
+        const stay = await Stay.create({
+          guest: guest._id,
+          hostel: config.hostel,
+          room: targetRoom._id,
+          occupants: 1,
+          checkInDate: ev.startDate,
+          expectedCheckOutDate: ev.endDate,
+          status: initialStatus,
+          durationOption: '24h',
+          totalAmount: targetRoom.price24h || 1000,
+          paidAmount: 0,
+          bookingSource: ch.name,
+          bookingNumber: ev.uid,
+          otaMetadata: {
+            summary: ev.summary,
+            description: ev.description,
+            syncType: 'iCal'
+          }
+        });
+
+        if (isToday) {
+          targetRoom.status = 'Occupied';
+          await targetRoom.save();
+        }
+
+        createdCount++;
+      }
+
+      config.logs.unshift({
+        source: ch.name,
+        action: 'ical_polled',
+        message: `Synced ${events.length} events (${createdCount} new bookings created) from ${ch.name}`,
+        status: 'success'
+      });
+    } catch (syncErr) {
+      ch.syncStatus = 'error';
+      ch.lastError = syncErr.message;
+      syncErrors.push(`${ch.name}: ${syncErr.message}`);
+
+      config.logs.unshift({
+        source: ch.name,
+        action: 'ical_error',
+        message: `Failed to poll ${ch.name}: ${syncErr.message}`,
+        status: 'error'
+      });
+    }
+  }
+
+  if (config.logs.length > 50) config.logs = config.logs.slice(0, 50);
+  await config.save();
+
+  return { syncedCount, createdCount, errors: syncErrors };
+};
+
+exports.syncHostelExternalIcal = syncHostelExternalIcal;
+
 // @desc    Poll external OTA iCal feeds to detect bookings placed on OTA
 // @route   POST /api/ota/sync-incoming
 // @access  Private
@@ -454,59 +627,12 @@ exports.syncIncomingIcal = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'OTA config not found' });
     }
 
-    const channelsToSync = (config.channels || []).filter(c => c.enabled && c.externalIcalUrl && c.externalIcalUrl.startsWith('http'));
-
-    if (channelsToSync.length === 0) {
-      return res.status(200).json({
-        success: true,
-        message: 'No external iCal URLs configured to sync yet.'
-      });
-    }
-
-    let syncedCount = 0;
-    const syncErrors = [];
-
-    for (const ch of channelsToSync) {
-      try {
-        const response = await fetch(ch.externalIcalUrl, {
-          headers: { 'User-Agent': 'HotelPMS-OTA-Sync/1.0' }
-        });
-        if (!response.ok) throw new Error(`HTTP ${response.status} from ${ch.name}`);
-        const icsText = await response.text();
-        const events = parseIcalFeed(icsText);
-
-        ch.lastSyncAt = new Date();
-        ch.syncStatus = 'active';
-        ch.lastError = '';
-        syncedCount += events.length;
-
-        config.logs.unshift({
-          source: ch.name,
-          action: 'ical_polled',
-          message: `Synced ${events.length} calendar events from ${ch.name}`,
-          status: 'success'
-        });
-      } catch (syncErr) {
-        ch.syncStatus = 'error';
-        ch.lastError = syncErr.message;
-        syncErrors.push(`${ch.name}: ${syncErr.message}`);
-
-        config.logs.unshift({
-          source: ch.name,
-          action: 'ical_error',
-          message: `Failed to poll ${ch.name}: ${syncErr.message}`,
-          status: 'error'
-        });
-      }
-    }
-
-    if (config.logs.length > 50) config.logs = config.logs.slice(0, 50);
-    await config.save();
+    const result = await syncHostelExternalIcal(config);
 
     res.status(200).json({
       success: true,
-      message: `Synced ${syncedCount} external calendar reservations.`,
-      errors: syncErrors
+      message: `Synced ${result.syncedCount} calendar events (${result.createdCount} new reservations booked).`,
+      errors: result.errors
     });
   } catch (error) {
     next(error);
