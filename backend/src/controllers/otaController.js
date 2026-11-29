@@ -452,17 +452,121 @@ exports.handleInboundEmailWebhook = async (req, res, next) => {
 // @access  Private
 exports.testParseEmail = async (req, res, next) => {
   try {
-    const { emailText, subject, sender } = req.body;
+    const { emailText, subject, sender, hostelId, createReservation } = req.body;
     if (!emailText) {
       return res.status(400).json({ success: false, message: 'emailText is required for testing' });
     }
 
     const parsed = parseBookingEmail(emailText, subject || '', sender || '');
 
+    let resolvedRoom = null;
+    let createdStay = null;
+
+    const targetHostelId = hostelId || (await resolveHostelId(req));
+    if (targetHostelId && mongoose.Types.ObjectId.isValid(targetHostelId)) {
+      const config = await OtaConfig.findOne({ hostel: targetHostelId });
+      const allRooms = await Room.find({ hostel: targetHostelId, status: { $ne: 'Inactive' } });
+
+      // Match room based on mapping
+      const mapping = (config?.roomMappings || []).find(m =>
+        m.otaCategoryName.toLowerCase() === (parsed.roomCategory || '').toLowerCase() ||
+        m.category.toLowerCase() === (parsed.roomCategory || '').toLowerCase()
+      );
+
+      if (mapping && mapping.assignedRooms && mapping.assignedRooms.length > 0) {
+        const assignedIds = mapping.assignedRooms.map(r => (r._id || r).toString());
+        resolvedRoom = allRooms.find(r => assignedIds.includes(r._id.toString()));
+      }
+
+      if (!resolvedRoom) {
+        resolvedRoom = allRooms.find(r => (r.category || '').toLowerCase() === (parsed.roomCategory || '').toLowerCase()) || allRooms[0];
+      }
+
+      // If user requested to actually create the test reservation in their PMS:
+      if (createReservation && resolvedRoom && config) {
+        let guest = await Guest.findOne({
+          hostel: targetHostelId,
+          fullName: parsed.guestName
+        });
+
+        if (!guest) {
+          guest = await Guest.create({
+            hostel: targetHostelId,
+            fullName: parsed.guestName || 'OTA Guest',
+            mobileNumber: parsed.guestPhone || '9999999999',
+            idProofType: 'Other',
+            idProofNumber: 'OTA-SIMULATOR'
+          });
+        }
+
+        const now = new Date();
+        const isToday = parsed.checkInDate.toDateString() === now.toDateString();
+        const initialStatus = isToday ? 'Active' : 'Upcoming';
+        const testBNum = `${parsed.bookingNumber}-SIM`;
+
+        // Check if stay exists
+        let stay = await Stay.findOne({ hostel: targetHostelId, bookingNumber: testBNum });
+        if (!stay) {
+          stay = await Stay.create({
+            guest: guest._id,
+            hostel: targetHostelId,
+            room: resolvedRoom._id,
+            occupants: 1,
+            checkInDate: parsed.checkInDate,
+            expectedCheckOutDate: parsed.checkOutDate,
+            status: initialStatus,
+            durationOption: '24h',
+            totalAmount: parsed.totalAmount || resolvedRoom.price24h || 1000,
+            paidAmount: parsed.paidAmount || 0,
+            bookingSource: parsed.channel,
+            bookingNumber: testBNum,
+            otaMetadata: {
+              paymentStatus: parsed.paymentStatus,
+              bookedCategory: parsed.roomCategory,
+              parsedAt: new Date(),
+              rawSnippet: parsed.rawSnippet,
+              isTestSimulation: true
+            }
+          });
+
+          if (isToday) {
+            resolvedRoom.status = 'Occupied';
+            await resolvedRoom.save();
+          }
+
+          config.logs.unshift({
+            source: `${parsed.channel} (Test)`,
+            action: 'test_simulation_booking',
+            bookingNumber: testBNum,
+            guestName: parsed.guestName,
+            message: `Test simulator booking created: Room ${resolvedRoom.roomNumber} for ₹${parsed.totalAmount}`,
+            status: 'success',
+            stay: stay._id
+          });
+          if (config.logs.length > 50) config.logs = config.logs.slice(0, 50);
+          await config.save();
+        }
+        createdStay = stay;
+      }
+    }
+
     res.status(200).json({
       success: true,
-      message: 'Email parsed successfully',
-      data: parsed
+      message: createdStay ? 'Test reservation created live in PMS!' : 'Email parsed successfully',
+      data: {
+        ...parsed,
+        resolvedRoom: resolvedRoom ? {
+          _id: resolvedRoom._id,
+          roomNumber: resolvedRoom.roomNumber,
+          category: resolvedRoom.category,
+          price24h: resolvedRoom.price24h
+        } : null,
+        createdStay: createdStay ? {
+          _id: createdStay._id,
+          status: createdStay.status,
+          bookingNumber: createdStay.bookingNumber
+        } : null
+      }
     });
   } catch (error) {
     next(error);

@@ -4,7 +4,8 @@ import axios from 'axios';
 import { 
   X, Globe, Calendar, Mail, CheckCircle2, Copy, RefreshCw, 
   ExternalLink, AlertTriangle, ShieldCheck, Play, ArrowRight, 
-  Layers, Check, Sparkles, MessageCircle, Info
+  Layers, Check, Sparkles, MessageCircle, Info, HelpCircle, 
+  Bed, Zap, Send, CheckSquare, Square
 } from 'lucide-react';
 import { useToast } from './ui/Toast';
 
@@ -103,15 +104,77 @@ const OtaSyncModal = ({ hostel, isOpen = true, onClose, embedded = false }) => {
 
   const handleAddMapping = () => {
     const defaultCat = otaData?.availableCategories?.[0] || 'Standard';
+    const matchingRoomIds = (otaData?.availableRooms || [])
+      .filter(r => (r.category || 'Standard').toLowerCase() === defaultCat.toLowerCase())
+      .map(r => r._id);
     const newMapping = {
       otaCategoryName: 'Deluxe Room',
       category: defaultCat,
-      assignedRooms: []
+      assignedRooms: matchingRoomIds
     };
     setConfig(prev => ({
       ...prev,
       roomMappings: [...(prev.roomMappings || []), newMapping]
     }));
+  };
+
+  const handleAutoGenerateMappings = () => {
+    const categories = otaData?.availableCategories || [];
+    const rooms = otaData?.availableRooms || [];
+
+    if (categories.length === 0) {
+      toast.error('No rooms or categories found in this hotel.');
+      return;
+    }
+
+    const newMappings = categories.map(cat => {
+      const matchingRoomIds = rooms
+        .filter(r => (r.category || 'Standard').toLowerCase() === cat.toLowerCase())
+        .map(r => r._id);
+      return {
+        otaCategoryName: `${cat} Room`,
+        category: cat,
+        assignedRooms: matchingRoomIds
+      };
+    });
+
+    setConfig(prev => ({
+      ...prev,
+      roomMappings: newMappings
+    }));
+    toast.success(`Generated ${newMappings.length} room category mappings!`);
+  };
+
+  const handleAddPresetMapping = (otaName, pmsCat) => {
+    const defaultCat = pmsCat || otaData?.availableCategories?.[0] || 'Standard';
+    const matchingRoomIds = (otaData?.availableRooms || [])
+      .filter(r => (r.category || 'Standard').toLowerCase() === defaultCat.toLowerCase())
+      .map(r => r._id);
+
+    const newMapping = {
+      otaCategoryName: otaName,
+      category: defaultCat,
+      assignedRooms: matchingRoomIds
+    };
+    setConfig(prev => ({
+      ...prev,
+      roomMappings: [...(prev.roomMappings || []), newMapping]
+    }));
+    toast.success(`Added preset: "${otaName}"`);
+  };
+
+  const handleToggleRoomInMapping = (mapIdx, roomId) => {
+    const updated = [...(config.roomMappings || [])];
+    const currentRooms = (updated[mapIdx].assignedRooms || []).map(r => (r._id || r).toString());
+    const targetIdStr = roomId.toString();
+
+    if (currentRooms.includes(targetIdStr)) {
+      updated[mapIdx].assignedRooms = currentRooms.filter(id => id !== targetIdStr);
+    } else {
+      updated[mapIdx].assignedRooms = [...currentRooms, roomId];
+    }
+
+    setConfig(prev => ({ ...prev, roomMappings: updated }));
   };
 
   const handleRemoveMapping = (idx) => {
@@ -152,7 +215,7 @@ const OtaSyncModal = ({ hostel, isOpen = true, onClose, embedded = false }) => {
     }
   };
 
-  const handleTestParse = async () => {
+  const handleTestParse = async (createLiveStay = false) => {
     if (!testEmailText.trim()) {
       toast.error('Please paste email text to test');
       return;
@@ -163,12 +226,19 @@ const OtaSyncModal = ({ hostel, isOpen = true, onClose, embedded = false }) => {
       const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
       const res = await axios.post(`${API}/api/ota/test-parse`, {
         emailText: testEmailText,
-        subject: 'Hotel Booking Confirmation'
+        subject: 'Hotel Booking Confirmation',
+        hostelId: hostel?._id,
+        createReservation: createLiveStay
       });
       setTestResult(res.data?.data);
-      toast.success('Email parsed successfully!');
+      if (createLiveStay) {
+        toast.success('🎉 Test reservation created live in your PMS!');
+        fetchOtaConfig();
+      } else {
+        toast.success('Email parsed successfully!');
+      }
     } catch (err) {
-      toast.error('Failed to parse email');
+      toast.error('Failed to parse email: ' + (err.response?.data?.message || err.message));
     } finally {
       setTesting(false);
     }
@@ -417,9 +487,56 @@ Payment: Payments by Booking.com (Prepaid)`);
           ) : activeTab === 'email' ? (
             /* ─── TAB 2: INBOUND EMAIL WEBHOOK ─── */
             <div className="space-y-6 animate-in fade-in duration-150">
-              <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 sm:p-5 space-y-3">
+              
+              {/* Question & Answer Clarity Box */}
+              <div className="bg-gradient-to-r from-emerald-950 via-slate-900 to-indigo-950 text-white rounded-2xl p-5 sm:p-6 shadow-md space-y-4 border border-emerald-500/20">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center text-emerald-300">
+                    <HelpCircle size={20} />
+                  </div>
+                  <div>
+                    <h3 className="text-sm sm:text-base font-black tracking-tight text-white">
+                      ईमेल कॉन्फ़िगरेशन कैसे काम करता है? (कौन सा ईमेल कहाँ डालना है?)
+                    </h3>
+                    <p className="text-xs text-emerald-200/80">
+                      Zero-Cost Instant Email Inbound Webhook — 100% पासवर्ड-फ्री और सेफ
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1">
+                  <div className="bg-white/10 backdrop-blur-xs border border-white/15 rounded-xl p-3.5 space-y-1.5">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+                      <span className="text-[11px] font-black uppercase tracking-wider text-amber-300">1. आपके होटल का ईमेल (Gmail)</span>
+                    </div>
+                    <p className="text-xs font-mono font-bold text-white break-all">
+                      {otaData?.hostel?.email || 'Aapka Registered Hotel Gmail'}
+                    </p>
+                    <p className="text-[11px] text-slate-300 leading-relaxed">
+                      यह वह ईमेल है जो आपके MakeMyTrip (IngoMMT) या Booking.com पोर्टल पर रजिस्टर्ड है, जहाँ नई बुकिंग्स के कन्फर्मेशन ईमेल आते हैं।
+                    </p>
+                  </div>
+
+                  <div className="bg-white/10 backdrop-blur-xs border border-white/15 rounded-xl p-3.5 space-y-1.5">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+                      <span className="text-[11px] font-black uppercase tracking-wider text-emerald-300">2. सॉफ्टवेयर का फॉरवर्डिंग ईमेल (Webhook)</span>
+                    </div>
+                    <p className="text-xs font-mono font-bold text-emerald-200 break-all">
+                      {otaData?.inboundForwardingEmail || 'ota-...@inbound.hotelpms.com'}
+                    </p>
+                    <p className="text-[11px] text-slate-300 leading-relaxed">
+                      यह आपके होटल का यूनिक वेबहुक है। जैसे ही MMT की ईमेल इस पर आएगी, सॉफ्टवेयर 2 सेकंड में गेस्ट का नाम, फोन व तारीखें पढ़कर कमरा बुक कर देगा।
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Dedicated Copy Box */}
+              <div className="bg-emerald-50/80 border border-emerald-200 rounded-2xl p-4 sm:p-5 space-y-3">
                 <div className="flex items-center justify-between flex-wrap gap-2">
-                  <span className="text-xs font-black uppercase tracking-wider text-emerald-900 flex items-center gap-1.5">
+                  <span className="text-xs font-black uppercase tracking-wider text-emerald-950 flex items-center gap-1.5">
                     <Mail size={16} className="text-emerald-700" />
                     Dedicated Booking Forwarding Email Address
                   </span>
@@ -440,13 +557,42 @@ Payment: Payments by Booking.com (Prepaid)`);
                     className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold shrink-0 flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer shadow-xs"
                   >
                     {copiedEmail ? <Check size={14} /> : <Copy size={14} />}
-                    {copiedEmail ? 'Copied!' : 'Copy Email'}
+                    {copiedEmail ? 'Copied!' : 'Copy Forwarding Email'}
                   </button>
                 </div>
+              </div>
 
-                <p className="text-[11px] text-emerald-950 font-medium">
-                  अपने होटल के Gmail में एक साधारण ऑटो-फॉरवर्ड फ़िल्टर सेट करें: <b>MakeMyTrip, Goibibo और Booking.com</b> से आने वाले कन्फर्मेशन ईमेल इस ईमेल पर ऑटो-फॉरवर्ड हो जाएँ। सॉफ्टवेयर अपने आप गेस्ट का नाम, फोन नंबर और तारीखें निकालकर कमरा बुक कर देगा!
-                </p>
+              {/* 3 Simple Setup Steps Card */}
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+                <h4 className="text-xs font-black uppercase tracking-wider text-slate-900 flex items-center gap-1.5">
+                  <Zap size={15} className="text-amber-500" /> 3 आसान स्टेप्स में ऑटोमेशन चालू करें (1-Minute Setup)
+                </h4>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+                    <span className="w-6 h-6 rounded-full bg-slate-900 text-white text-xs font-black flex items-center justify-center">1</span>
+                    <h5 className="text-xs font-bold text-slate-900">Forwarding Address Add करें</h5>
+                    <p className="text-[11px] text-slate-600 leading-relaxed">
+                      होटल के Gmail में जाएँ ➔ ऊपर <b>Settings (⚙️)</b> ➔ <b>See all settings</b> ➔ <b>Forwarding and POP/IMAP</b> टैब में जाकर ऊपर वाला Forwarding Email पेस्ट करें।
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+                    <span className="w-6 h-6 rounded-full bg-slate-900 text-white text-xs font-black flex items-center justify-center">2</span>
+                    <h5 className="text-xs font-bold text-slate-900">OTA Filter बनाएँ</h5>
+                    <p className="text-[11px] text-slate-600 leading-relaxed">
+                      Gmail सर्च बार में Filter (सर्च ऑप्शन) खोलें। <b>From:</b> में <code className="bg-white px-1 py-0.5 rounded text-indigo-700 font-bold">makemytrip OR booking.com</code> लिखकर <b>Create filter</b> पर क्लिक करें।
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+                    <span className="w-6 h-6 rounded-full bg-slate-900 text-white text-xs font-black flex items-center justify-center">3</span>
+                    <h5 className="text-xs font-bold text-slate-900">Forward It To टिक करें</h5>
+                    <p className="text-[11px] text-slate-600 leading-relaxed">
+                      <b>"Forward it to"</b> चेकबॉक्स पर टिक करके अपना वेबहुक ईमेल चुनें और फ़िल्टर सेव कर दें। अब MMT की हर बुकिंग तुरंत सॉफ्टवेयर में आ जाएगी!
+                    </p>
+                  </div>
+                </div>
               </div>
 
               {/* Automation Toggles */}
@@ -456,7 +602,7 @@ Payment: Payments by Booking.com (Prepaid)`);
                 </h4>
 
                 <div className="space-y-3 pt-1">
-                  <label className="flex items-center justify-between p-3 bg-white rounded-xl border border-slate-200 cursor-pointer">
+                  <label className="flex items-center justify-between p-3.5 bg-white rounded-xl border border-slate-200 cursor-pointer hover:border-slate-300 transition-colors">
                     <div className="flex items-center gap-3">
                       <div className="p-2 bg-emerald-50 text-emerald-700 rounded-lg">
                         <MessageCircle size={18} />
@@ -470,11 +616,11 @@ Payment: Payments by Booking.com (Prepaid)`);
                       type="checkbox"
                       checked={Boolean(config.autoWhatsAppWelcome)}
                       onChange={e => setConfig(prev => ({ ...prev, autoWhatsAppWelcome: e.target.checked }))}
-                      className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500"
+                      className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer"
                     />
                   </label>
 
-                  <label className="flex items-center justify-between p-3 bg-white rounded-xl border border-slate-200 cursor-pointer">
+                  <label className="flex items-center justify-between p-3.5 bg-white rounded-xl border border-slate-200 cursor-pointer hover:border-slate-300 transition-colors">
                     <div className="flex items-center gap-3">
                       <div className="p-2 bg-indigo-50 text-indigo-700 rounded-lg">
                         <Layers size={18} />
@@ -488,7 +634,7 @@ Payment: Payments by Booking.com (Prepaid)`);
                       type="checkbox"
                       checked={Boolean(config.autoAssignRooms)}
                       onChange={e => setConfig(prev => ({ ...prev, autoAssignRooms: e.target.checked }))}
-                      className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"
+                      className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
                     />
                   </label>
                 </div>
@@ -496,74 +642,181 @@ Payment: Payments by Booking.com (Prepaid)`);
             </div>
           ) : activeTab === 'mapping' ? (
             /* ─── TAB 3: ROOM CATEGORY MAPPING ─── */
-            <div className="space-y-4 animate-in fade-in duration-150">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className="text-xs font-black uppercase tracking-wider text-slate-700">
-                    Room Category & Inventory Pool Mapping
-                  </h4>
-                  <p className="text-xs text-slate-500">
-                    MakeMyTrip पर जिस नाम से कमरा बिकता है, उसे अपने सॉफ्टवेयर के कमरा नंबरों से लिंक करें।
-                  </p>
+            <div className="space-y-5 animate-in fade-in duration-150">
+              
+              {/* Header with Auto-Generate and Explanation */}
+              <div className="bg-indigo-50/70 border border-indigo-200/90 rounded-2xl p-4 sm:p-5 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h4 className="text-xs font-black uppercase tracking-wider text-indigo-950 flex items-center gap-1.5">
+                      <Layers size={16} className="text-indigo-600" />
+                      Room Category & Inventory Pool Mapping
+                    </h4>
+                    <p className="text-xs text-indigo-900/80 mt-0.5 font-medium">
+                      MakeMyTrip या Booking.com पर जो कमरा बिकता है, उसे अपने होटल के कमरा नंबरों से जोड़ें।
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={handleAutoGenerateMappings}
+                      className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all shadow-xs active:scale-95 cursor-pointer"
+                      title="Auto-scan hotel rooms and create mapping rows"
+                    >
+                      <Sparkles size={14} className="text-amber-300" />
+                      <span>Auto-Generate from My Rooms</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleAddMapping}
+                      className="px-3 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs font-bold rounded-xl flex items-center gap-1 transition-all shadow-xs cursor-pointer"
+                    >
+                      <span>+ Custom Row</span>
+                    </button>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleAddMapping}
-                  className="px-3.5 py-2 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all shadow-xs active:scale-95 cursor-pointer"
-                >
-                  Add Room Mapping
-                </button>
+
+                {/* Common Presets Bar */}
+                <div className="pt-2 border-t border-indigo-200/60 flex items-center gap-2 flex-wrap text-xs">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-800 shrink-0">
+                    Quick Presets:
+                  </span>
+                  {[
+                    { name: 'Deluxe AC Room', cat: 'Deluxe' },
+                    { name: 'Standard Room', cat: 'Standard' },
+                    { name: 'Executive Suite', cat: 'Executive' },
+                    { name: 'Super Deluxe AC', cat: 'Deluxe' }
+                  ].map(preset => (
+                    <button
+                      key={preset.name}
+                      type="button"
+                      onClick={() => handleAddPresetMapping(preset.name, preset.cat)}
+                      className="px-2 py-0.5 bg-white text-indigo-700 hover:bg-indigo-600 hover:text-white rounded-lg border border-indigo-200 text-[11px] font-bold transition-colors cursor-pointer"
+                    >
+                      + {preset.name}
+                    </button>
+                  ))}
+                </div>
               </div>
 
+              {/* Mapping Cards List */}
               {(!config.roomMappings || config.roomMappings.length === 0) ? (
-                <div className="p-8 bg-slate-50 border border-slate-200 rounded-2xl text-center space-y-2">
-                  <Layers size={28} className="mx-auto text-slate-400" />
-                  <p className="text-sm font-bold text-slate-700">No room mappings added yet</p>
-                  <p className="text-xs text-slate-500">Click "Add Room Mapping" to link MMT room names with your rooms.</p>
+                <div className="p-8 bg-slate-50 border border-slate-200 rounded-2xl text-center space-y-3">
+                  <Layers size={32} className="mx-auto text-slate-400" />
+                  <p className="text-sm font-bold text-slate-800">अभी कोई Room Mapping नहीं जुड़ी है</p>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+                    ऊपर <b>"Auto-Generate from My Rooms"</b> बटन पर क्लिक करें। सिस्टम आपके सभी कमरों और कैटेगरी (Deluxe, Standard आदि) को 1 सेकंड में अपने आप मैप कर देगा!
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleAutoGenerateMappings}
+                    className="px-4 py-2 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  >
+                    <Sparkles size={14} className="text-amber-300" />
+                    Auto-Generate Now
+                  </button>
                 </div>
               ) : (
-                <div className="space-y-3">
-                  {config.roomMappings.map((map, idx) => (
-                    <div key={idx} className="p-4 bg-slate-50 border border-slate-200 rounded-2xl grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
-                      <div className="sm:col-span-5">
-                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
-                          OTA Room Name (e.g. MMT Title)
-                        </label>
-                        <input
-                          type="text"
-                          value={map.otaCategoryName || ''}
-                          onChange={e => handleMappingChange(idx, 'otaCategoryName', e.target.value)}
-                          placeholder="e.g. Deluxe AC Room"
-                          className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-slate-900"
-                        />
-                      </div>
+                <div className="space-y-4">
+                  {config.roomMappings.map((map, idx) => {
+                    const assignedList = (map.assignedRooms || []).map(r => (r._id || r).toString());
+                    const allHostelRooms = otaData?.availableRooms || [];
 
-                      <div className="sm:col-span-4">
-                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
-                          PMS Category
-                        </label>
-                        <select
-                          value={map.category || 'Standard'}
-                          onChange={e => handleMappingChange(idx, 'category', e.target.value)}
-                          className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:border-slate-900"
-                        >
-                          {(otaData?.availableCategories || ['Standard', 'Deluxe', 'Executive', 'Suite']).map(cat => (
-                            <option key={cat} value={cat}>{cat}</option>
-                          ))}
-                        </select>
-                      </div>
+                    return (
+                      <div key={idx} className="p-4 sm:p-5 bg-white border border-slate-200 rounded-2xl shadow-xs space-y-3.5 hover:border-slate-300 transition-all">
+                        {/* Top row: Inputs */}
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                          <div className="sm:col-span-5">
+                            <label className="block text-[10px] font-black text-slate-600 uppercase mb-1">
+                              MakeMyTrip / OTA Room Name
+                            </label>
+                            <input
+                              type="text"
+                              value={map.otaCategoryName || ''}
+                              onChange={e => handleMappingChange(idx, 'otaCategoryName', e.target.value)}
+                              placeholder="e.g. Deluxe AC Room"
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-bold text-slate-900 outline-none focus:bg-white focus:border-indigo-600"
+                            />
+                          </div>
 
-                      <div className="sm:col-span-3 flex items-center justify-end pt-4 sm:pt-0">
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveMapping(idx)}
-                          className="px-3 py-2 text-xs font-bold text-red-600 hover:bg-red-50 rounded-xl border border-red-200 transition-colors cursor-pointer"
-                        >
-                          Remove
-                        </button>
+                          <div className="sm:col-span-4">
+                            <label className="block text-[10px] font-black text-slate-600 uppercase mb-1">
+                              PMS Hotel Category
+                            </label>
+                            <select
+                              value={map.category || 'Standard'}
+                              onChange={e => {
+                                const newCat = e.target.value;
+                                handleMappingChange(idx, 'category', newCat);
+                                const autoRooms = allHostelRooms.filter(r => (r.category || 'Standard').toLowerCase() === newCat.toLowerCase()).map(r => r._id);
+                                handleMappingChange(idx, 'assignedRooms', autoRooms);
+                              }}
+                              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-bold text-slate-900 outline-none focus:bg-white focus:border-indigo-600 cursor-pointer"
+                            >
+                              {(otaData?.availableCategories || ['Standard', 'Deluxe', 'Executive', 'Suite']).map(cat => (
+                                <option key={cat} value={cat}>{cat}</option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="sm:col-span-3 flex items-center justify-end">
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveMapping(idx)}
+                              className="px-3 py-2 text-xs font-bold text-rose-600 hover:bg-rose-50 rounded-xl border border-rose-200 transition-colors cursor-pointer"
+                            >
+                              Remove Row
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Bottom row: Interactive Room Badges */}
+                        <div className="pt-2.5 border-t border-slate-100 space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-bold text-slate-700 flex items-center gap-1.5">
+                              <Bed size={13} className="text-slate-500" />
+                              Assigned Rooms Pool: <strong className="text-indigo-600">{assignedList.length} Rooms Selected</strong>
+                            </span>
+                            <span className="text-slate-400 text-[10px]">
+                              (कमरा नंबर पर क्लिक करके Include / Exclude करें)
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {allHostelRooms.map(rm => {
+                              const isSelected = assignedList.includes(rm._id.toString());
+                              const isSameCat = (rm.category || 'Standard').toLowerCase() === (map.category || 'Standard').toLowerCase();
+
+                              return (
+                                <button
+                                  key={rm._id}
+                                  type="button"
+                                  onClick={() => handleToggleRoomInMapping(idx, rm._id)}
+                                  className={`px-2.5 py-1 rounded-lg text-xs font-black transition-all flex items-center gap-1 cursor-pointer ${
+                                    isSelected
+                                      ? 'bg-indigo-600 text-white shadow-xs scale-100'
+                                      : isSameCat
+                                      ? 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200'
+                                      : 'bg-slate-50 text-slate-400 hover:bg-slate-100 border border-dashed border-slate-200 opacity-60'
+                                  }`}
+                                  title={`${rm.roomNumber} (${rm.category || 'Standard'}) - ₹${rm.price24h || 1000}/night`}
+                                >
+                                  {isSelected ? <Check size={12} className="stroke-[3]" /> : null}
+                                  <span>Room {rm.roomNumber}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <p className="text-[10px] text-slate-500 pt-1">
+                            💡 जब भी MakeMyTrip पर <b>"{map.otaCategoryName || 'This Room'}"</b> बुक होगा, ऊपर चुने गए कमरों में से जो कमरा खाली होगा वह ऑटोमैटिक असाइन हो जाएगा।
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -578,7 +831,7 @@ Payment: Payments by Booking.com (Prepaid)`);
                       <Play size={15} className="text-indigo-600" /> Live Email Parser Simulator
                     </h4>
                     <p className="text-[11px] text-slate-500">
-                      Paste any MakeMyTrip or Booking.com email text below to see live extraction.
+                      नीचे MakeMyTrip या Booking.com का ईमेल टेक्स्ट पेस्ट करके टेस्ट करें कि सिस्टम सही डेटा निकाल रहा है।
                     </p>
                   </div>
 
@@ -608,58 +861,92 @@ Payment: Payments by Booking.com (Prepaid)`);
                   className="w-full bg-white border border-slate-200 rounded-xl p-3 text-xs font-mono text-slate-800 outline-none focus:border-slate-900"
                 ></textarea>
 
-                <div className="flex justify-end">
+                <div className="flex items-center justify-end gap-2 flex-wrap">
                   <button
                     type="button"
-                    onClick={handleTestParse}
+                    onClick={() => handleTestParse(false)}
                     disabled={testing}
-                    className="px-4 py-2 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer disabled:opacity-50"
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer disabled:opacity-50 border border-slate-200"
                   >
-                    <Play size={13} className="text-indigo-400" />
-                    {testing ? 'Parsing...' : 'Test Parse Email'}
+                    <Play size={13} className="text-indigo-600" />
+                    {testing ? 'Testing...' : 'Test Parse Only'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleTestParse(true)}
+                    disabled={testing}
+                    className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer disabled:opacity-50 shadow-xs"
+                    title="Creates an actual test reservation in your hotel so you can see it live on the dashboard!"
+                  >
+                    <Zap size={13} className="text-amber-300" />
+                    {testing ? 'Creating...' : '⚡ Simulate Real Live Booking in PMS'}
                   </button>
                 </div>
 
                 {/* Parsed Result Box */}
                 {testResult && (
-                  <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl space-y-2 animate-in fade-in">
-                    <p className="text-xs font-black text-emerald-900 uppercase tracking-wide flex items-center gap-1.5">
-                      <CheckCircle2 size={16} className="text-emerald-600" /> Extracted Booking Data:
-                    </p>
+                  <div className="p-4 sm:p-5 bg-emerald-50 border border-emerald-200 rounded-2xl space-y-3 animate-in fade-in">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <p className="text-xs font-black text-emerald-900 uppercase tracking-wide flex items-center gap-1.5">
+                        <CheckCircle2 size={16} className="text-emerald-600" /> Extracted Booking Data:
+                      </p>
+                      {testResult.createdStay && (
+                        <span className="px-2.5 py-0.5 bg-emerald-600 text-white rounded-full text-[10px] font-black uppercase tracking-wider">
+                          Live Stay Created in PMS!
+                        </span>
+                      )}
+                    </div>
+
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                      <div className="p-2 bg-white rounded-lg border border-emerald-100">
-                        <span className="text-[10px] text-slate-400 block uppercase">Channel</span>
+                      <div className="p-2.5 bg-white rounded-xl border border-emerald-100 shadow-2xs">
+                        <span className="text-[10px] text-slate-400 block uppercase font-bold">Channel</span>
                         <strong className="text-slate-900">{testResult.channel}</strong>
                       </div>
-                      <div className="p-2 bg-white rounded-lg border border-emerald-100">
-                        <span className="text-[10px] text-slate-400 block uppercase">Booking #</span>
+                      <div className="p-2.5 bg-white rounded-xl border border-emerald-100 shadow-2xs">
+                        <span className="text-[10px] text-slate-400 block uppercase font-bold">Booking #</span>
                         <strong className="font-mono text-slate-900">{testResult.bookingNumber}</strong>
                       </div>
-                      <div className="p-2 bg-white rounded-lg border border-emerald-100">
-                        <span className="text-[10px] text-slate-400 block uppercase">Guest Name</span>
+                      <div className="p-2.5 bg-white rounded-xl border border-emerald-100 shadow-2xs">
+                        <span className="text-[10px] text-slate-400 block uppercase font-bold">Guest Name</span>
                         <strong className="text-slate-900">{testResult.guestName}</strong>
                       </div>
-                      <div className="p-2 bg-white rounded-lg border border-emerald-100">
-                        <span className="text-[10px] text-slate-400 block uppercase">Mobile Number</span>
+                      <div className="p-2.5 bg-white rounded-xl border border-emerald-100 shadow-2xs">
+                        <span className="text-[10px] text-slate-400 block uppercase font-bold">Mobile Number</span>
                         <strong className="text-slate-900">{testResult.guestPhone || 'N/A'}</strong>
                       </div>
-                      <div className="p-2 bg-white rounded-lg border border-emerald-100">
-                        <span className="text-[10px] text-slate-400 block uppercase">Check-In</span>
+                      <div className="p-2.5 bg-white rounded-xl border border-emerald-100 shadow-2xs">
+                        <span className="text-[10px] text-slate-400 block uppercase font-bold">Check-In</span>
                         <strong className="text-slate-900">{testResult.checkInDate ? new Date(testResult.checkInDate).toLocaleDateString() : 'N/A'}</strong>
                       </div>
-                      <div className="p-2 bg-white rounded-lg border border-emerald-100">
-                        <span className="text-[10px] text-slate-400 block uppercase">Check-Out</span>
+                      <div className="p-2.5 bg-white rounded-xl border border-emerald-100 shadow-2xs">
+                        <span className="text-[10px] text-slate-400 block uppercase font-bold">Check-Out</span>
                         <strong className="text-slate-900">{testResult.checkOutDate ? new Date(testResult.checkOutDate).toLocaleDateString() : 'N/A'}</strong>
                       </div>
-                      <div className="p-2 bg-white rounded-lg border border-emerald-100">
-                        <span className="text-[10px] text-slate-400 block uppercase">Room Type</span>
+                      <div className="p-2.5 bg-white rounded-xl border border-emerald-100 shadow-2xs">
+                        <span className="text-[10px] text-slate-400 block uppercase font-bold">OTA Category</span>
                         <strong className="text-slate-900">{testResult.roomCategory}</strong>
                       </div>
-                      <div className="p-2 bg-white rounded-lg border border-emerald-100">
-                        <span className="text-[10px] text-slate-400 block uppercase">Total Amount</span>
+                      <div className="p-2.5 bg-white rounded-xl border border-emerald-100 shadow-2xs">
+                        <span className="text-[10px] text-slate-400 block uppercase font-bold">Total Amount</span>
                         <strong className="text-emerald-700">₹{testResult.totalAmount} ({testResult.paymentStatus})</strong>
                       </div>
                     </div>
+
+                    {testResult.resolvedRoom && (
+                      <div className="p-3 bg-white rounded-xl border border-emerald-300 flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-2">
+                          <Bed size={16} className="text-emerald-600" />
+                          <span className="text-xs font-bold text-slate-700">Mapped Room Allocated:</span>
+                          <span className="text-xs font-black text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-lg border border-emerald-200">
+                            Room {testResult.resolvedRoom.roomNumber} ({testResult.resolvedRoom.category})
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-slate-500 font-medium">
+                          Based on your room category mapping pool
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
