@@ -654,6 +654,14 @@ exports.toggleSalesPropertyFeature = async (req, res, next) => {
       hostel.laundryEnabled = !hostel.laundryEnabled;
     } else if (feature === 'digitalAadhaar') {
       hostel.digitalAadhaarEnabled = !hostel.digitalAadhaarEnabled;
+    } else if (feature === 'otaSync') {
+      hostel.otaSyncEnabled = !hostel.otaSyncEnabled;
+      const OtaConfig = require('../models/OtaConfig');
+      await OtaConfig.findOneAndUpdate(
+        { hostel: hostel._id },
+        { enabled: hostel.otaSyncEnabled },
+        { upsert: true }
+      );
     }
 
     await hostel.save();

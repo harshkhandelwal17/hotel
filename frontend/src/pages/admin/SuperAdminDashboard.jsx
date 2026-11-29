@@ -468,7 +468,7 @@ const SuperAdminDashboard = () => {
     try {
       const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
       const res = await axios.put(`${API}/api/superadmin/hostels/${hostelId}/toggle-ota-sync`);
-      setHostels(hostels.map(h => h._id === hostelId ? { ...h, otaSyncEnabled: res.data.data.otaSyncEnabled } : h));
+      setHostels(prev => prev.map(h => h._id === hostelId ? { ...h, otaSyncEnabled: res.data.data.otaSyncEnabled } : h));
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to toggle OTA Sync status');
     }
@@ -884,6 +884,8 @@ const SuperAdminDashboard = () => {
           onToggleDailyRegister={handleToggleDailyRegister}
           onToggleRestaurantPos={handleToggleRestaurantPos}
           onToggleDigitalAadhaar={handleToggleDigitalAadhaar}
+          onToggleOtaSync={handleToggleOtaSync}
+          onOpenOtaSync={setSelectedOtaHostel}
           onOpenCreateStaffForHotel={openCreateStaffForHotel}
           onOpenCreateOwner={() => {
             setNewOwnerForm({

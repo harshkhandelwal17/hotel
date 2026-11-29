@@ -1581,6 +1581,18 @@ Please let us know your available time today! 🙏`;
                               <span className="text-[10px]">{hotel.laundryEnabled !== false ? '✅' : '✕'}</span>
                             </button>
 
+                            <button
+                              onClick={() => handleToggleFeature(hotel._id, 'otaSync')}
+                              className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition-all flex items-center gap-1 border shrink-0 ${
+                                hotel.otaSyncEnabled 
+                                  ? 'bg-indigo-50 text-indigo-700 border-indigo-200' 
+                                  : 'bg-white text-gray-400 border-gray-200'
+                              }`}
+                            >
+                              <span>OTA Sync</span>
+                              <span className="text-[10px]">{hotel.otaSyncEnabled ? '✅' : '✕'}</span>
+                            </button>
+
                             {hotel.upiId && (
                               <span className="px-2.5 py-1 bg-gray-100 text-gray-700 rounded-lg text-[11px] font-bold flex items-center gap-1 shrink-0">
                                 <QrCode size={11} className="text-gray-500" />

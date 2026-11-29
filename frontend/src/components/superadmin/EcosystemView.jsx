@@ -3,7 +3,7 @@ import {
   Crown, Building, Users, Mail, Phone, LogIn, KeyRound, 
   Pencil, Plus, Lock, Unlock, Sparkles, MessageSquare, 
   Shirt, ShieldCheck, ArrowRight, ExternalLink, Calendar, CheckCircle2, AlertTriangle, Clock,
-  Network, Briefcase, BookOpen, UtensilsCrossed
+  Network, Briefcase, BookOpen, UtensilsCrossed, Globe
 } from 'lucide-react';
 
 const EcosystemView = ({ 
@@ -25,6 +25,8 @@ const EcosystemView = ({
   onToggleDailyRegister,
   onToggleRestaurantPos,
   onToggleDigitalAadhaar,
+  onToggleOtaSync,
+  onOpenOtaSync,
   onOpenCreateStaffForHotel,
   onOpenCreateOwner,
   onOpenRegisterProperty,
@@ -293,6 +295,19 @@ const EcosystemView = ({
                               </div>
 
                               <div className="flex items-center gap-1 shrink-0">
+                                {onOpenOtaSync && (
+                                  <button
+                                    onClick={() => onOpenOtaSync(h)}
+                                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                                      h.otaSyncEnabled 
+                                        ? 'text-indigo-600 bg-indigo-50 hover:bg-indigo-100' 
+                                        : 'text-slate-400 hover:text-slate-900 hover:bg-slate-100'
+                                    }`}
+                                    title="OTA Channel & Calendar Sync"
+                                  >
+                                    <Globe size={13} />
+                                  </button>
+                                )}
                                 <button
                                   onClick={() => onEditProperty(h)}
                                   className="p-1.5 text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
@@ -494,6 +509,30 @@ const EcosystemView = ({
                                 >
                                   <ShieldCheck size={11} />
                                   <span>UIDAI QR: {h.digitalAadhaarEnabled ? 'ON' : 'OFF'}</span>
+                                </button>
+                              )}
+
+                              {onToggleOtaSync && (
+                                <button
+                                  onClick={() => onToggleOtaSync(h._id)}
+                                  className={`px-2 py-1 rounded-lg font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                                    h.otaSyncEnabled ? 'bg-indigo-600 text-white shadow-xs' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                                  }`}
+                                  title="Toggle MakeMyTrip & OTA Channel Sync (Zero Cost)"
+                                >
+                                  <Globe size={11} />
+                                  <span>OTA: {h.otaSyncEnabled ? 'ON' : 'OFF'}</span>
+                                </button>
+                              )}
+
+                              {onOpenOtaSync && (
+                                <button
+                                  onClick={() => onOpenOtaSync(h)}
+                                  className="px-2 py-1 rounded-lg font-bold flex items-center gap-1 transition-all cursor-pointer bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 shadow-2xs"
+                                  title="Open OTA iCal & Channel Setup"
+                                >
+                                  <ExternalLink size={10} />
+                                  <span>OTA Setup</span>
                                 </button>
                               )}
                             </div>
