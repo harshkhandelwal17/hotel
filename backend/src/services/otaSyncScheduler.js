@@ -1,4 +1,5 @@
 const OtaConfig = require('../models/OtaConfig');
+const Hostel = require('../models/Hostel');
 const { syncHostelExternalIcal } = require('../controllers/otaController');
 
 let syncInterval = null;
@@ -8,7 +9,13 @@ let syncInterval = null;
  */
 const runScheduledSync = async () => {
   try {
-    const activeConfigs = await OtaConfig.find({ enabled: true });
+    const activeHostels = await Hostel.find({ otaSyncEnabled: true }).select('_id');
+    const activeHostelIds = activeHostels.map(h => h._id);
+
+    const activeConfigs = await OtaConfig.find({ 
+      hostel: { $in: activeHostelIds },
+      enabled: true 
+    });
     for (const config of activeConfigs) {
       const hasUrls = (config.channels || []).some(
         c => c.enabled && c.externalIcalUrl && c.externalIcalUrl.startsWith('http')

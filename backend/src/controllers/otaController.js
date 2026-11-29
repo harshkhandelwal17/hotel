@@ -49,6 +49,14 @@ exports.getOtaConfig = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Hostel not found' });
     }
 
+    if (!hostel.otaSyncEnabled && req.user.role !== 'superadmin') {
+      return res.status(403).json({
+        success: false,
+        isOtaDisabled: true,
+        message: 'OTA Channel Sync module has been disabled for this property by Super Admin. Please contact Super Admin to activate this module.'
+      });
+    }
+
     let config = await OtaConfig.findOne({ hostel: hostelId }).populate('roomMappings.assignedRooms', 'roomNumber category price24h');
     if (!config) {
       config = await OtaConfig.create({
@@ -108,6 +116,18 @@ exports.updateOtaConfig = async (req, res, next) => {
 
     if (!(await userCanAccessHostel(req.user, hostelId))) {
       return res.status(403).json({ success: false, message: 'Not authorized for this hostel' });
+    }
+
+    const hostel = await Hostel.findById(hostelId).select('name otaSyncEnabled');
+    if (!hostel) {
+      return res.status(404).json({ success: false, message: 'Hostel not found' });
+    }
+
+    if (!hostel.otaSyncEnabled && req.user.role !== 'superadmin') {
+      return res.status(403).json({
+        success: false,
+        message: 'Cannot update OTA settings: This module is disabled for your property by Super Admin.'
+      });
     }
 
     let config = await OtaConfig.findOne({ hostel: hostelId });
@@ -175,13 +195,13 @@ exports.exportIcalFeed = async (req, res, next) => {
       return res.status(403).send('Unauthorized iCal token');
     }
 
-    if (!config.enabled) {
-      return res.status(403).send('OTA sync is not active for this property');
-    }
-
-    const hostel = await Hostel.findById(hostelId).select('name');
+    const hostel = await Hostel.findById(hostelId).select('name otaSyncEnabled');
     if (!hostel) {
       return res.status(404).send('Property not found');
+    }
+
+    if (!hostel.otaSyncEnabled || !config.enabled) {
+      return res.status(403).send('OTA sync is not active for this property');
     }
 
     // Find all active/upcoming stays for this property
@@ -255,6 +275,14 @@ exports.handleInboundEmailWebhook = async (req, res, next) => {
       return res.status(200).json({
         success: false,
         message: 'No matching OTA configuration found for this inbound email.'
+      });
+    }
+
+    const hostel = await Hostel.findById(config.hostel).select('name otaSyncEnabled');
+    if (!hostel || !hostel.otaSyncEnabled || !config.enabled) {
+      return res.status(200).json({
+        success: false,
+        message: 'OTA sync is turned OFF by Super Admin for this property. Webhook ignored.'
       });
     }
 
@@ -444,6 +472,11 @@ exports.testParseEmail = async (req, res, next) => {
 // Core engine to sync external iCal URLs for a hostel config
 const syncHostelExternalIcal = async (config) => {
   if (!config || !config.enabled) return { syncedCount: 0, createdCount: 0, errors: [] };
+
+  const hostel = await Hostel.findById(config.hostel).select('otaSyncEnabled');
+  if (!hostel || !hostel.otaSyncEnabled) {
+    return { syncedCount: 0, createdCount: 0, errors: ['OTA sync disabled by Super Admin for this property'] };
+  }
 
   const channelsToSync = (config.channels || []).filter(c => c.enabled && c.externalIcalUrl && c.externalIcalUrl.startsWith('http'));
   if (channelsToSync.length === 0) {

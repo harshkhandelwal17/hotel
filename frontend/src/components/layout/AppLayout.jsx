@@ -495,6 +495,10 @@ const AppLayout = ({ children }) => {
       (user?.role === 'receptionist' ? Boolean(activeHostel?.restaurantPosEnabled) :
         (globalProperty !== 'all' ? Boolean(activeHostel?.restaurantPosEnabled) : hostels.some(h => h.restaurantPosEnabled)));
 
+    const isOtaSyncEnabledForUser = user?.role === 'superadmin' ||
+      (user?.role === 'receptionist' ? Boolean(activeHostel?.otaSyncEnabled) :
+        (globalProperty !== 'all' ? Boolean(activeHostel?.otaSyncEnabled) : hostels.some(h => h.otaSyncEnabled)));
+
     if (isRestaurantPosEnabledForUser) {
       serviceNavItems.push({
         id: 'restaurant',
@@ -552,6 +556,21 @@ const AppLayout = ({ children }) => {
       badge: 'Billing',
       badgeClass: 'bg-emerald-100 text-emerald-800 border border-emerald-200'
     });
+
+    if (isOtaSyncEnabledForUser) {
+      serviceNavItems.push({
+        id: 'ota_sync',
+        name: isHindi ? 'ओटीए सिंक (MMT/Booking)' : 'OTA Channel Sync',
+        desc: isHindi ? 'MakeMyTrip, Booking.com, Goibibo व iCal 2-Way सिंक' : 'MakeMyTrip, Booking.com & iCal 2-Way Sync',
+        path: '/ota-sync',
+        icon: Globe,
+        bg: 'bg-indigo-50',
+        border: 'border-indigo-100',
+        color: 'text-indigo-600',
+        badge: 'OTA',
+        badgeClass: 'bg-indigo-100 text-indigo-800 border border-indigo-200'
+      });
+    }
 
     navItems = [...coreNavItems, ...serviceNavItems];
 

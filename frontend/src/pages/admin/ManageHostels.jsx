@@ -183,14 +183,25 @@ const ManageProperties = () => {
                   <button onClick={() => handleEdit(property)} className="flex-1 py-2 text-xs font-bold text-gray-700 hover:text-black hover:bg-gray-100 transition-colors">
                     Edit Info
                   </button>
-                  <button 
-                    onClick={() => setSelectedOtaHostel(property)} 
-                    className="flex-1 py-2 text-xs font-bold text-indigo-700 hover:text-indigo-900 hover:bg-indigo-50 transition-colors border-l border-gray-100 flex items-center justify-center gap-1.5 cursor-pointer"
-                    title="Configure MakeMyTrip, Booking.com, Airbnb & iCal Sync"
-                  >
-                    <Globe size={13} className="text-indigo-600" />
-                    OTA Sync
-                  </button>
+                  {property.otaSyncEnabled || isSuperAdmin ? (
+                    <button 
+                      onClick={() => setSelectedOtaHostel(property)} 
+                      className="flex-1 py-2 text-xs font-bold text-indigo-700 hover:text-indigo-900 hover:bg-indigo-50 transition-colors border-l border-gray-100 flex items-center justify-center gap-1.5 cursor-pointer"
+                      title="Configure MakeMyTrip, Booking.com, Airbnb & iCal Sync"
+                    >
+                      <Globe size={13} className="text-indigo-600" />
+                      OTA Sync
+                    </button>
+                  ) : (
+                    <button 
+                      onClick={() => alert('OTA Channel Sync module has not been activated for this property by Super Admin. Please contact Super Admin to enable MakeMyTrip and Booking.com integration.')} 
+                      className="flex-1 py-2 text-xs font-bold text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors border-l border-gray-100 flex items-center justify-center gap-1.5 cursor-pointer opacity-70"
+                      title="OTA Sync is disabled by Super Admin"
+                    >
+                      <Globe size={13} className="text-gray-400" />
+                      OTA Off 🔒
+                    </button>
+                  )}
                   {isSuperAdmin && (
                     <button onClick={() => handleDelete(property._id)} className="flex-1 py-2 text-xs font-bold text-red-500 hover:text-red-700 hover:bg-red-50 transition-colors border-l border-gray-100">
                       Delete

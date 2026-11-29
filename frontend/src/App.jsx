@@ -25,6 +25,7 @@ const GuestDirectory = lazy(() => import('./pages/receptionist/GuestDirectory'))
 const Laundry = lazy(() => import('./pages/receptionist/Laundry'));
 const DailyRegister = lazy(() => import('./pages/receptionist/DailyRegister'));
 const RestaurantPos = lazy(() => import('./pages/receptionist/RestaurantPos'));
+const OtaSyncPage = lazy(() => import('./pages/admin/OtaSyncPage'));
 const SuperAdminDashboard = lazy(() => import('./pages/admin/SuperAdminDashboard'));
 const SalesDashboard = lazy(() => import('./pages/sales/SalesDashboard'));
 
@@ -72,6 +73,8 @@ function App() {
               <Route path="/daybook" element={<DailyRegister />} />
               <Route path="/pos" element={<RestaurantPos />} />
               <Route path="/restaurant" element={<RestaurantPos />} />
+              <Route path="/ota-sync" element={<OtaSyncPage />} />
+              <Route path="/ota" element={<OtaSyncPage />} />
             </Route>
           </Route>
 

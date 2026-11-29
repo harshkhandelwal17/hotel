@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { useToast } from './ui/Toast';
 
-const OtaSyncModal = ({ hostel, isOpen, onClose }) => {
+const OtaSyncModal = ({ hostel, isOpen = true, onClose, embedded = false }) => {
   const toast = useToast();
   const [activeTab, setActiveTab] = useState('ical'); // 'ical' | 'email' | 'mapping' | 'test'
   const [loading, setLoading] = useState(true);
@@ -36,15 +36,15 @@ const OtaSyncModal = ({ hostel, isOpen, onClose }) => {
 
   useEffect(() => {
     if (isOpen && hostel?._id) {
-      document.body.style.overflow = 'hidden';
+      if (!embedded) document.body.style.overflow = 'hidden';
       fetchOtaConfig();
     } else {
-      document.body.style.overflow = 'unset';
+      if (!embedded) document.body.style.overflow = 'unset';
     }
     return () => {
-      document.body.style.overflow = 'unset';
+      if (!embedded) document.body.style.overflow = 'unset';
     };
-  }, [isOpen, hostel?._id]);
+  }, [isOpen, hostel?._id, embedded]);
 
   const fetchOtaConfig = async () => {
     try {
@@ -200,60 +200,61 @@ Payment: Payments by Booking.com (Prepaid)`);
 
   if (!isOpen) return null;
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white w-full max-w-4xl max-h-[92vh] rounded-3xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
-        
-        {/* HEADER */}
-        <div className="bg-slate-900 text-white p-5 sm:p-6 flex items-start sm:items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-indigo-600/30 border border-indigo-400/40 flex items-center justify-center text-indigo-300">
-              <Globe size={22} />
+  const cardContent = (
+    <div className={`bg-white w-full ${embedded ? 'rounded-2xl border border-slate-200 shadow-sm' : 'max-w-4xl max-h-[92vh] rounded-3xl shadow-2xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-200'} flex flex-col`}>
+      
+      {/* HEADER */}
+      <div className={`bg-slate-900 text-white ${embedded ? 'p-4 sm:p-5 rounded-t-2xl' : 'p-5 sm:p-6'} flex items-start sm:items-center justify-between gap-4 shrink-0`}>
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-2xl bg-indigo-600/30 border border-indigo-400/40 flex items-center justify-center text-indigo-300">
+            <Globe size={22} />
+          </div>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-lg sm:text-xl font-black text-white tracking-tight">
+                OTA Channel & Calendar Sync
+              </h2>
+              <span className="px-2.5 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 rounded-full text-[10px] font-black uppercase">
+                Zero Cost (₹0/mo)
+              </span>
             </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-lg sm:text-xl font-black text-white tracking-tight">
-                  OTA Channel & Calendar Sync
-                </h2>
-                <span className="px-2.5 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 rounded-full text-[10px] font-black uppercase">
-                  Zero Cost (₹0/mo)
-                </span>
-              </div>
-              <p className="text-xs text-slate-300 mt-0.5 font-medium">
-                {hostel.name} &bull; MakeMyTrip, Booking.com, Goibibo, Agoda, Airbnb 2-Way Sync
-              </p>
-            </div>
+            <p className="text-xs text-slate-300 mt-0.5 font-medium">
+              {hostel?.name || 'Hotel'} &bull; MakeMyTrip, Booking.com, Goibibo, Agoda, Airbnb 2-Way Sync
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3">
+          {/* Master Toggle */}
+          <div className="flex items-center gap-2 bg-slate-800/80 px-3 py-1.5 rounded-xl border border-slate-700">
+            <span className="text-[11px] font-bold text-slate-300 uppercase">
+              {config.enabled ? 'Sync Active' : 'Sync Disabled'}
+            </span>
+            <label className="relative inline-flex items-center cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(config.enabled)}
+                onChange={e => {
+                  const newStatus = e.target.checked;
+                  setConfig(prev => ({ ...prev, enabled: newStatus }));
+                  handleSaveConfig({ ...config, enabled: newStatus, hostelId: hostel?._id });
+                }}
+                className="sr-only peer"
+              />
+              <div className="w-8 h-4 bg-slate-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-500"></div>
+            </label>
           </div>
 
-          <div className="flex items-center gap-3">
-            {/* Master Toggle */}
-            <div className="flex items-center gap-2 bg-slate-800/80 px-3 py-1.5 rounded-xl border border-slate-700">
-              <span className="text-[11px] font-bold text-slate-300 uppercase">
-                {config.enabled ? 'Sync Active' : 'Sync Disabled'}
-              </span>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={Boolean(config.enabled)}
-                  onChange={e => {
-                    const newStatus = e.target.checked;
-                    setConfig(prev => ({ ...prev, enabled: newStatus }));
-                    handleSaveConfig({ ...config, enabled: newStatus, hostelId: hostel._id });
-                  }}
-                  className="sr-only peer"
-                />
-                <div className="w-8 h-4 bg-slate-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-emerald-500"></div>
-              </label>
-            </div>
-
+          {!embedded && onClose && (
             <button
               onClick={onClose}
               className="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
             >
               <X size={18} />
             </button>
-          </div>
+          )}
         </div>
+      </div>
 
         {/* TABS */}
         <div className="flex border-b border-slate-200 bg-slate-50 px-4 sm:px-6 overflow-x-auto no-scrollbar gap-2 shrink-0">
@@ -723,6 +724,15 @@ Payment: Payments by Booking.com (Prepaid)`);
         </div>
 
       </div>
+  );
+
+  if (embedded) {
+    return cardContent;
+  }
+
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-200">
+      {cardContent}
     </div>,
     document.body
   );
