@@ -356,21 +356,24 @@ exports.createOrder = async (req, res, next) => {
       billedBy: req.user.id
     });
 
-    // 2. If charged to in-house room folio, link into stay.charges & increase totalAmount
-    if ((pStatus === 'Charged to Room' || pMethod === 'Room Folio') && stayId) {
+    // 2. If directly settled and charged to in-house room folio (NOT pending KOT), link into stay.charges & increase totalAmount
+    if (pStatus === 'Charged to Room' && stayId) {
       const stayDoc = await Stay.findById(stayId);
       if (stayDoc) {
-        const itemSummary = items.map(i => `${i.name} x${i.quantity}`).join(', ');
-        stayDoc.charges.push({
-          description: `Restaurant (${order.orderNumber}): ${itemSummary}`,
-          category: 'Food',
-          quantity: 1,
-          amount: finalTotal,
-          date: new Date(),
-          addedBy: req.user.id
-        });
-        stayDoc.totalAmount = Math.round(((Number(stayDoc.totalAmount) || 0) + finalTotal) * 100) / 100;
-        await stayDoc.save();
+        const alreadyCharged = stayDoc.charges.some(c => c.description?.includes(order.orderNumber));
+        if (!alreadyCharged) {
+          const itemSummary = items.map(i => `${i.name} x${i.quantity}`).join(', ');
+          stayDoc.charges.push({
+            description: `Restaurant (${order.orderNumber}): ${itemSummary}`,
+            category: 'Food',
+            quantity: 1,
+            amount: finalTotal,
+            date: new Date(),
+            addedBy: req.user.id
+          });
+          stayDoc.totalAmount = Math.round(((Number(stayDoc.totalAmount) || 0) + finalTotal) * 100) / 100;
+          await stayDoc.save();
+        }
       }
     }
 
@@ -380,27 +383,30 @@ exports.createOrder = async (req, res, next) => {
         const istToday = getTodayIST();
         let reg = await DailyRegister.findOne({ hostel: hostelId, date: istToday });
         if (reg) {
-          const nextSrNo = reg.entries.length > 0
-            ? Math.max(...reg.entries.map(e => e.srNo || 0)) + 1
-            : 1;
+          const alreadyLogged = reg.entries.some(e => e.bid === order.orderNumber);
+          if (!alreadyLogged) {
+            const nextSrNo = reg.entries.length > 0
+              ? Math.max(...reg.entries.map(e => e.srNo || 0)) + 1
+              : 1;
 
-          reg.entries.push({
-            srNo: nextSrNo,
-            roomNo: (tableOrRoom || 'CAFE').trim(),
-            bid: order.orderNumber,
-            guestName: `${(guestName || 'Walk-in Guest').trim()} (Food)`,
-            cashAmount: 0,
-            cardAmount: 0,
-            onlineAmount: 0,
-            foodCashAmount: finalTotal, // Exactly Food Cash column!
-            expenseTitle: '',
-            expenseAmount: 0,
-            paymentMode: 'Cash',
-            notes: `POS Bill: ${items.map(i => `${i.name} x${i.quantity}`).slice(0, 3).join(', ')}`,
-            source: 'restaurant_pos'
-          });
-          reg.lastUpdatedBy = req.user.id;
-          await reg.save();
+            reg.entries.push({
+              srNo: nextSrNo,
+              roomNo: (tableOrRoom || 'CAFE').trim(),
+              bid: order.orderNumber,
+              guestName: `${(guestName || 'Walk-in Guest').trim()} (Food)`,
+              cashAmount: 0,
+              cardAmount: 0,
+              onlineAmount: 0,
+              foodCashAmount: finalTotal, // Exactly Food Cash column!
+              expenseTitle: '',
+              expenseAmount: 0,
+              paymentMode: 'Cash',
+              notes: `POS Bill: ${items.map(i => `${i.name} x${i.quantity}`).slice(0, 3).join(', ')}`,
+              source: 'restaurant_pos'
+            });
+            reg.lastUpdatedBy = req.user.id;
+            await reg.save();
+          }
         }
       } catch (regErr) {
         console.warn('[RestaurantOrder] DailyRegister Food Cash sync warning:', regErr.message);
@@ -462,6 +468,10 @@ exports.settleOrder = async (req, res, next) => {
       order.igst = 0;
     }
 
+    const prevStatus = order.paymentStatus;
+    const prevMethod = order.paymentMethod;
+    const prevStay = order.stay;
+
     order.paymentMethod = pMethod;
     order.paymentStatus = pStatus;
 
@@ -477,21 +487,37 @@ exports.settleOrder = async (req, res, next) => {
 
     await order.save();
 
+    // If previously charged to a room stay, but now changing payment mode or stay, remove from previous stay
+    if (prevStatus === 'Charged to Room' && prevStay && (pStatus !== 'Charged to Room' || String(prevStay) !== String(order.stay))) {
+      const oldStayDoc = await Stay.findById(prevStay);
+      if (oldStayDoc) {
+        const initialCount = oldStayDoc.charges.length;
+        oldStayDoc.charges = oldStayDoc.charges.filter(c => !c.description?.includes(order.orderNumber));
+        if (oldStayDoc.charges.length !== initialCount) {
+          oldStayDoc.totalAmount = Math.max(0, Math.round(((Number(oldStayDoc.totalAmount) || 0) - order.totalAmount) * 100) / 100);
+          await oldStayDoc.save();
+        }
+      }
+    }
+
     // Link into Room Folio if charged to room
     if ((pStatus === 'Charged to Room' || pMethod === 'Room Folio') && order.stay) {
       const stayDoc = await Stay.findById(order.stay);
       if (stayDoc) {
-        const itemSummary = order.items.map(i => `${i.name} x${i.quantity}`).join(', ');
-        stayDoc.charges.push({
-          description: `Restaurant (${order.orderNumber}): ${itemSummary}`,
-          category: 'Food',
-          quantity: 1,
-          amount: order.totalAmount,
-          date: new Date(),
-          addedBy: req.user.id
-        });
-        stayDoc.totalAmount = Math.round(((Number(stayDoc.totalAmount) || 0) + order.totalAmount) * 100) / 100;
-        await stayDoc.save();
+        const alreadyCharged = stayDoc.charges.some(c => c.description?.includes(order.orderNumber));
+        if (!alreadyCharged) {
+          const itemSummary = order.items.map(i => `${i.name} x${i.quantity}`).join(', ');
+          stayDoc.charges.push({
+            description: `Restaurant (${order.orderNumber}): ${itemSummary}`,
+            category: 'Food',
+            quantity: 1,
+            amount: order.totalAmount,
+            date: new Date(),
+            addedBy: req.user.id
+          });
+          stayDoc.totalAmount = Math.round(((Number(stayDoc.totalAmount) || 0) + order.totalAmount) * 100) / 100;
+          await stayDoc.save();
+        }
       }
     }
 
@@ -501,27 +527,30 @@ exports.settleOrder = async (req, res, next) => {
         const istToday = getTodayIST();
         let reg = await DailyRegister.findOne({ hostel: order.hostel, date: istToday });
         if (reg) {
-          const nextSrNo = reg.entries.length > 0
-            ? Math.max(...reg.entries.map(e => e.srNo || 0)) + 1
-            : 1;
+          const alreadyLogged = reg.entries.some(e => e.bid === order.orderNumber);
+          if (!alreadyLogged) {
+            const nextSrNo = reg.entries.length > 0
+              ? Math.max(...reg.entries.map(e => e.srNo || 0)) + 1
+              : 1;
 
-          reg.entries.push({
-            srNo: nextSrNo,
-            roomNo: (order.tableOrRoom || 'CAFE').trim(),
-            bid: order.orderNumber,
-            guestName: `${(order.guestName || 'Walk-in Guest').trim()} (Food)`,
-            cashAmount: 0,
-            cardAmount: 0,
-            onlineAmount: 0,
-            foodCashAmount: order.totalAmount,
-            expenseTitle: '',
-            expenseAmount: 0,
-            paymentMode: 'Cash',
-            notes: `POS Bill: ${order.items.map(i => `${i.name} x${i.quantity}`).slice(0, 3).join(', ')}`,
-            source: 'restaurant_pos'
-          });
-          reg.lastUpdatedBy = req.user.id;
-          await reg.save();
+            reg.entries.push({
+              srNo: nextSrNo,
+              roomNo: (order.tableOrRoom || 'CAFE').trim(),
+              bid: order.orderNumber,
+              guestName: `${(order.guestName || 'Walk-in Guest').trim()} (Food)`,
+              cashAmount: 0,
+              cardAmount: 0,
+              onlineAmount: 0,
+              foodCashAmount: order.totalAmount,
+              expenseTitle: '',
+              expenseAmount: 0,
+              paymentMode: 'Cash',
+              notes: `POS Bill: ${order.items.map(i => `${i.name} x${i.quantity}`).slice(0, 3).join(', ')}`,
+              source: 'restaurant_pos'
+            });
+            reg.lastUpdatedBy = req.user.id;
+            await reg.save();
+          }
         }
       } catch (regErr) {
         console.warn('[RestaurantOrder] DailyRegister Food Cash sync warning:', regErr.message);
@@ -667,8 +696,38 @@ exports.cancelOrder = async (req, res, next) => {
 
     await assertHostelAccess(req.user, order.hostel, true);
 
+    const prevStatus = order.paymentStatus;
+    const prevMethod = order.paymentMethod;
     order.paymentStatus = 'Cancelled';
     await order.save();
+
+    // If it was charged to a room stay, remove the charge from stayDoc
+    if (prevStatus === 'Charged to Room' && order.stay) {
+      const stayDoc = await Stay.findById(order.stay);
+      if (stayDoc) {
+        const initialCount = stayDoc.charges.length;
+        stayDoc.charges = stayDoc.charges.filter(c => !c.description?.includes(order.orderNumber));
+        if (stayDoc.charges.length !== initialCount) {
+          stayDoc.totalAmount = Math.max(0, Math.round(((Number(stayDoc.totalAmount) || 0) - order.totalAmount) * 100) / 100);
+          await stayDoc.save();
+        }
+      }
+    }
+
+    // If it was paid in cash, remove from today's DailyRegister
+    if (prevStatus === 'Paid' && prevMethod === 'Cash' && order.totalAmount > 0) {
+      try {
+        const istToday = getTodayIST();
+        let reg = await DailyRegister.findOne({ hostel: order.hostel, date: istToday });
+        if (reg) {
+          reg.entries = reg.entries.filter(e => e.bid !== order.orderNumber);
+          reg.lastUpdatedBy = req.user.id;
+          await reg.save();
+        }
+      } catch (regErr) {
+        console.warn('[RestaurantOrder] DailyRegister cancel sync warning:', regErr.message);
+      }
+    }
 
     res.status(200).json({
       success: true,
