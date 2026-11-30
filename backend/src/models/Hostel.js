@@ -125,6 +125,11 @@ const hostelSchema = new mongoose.Schema({
     uppercase: true,
     default: ''
   },
+  fssaiNumber: {
+    type: String,
+    trim: true,
+    default: ''
+  },
   taxInclusive: {
     type: Boolean,
     default: true

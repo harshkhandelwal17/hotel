@@ -350,6 +350,8 @@ exports.createOrder = async (req, res, next) => {
       totalAmount: finalTotal,
       paymentStatus: pStatus,
       paymentMethod: pMethod,
+      kotPrinted: pStatus === 'Pending',
+      kotPrintedAt: pStatus === 'Pending' ? new Date() : undefined,
       notes: (notes || '').trim(),
       billedBy: req.user.id
     });
@@ -408,6 +410,211 @@ exports.createOrder = async (req, res, next) => {
     res.status(201).json({
       success: true,
       message: 'Bill created successfully',
+      data: order
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Settle an open / pending restaurant order
+// @route   PUT /api/restaurant/orders/:id/settle
+// @access  Private
+exports.settleOrder = async (req, res, next) => {
+  try {
+    const order = await RestaurantOrder.findById(req.params.id);
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Order not found' });
+    }
+
+    await assertHostelAccess(req.user, order.hostel, true);
+
+    const {
+      paymentMethod,
+      discount,
+      taxPercent,
+      stayId,
+      guestName,
+      guestPhone,
+      isB2B,
+      companyName,
+      gstin,
+      billingAddress
+    } = req.body;
+
+    const pMethod = paymentMethod || order.paymentMethod || 'Cash';
+    const pStatus = pMethod === 'Room Folio' ? 'Charged to Room' : 'Paid';
+
+    if (discount !== undefined) order.discount = Math.max(0, Number(discount) || 0);
+    if (taxPercent !== undefined) order.taxPercent = Math.max(0, Number(taxPercent) || 0);
+
+    const taxableAmount = Math.max(0, (order.subtotal || 0) - (order.discount || 0));
+    const rawTax = order.taxPercent > 0 ? Math.round((taxableAmount * (order.taxPercent / 100)) * 100) / 100 : 0;
+    order.taxAmount = rawTax;
+    order.totalAmount = Math.round(taxableAmount + rawTax);
+
+    if (rawTax > 0) {
+      order.cgst = Math.round((rawTax / 2) * 100) / 100;
+      order.sgst = Math.round((rawTax - order.cgst) * 100) / 100;
+    } else {
+      order.cgst = 0;
+      order.sgst = 0;
+      order.igst = 0;
+    }
+
+    order.paymentMethod = pMethod;
+    order.paymentStatus = pStatus;
+
+    if (stayId && mongoose.Types.ObjectId.isValid(stayId)) {
+      order.stay = stayId;
+    }
+    if (guestName) order.guestName = guestName.trim();
+    if (guestPhone) order.guestPhone = guestPhone.trim();
+    if (isB2B !== undefined) order.isB2B = Boolean(isB2B);
+    if (companyName) order.companyName = companyName.trim();
+    if (gstin) order.gstin = gstin.trim().toUpperCase();
+    if (billingAddress) order.billingAddress = billingAddress.trim();
+
+    await order.save();
+
+    // Link into Room Folio if charged to room
+    if ((pStatus === 'Charged to Room' || pMethod === 'Room Folio') && order.stay) {
+      const stayDoc = await Stay.findById(order.stay);
+      if (stayDoc) {
+        const itemSummary = order.items.map(i => `${i.name} x${i.quantity}`).join(', ');
+        stayDoc.charges.push({
+          description: `Restaurant (${order.orderNumber}): ${itemSummary}`,
+          category: 'Food',
+          quantity: 1,
+          amount: order.totalAmount,
+          date: new Date(),
+          addedBy: req.user.id
+        });
+        stayDoc.totalAmount = Math.round(((Number(stayDoc.totalAmount) || 0) + order.totalAmount) * 100) / 100;
+        await stayDoc.save();
+      }
+    }
+
+    // Sync to DailyRegister Food Cash if Cash
+    if (pStatus === 'Paid' && pMethod === 'Cash' && order.totalAmount > 0) {
+      try {
+        const istToday = getTodayIST();
+        let reg = await DailyRegister.findOne({ hostel: order.hostel, date: istToday });
+        if (reg) {
+          const nextSrNo = reg.entries.length > 0
+            ? Math.max(...reg.entries.map(e => e.srNo || 0)) + 1
+            : 1;
+
+          reg.entries.push({
+            srNo: nextSrNo,
+            roomNo: (order.tableOrRoom || 'CAFE').trim(),
+            bid: order.orderNumber,
+            guestName: `${(order.guestName || 'Walk-in Guest').trim()} (Food)`,
+            cashAmount: 0,
+            cardAmount: 0,
+            onlineAmount: 0,
+            foodCashAmount: order.totalAmount,
+            expenseTitle: '',
+            expenseAmount: 0,
+            paymentMode: 'Cash',
+            notes: `POS Bill: ${order.items.map(i => `${i.name} x${i.quantity}`).slice(0, 3).join(', ')}`,
+            source: 'restaurant_pos'
+          });
+          reg.lastUpdatedBy = req.user.id;
+          await reg.save();
+        }
+      } catch (regErr) {
+        console.warn('[RestaurantOrder] DailyRegister Food Cash sync warning:', regErr.message);
+      }
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'Order settled successfully',
+      data: order
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Add additional items to an open order (Incremental KOT)
+// @route   PUT /api/restaurant/orders/:id/items
+// @access  Private
+exports.addItemsToOrder = async (req, res, next) => {
+  try {
+    const order = await RestaurantOrder.findById(req.params.id);
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Order not found' });
+    }
+
+    if (order.paymentStatus !== 'Pending') {
+      return res.status(400).json({ success: false, message: 'Cannot add items to an already settled or cancelled order' });
+    }
+
+    await assertHostelAccess(req.user, order.hostel, true);
+
+    const { items } = req.body;
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ success: false, message: 'At least one item is required' });
+    }
+
+    for (const i of items) {
+      const price = Number(i.price) || 0;
+      const quantity = Math.max(1, Number(i.quantity) || 1);
+      order.items.push({
+        menuItem: i.menuItem || null,
+        name: i.name,
+        price,
+        quantity,
+        total: price * quantity,
+        notes: (i.notes || '').trim()
+      });
+    }
+
+    // Recalculate subtotal
+    order.subtotal = order.items.reduce((s, it) => s + (it.price * it.quantity), 0);
+    const taxableAmount = Math.max(0, order.subtotal - (order.discount || 0));
+    const rawTax = order.taxPercent > 0 ? Math.round((taxableAmount * (order.taxPercent / 100)) * 100) / 100 : 0;
+    order.taxAmount = rawTax;
+    order.totalAmount = Math.round(taxableAmount + rawTax);
+
+    if (rawTax > 0) {
+      order.cgst = Math.round((rawTax / 2) * 100) / 100;
+      order.sgst = Math.round((rawTax - order.cgst) * 100) / 100;
+    }
+
+    order.kotPrintedAt = new Date();
+    await order.save();
+
+    res.status(200).json({
+      success: true,
+      message: 'Items added to order successfully',
+      data: order
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Cancel order
+// @route   PUT /api/restaurant/orders/:id/cancel
+// @access  Private
+exports.cancelOrder = async (req, res, next) => {
+  try {
+    const order = await RestaurantOrder.findById(req.params.id);
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Order not found' });
+    }
+
+    await assertHostelAccess(req.user, order.hostel, true);
+
+    order.paymentStatus = 'Cancelled';
+    await order.save();
+
+    res.status(200).json({
+      success: true,
+      message: 'Order cancelled successfully',
       data: order
     });
   } catch (err) {

@@ -5,8 +5,10 @@ import {
   CreditCard, Wallet, Smartphone, Building, RefreshCw, CheckCircle2, 
   X, Edit3, ArrowRight, Clock, Coffee, ShieldCheck, Flame, Leaf, Receipt,
   FileText, Building2, Hash, Tag, Check, ChevronDown, ChevronUp, Sparkles,
-  ChefHat, Share2, MessageSquare
+  ChefHat, Share2, MessageSquare, AlertCircle, QrCode, SlidersHorizontal,
+  Layers, CheckSquare, CornerDownLeft
 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { useToast } from '../../components/ui/Toast';
@@ -32,12 +34,27 @@ const CATEGORIES = [
   'Other'
 ];
 
+const STANDARD_TABLES = [
+  'Table 1', 'Table 2', 'Table 3', 'Table 4', 
+  'Table 5', 'Table 6', 'Table 7', 'Table 8', 
+  'Table 9', 'Table 10', 'Table 11', 'Table 12'
+];
+
+const QUICK_INSTRUCTIONS = [
+  'Less Spicy',
+  'No Onion Garlic',
+  'Jain Preparation',
+  'Extra Butter',
+  'Crispy',
+  'Pack Separately'
+];
+
 export default function RestaurantPos() {
   const { user } = useAuth();
   const { isHindi } = useLanguage();
   const toast = useToast();
 
-  const [activeTab, setActiveTab] = useState('pos'); // 'pos' | 'history' | 'menu'
+  const [activeTab, setActiveTab] = useState('pos'); // 'pos' | 'tables' | 'history' | 'menu'
   const [hostels, setHostels] = useState([]);
   const [selectedHostel, setSelectedHostel] = useState('');
   
@@ -53,7 +70,8 @@ export default function RestaurantPos() {
 
   // POS Cart State
   const [cart, setCart] = useState([]);
-  const [orderType, setOrderType] = useState('Room Service'); // 'Room Service' | 'Quick Counter' | 'Dine-In'
+  const [orderType, setOrderType] = useState('Room Service'); // 'Room Service' | 'Dine-In' | 'Quick Counter'
+  const [selectedTable, setSelectedTable] = useState('Table 1');
   const [selectedStayId, setSelectedStayId] = useState('');
   const [customTableOrRoom, setCustomTableOrRoom] = useState('');
   const [guestName, setGuestName] = useState('');
@@ -66,7 +84,10 @@ export default function RestaurantPos() {
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
   const [vegOnlyFilter, setVegOnlyFilter] = useState(false);
   const [editingNoteItemId, setEditingNoteItemId] = useState(null);
-  const [preferredPrintFormat, setPreferredPrintFormat] = useState('80mm'); // '80mm' | 'a4'
+  const [preferredPrintFormat, setPreferredPrintFormat] = useState('80mm'); // '80mm' | '58mm' | 'a4'
+
+  // Active Running Order being edited (if editing an existing KOT/table order)
+  const [activeRunningOrderId, setActiveRunningOrderId] = useState(null);
 
   // Corporate & B2B GST Billing
   const [isB2B, setIsB2B] = useState(false);
@@ -89,6 +110,8 @@ export default function RestaurantPos() {
   const [showUpiModal, setShowUpiModal] = useState(false);
   const [pendingOrderPayload, setPendingOrderPayload] = useState(null);
   const [completedOrder, setCompletedOrder] = useState(null);
+  const [showFssaiModal, setShowFssaiModal] = useState(false);
+  const [tempFssai, setTempFssai] = useState('');
 
   // Orders History
   const [orders, setOrders] = useState([]);
@@ -174,27 +197,45 @@ export default function RestaurantPos() {
     }
   }, [activeHostelId, activeTab]);
 
+  // Active Running Orders (Open KOTs / Unpaid Table & Room Orders)
+  const openRunningOrders = useMemo(() => {
+    return orders.filter(o => o.paymentStatus === 'Pending');
+  }, [orders]);
+
+  // Map of Running Orders by Target (e.g. "Table 1" -> order)
+  const runningOrdersByTarget = useMemo(() => {
+    const map = {};
+    openRunningOrders.forEach(o => {
+      const key = (o.tableOrRoom || '').trim().toLowerCase();
+      if (key) map[key] = o;
+    });
+    return map;
+  }, [openRunningOrders]);
+
   // Today's Live Sales & POS Stats
   const todayStats = useMemo(() => {
     const today = new Date().toISOString().slice(0, 10);
     const todayOrders = orders.filter(o => {
       const d = o.createdAt ? new Date(o.createdAt).toISOString().slice(0, 10) : '';
-      return d === today;
+      return d === today && o.paymentStatus !== 'Cancelled';
     });
 
-    const totalSales = todayOrders.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
-    const cashSales = todayOrders.filter(o => o.paymentMethod === 'Cash').reduce((sum, o) => sum + (o.totalAmount || 0), 0);
-    const upiSales = todayOrders.filter(o => o.paymentMethod === 'UPI').reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+    const totalSales = todayOrders.filter(o => o.paymentStatus !== 'Pending').reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+    const cashSales = todayOrders.filter(o => o.paymentMethod === 'Cash' && o.paymentStatus === 'Paid').reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+    const upiSales = todayOrders.filter(o => o.paymentMethod === 'UPI' && o.paymentStatus === 'Paid').reduce((sum, o) => sum + (o.totalAmount || 0), 0);
     const roomSales = todayOrders.filter(o => o.paymentMethod === 'Room Folio' || o.paymentStatus === 'Charged to Room').reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+    const pendingSales = todayOrders.filter(o => o.paymentStatus === 'Pending').reduce((sum, o) => sum + (o.totalAmount || 0), 0);
 
     return {
       count: todayOrders.length,
       totalSales,
       cashSales,
       upiSales,
-      roomSales
+      roomSales,
+      pendingCount: openRunningOrders.length,
+      pendingSales
     };
-  }, [orders]);
+  }, [orders, openRunningOrders]);
 
   // Handle Room Selection
   const handleSelectRoom = (stayId) => {
@@ -203,16 +244,71 @@ export default function RestaurantPos() {
       setCustomTableOrRoom('');
       setGuestName('');
       setGuestPhone('');
+      setActiveRunningOrderId(null);
       return;
     }
     const found = activeStays.find(s => s._id === stayId);
     if (found) {
       const rNum = found.room?.roomNumber || 'Room';
-      setCustomTableOrRoom(`Room ${rNum}`);
+      const targetStr = `Room ${rNum}`;
+      setCustomTableOrRoom(targetStr);
       setGuestName(found.guest?.fullName || 'In-House Guest');
       setGuestPhone(found.guest?.mobileNumber || '');
       setPaymentMethod('Room Folio');
+
+      // Check if this room already has an open running order
+      const existing = runningOrdersByTarget[targetStr.toLowerCase()];
+      if (existing) {
+        setActiveRunningOrderId(existing._id);
+        toast({ message: `${targetStr} ${isHindi ? 'का रनिंग ऑर्डर पहले से खुला है' : 'has an open running order'}`, type: 'info' });
+      } else {
+        setActiveRunningOrderId(null);
+      }
     }
+  };
+
+  // Handle Table Selection
+  const handleSelectTable = (tblName) => {
+    setSelectedTable(tblName);
+    setCustomTableOrRoom(tblName);
+    const existing = runningOrdersByTarget[tblName.toLowerCase()];
+    if (existing) {
+      setActiveRunningOrderId(existing._id);
+      toast({ message: `${tblName} ${isHindi ? 'का रनिंग ऑर्डर सक्रिय है' : 'has an active running order'}`, type: 'info' });
+    } else {
+      setActiveRunningOrderId(null);
+    }
+  };
+
+  // Load an existing running order into cart to add items or settle
+  const handleResumeRunningOrder = (runningOrder) => {
+    setActiveRunningOrderId(runningOrder._id);
+    setOrderType(runningOrder.orderType || 'Dine-In');
+    setCustomTableOrRoom(runningOrder.tableOrRoom || '');
+    if (runningOrder.orderType === 'Dine-In') {
+      setSelectedTable(runningOrder.tableOrRoom || 'Table 1');
+    }
+    if (runningOrder.stay) {
+      setSelectedStayId(typeof runningOrder.stay === 'object' ? runningOrder.stay._id : runningOrder.stay);
+    }
+    setGuestName(runningOrder.guestName || '');
+    setGuestPhone(runningOrder.guestPhone || '');
+    setPaymentMethod(runningOrder.paymentMethod || 'Cash');
+    setTaxPercent(runningOrder.taxPercent !== undefined ? runningOrder.taxPercent : 5);
+    setDiscountAmount(runningOrder.discount ? String(runningOrder.discount) : '');
+    setOrderNotes(runningOrder.notes || '');
+
+    // Load items into cart
+    setCart(runningOrder.items.map(it => ({
+      _id: it.menuItem || it._id || Math.random().toString(),
+      name: it.name,
+      price: it.price,
+      quantity: it.quantity,
+      notes: it.notes || ''
+    })));
+
+    setActiveTab('pos');
+    toast({ message: isHindi ? `ऑर्डर ${runningOrder.orderNumber} कार्ट में लोड हुआ` : `Order ${runningOrder.orderNumber} loaded into cart`, type: 'success' });
   };
 
   // Cart Calculations
@@ -273,9 +369,10 @@ export default function RestaurantPos() {
     setCompanyName('');
     setGstin('');
     setBillingAddress('');
+    setActiveRunningOrderId(null);
   };
 
-  // ⌨️ FAST DISH CODE / SHORTCUT KEYBOARD SEARCH
+  // ⌨️ FAST DISH CODE / KEYBOARD SEARCH
   const handleSearchKeyDown = (e) => {
     if (e.key === 'Enter' && searchQuery.trim()) {
       const q = searchQuery.trim().toUpperCase();
@@ -294,7 +391,80 @@ export default function RestaurantPos() {
     }
   };
 
-  // Submit Fast Order
+  // Resolve Effective Target
+  const effectiveTarget = useMemo(() => {
+    if (orderType === 'Dine-In') return selectedTable || 'Table 1';
+    if (orderType === 'Room Service') {
+      if (selectedStayId) {
+        const found = activeStays.find(s => s._id === selectedStayId);
+        return `Room ${found?.room?.roomNumber || 'Room'}`;
+      }
+      return customTableOrRoom || 'Room Service';
+    }
+    return customTableOrRoom || 'Quick Counter';
+  }, [orderType, selectedTable, selectedStayId, customTableOrRoom, activeStays]);
+
+  // 🍳 1. PETPOOJA ACTION: SEND KOT TO KITCHEN (Saves as Pending Running Order & Prints KOT)
+  const handleSendKitchenKot = async () => {
+    if (cart.length === 0) {
+      toast({ message: isHindi ? 'कृपया कम से कम एक आइटम जोड़ें' : 'Please add at least one item to order', type: 'warning' });
+      return;
+    }
+
+    setIsSubmittingOrder(true);
+    try {
+      const payload = {
+        hostel: activeHostelId,
+        orderType,
+        tableOrRoom: effectiveTarget,
+        stayId: selectedStayId || null,
+        guestName: guestName.trim() || (selectedStayId ? 'In-House Guest' : 'Dine-In Guest'),
+        guestPhone: guestPhone.trim(),
+        items: cart.map(i => ({
+          menuItem: i._id,
+          name: i.name,
+          price: i.price,
+          quantity: i.quantity,
+          total: i.price * i.quantity,
+          notes: (i.notes || '').trim()
+        })),
+        subtotal: cartSubtotal,
+        discount,
+        taxPercent,
+        taxAmount,
+        totalAmount: grandTotal,
+        paymentStatus: 'Pending', // Running Order in Kitchen
+        paymentMethod,
+        notes: orderNotes.trim()
+      };
+
+      let orderResult;
+      if (activeRunningOrderId) {
+        // If updating an already open running order
+        const res = await axios.put(`${API}/api/restaurant/orders/${activeRunningOrderId}/items`, {
+          items: payload.items
+        });
+        orderResult = res.data?.data;
+      } else {
+        const res = await axios.post(`${API}/api/restaurant/orders`, payload);
+        orderResult = res.data?.data;
+      }
+
+      // Trigger instant Kitchen KOT print!
+      printKitchenKOT(orderResult, currentHostelDoc, preferredPrintFormat);
+      toast({ message: isHindi ? '🍳 KOT किचन में भेजा गया एवं प्रिंट हुआ!' : '🍳 KOT sent to kitchen & printed!', type: 'success' });
+
+      // Refresh orders
+      fetchOrders(activeHostelId);
+      clearCart();
+    } catch (err) {
+      toast({ message: (isHindi ? 'KOT भेजने में त्रुटि: ' : 'Failed to send KOT: ') + (err.response?.data?.message || err.message), type: 'error' });
+    } finally {
+      setIsSubmittingOrder(false);
+    }
+  };
+
+  // ⚡ 2. PETPOOJA ACTION: SETTLE & FINAL BILL (Marks Paid/Charged to Room & Prints Thermal Slip)
   const handleProcessOrder = async (overrideMethod = null) => {
     if (cart.length === 0) {
       toast({ message: isHindi ? 'कृपया कम से कम एक आइटम जोड़ें' : 'Please add at least one item to cart', type: 'warning' });
@@ -304,7 +474,7 @@ export default function RestaurantPos() {
     const effectiveMethod = overrideMethod || paymentMethod;
 
     if (effectiveMethod === 'Room Folio' && !selectedStayId) {
-      toast({ message: isHindi ? 'कृपया कमरा नंबर चुनें' : 'Please select a room for Room Service', type: 'warning' });
+      toast({ message: isHindi ? 'कृपया कमरा नंबर चुनें' : 'Please select an in-house room for Room Folio', type: 'warning' });
       return;
     }
 
@@ -316,7 +486,7 @@ export default function RestaurantPos() {
     const payload = {
       hostel: activeHostelId,
       orderType,
-      tableOrRoom: customTableOrRoom || (orderType === 'Quick Counter' ? 'Counter' : 'Dine-In'),
+      tableOrRoom: effectiveTarget,
       stayId: selectedStayId || null,
       guestName: (isB2B && companyName ? companyName : guestName.trim()) || (selectedStayId ? 'In-House Guest' : 'Walk-in Guest'),
       guestPhone: guestPhone.trim(),
@@ -352,22 +522,41 @@ export default function RestaurantPos() {
 
     setIsSubmittingOrder(true);
     try {
-      const res = await axios.post(`${API}/api/restaurant/orders`, payload);
-      if (res.data?.success) {
-        const createdOrder = res.data.data;
-        // Open the on-screen bill success & print modal!
-        setCompletedOrder(createdOrder);
-        toast({ message: isHindi ? 'बिल सफलतापूर्वक जनरेट हुआ!' : 'Bill created successfully!', type: 'success' });
-
-        // Reset cart
-        clearCart();
-        fetchOrders(activeHostelId);
-        if (orderType !== 'Room Service') {
-          setGuestName('');
-          setGuestPhone('');
-          setCustomTableOrRoom('');
-        }
+      let createdOrder;
+      if (activeRunningOrderId) {
+        // Settle the existing pending order
+        const res = await axios.put(`${API}/api/restaurant/orders/${activeRunningOrderId}/settle`, {
+          paymentMethod: effectiveMethod,
+          discount,
+          taxPercent,
+          stayId: selectedStayId || null,
+          guestName: payload.guestName,
+          guestPhone: payload.guestPhone,
+          isB2B,
+          companyName,
+          gstin,
+          billingAddress
+        });
+        createdOrder = res.data?.data;
+      } else {
+        const res = await axios.post(`${API}/api/restaurant/orders`, payload);
+        createdOrder = res.data?.data;
       }
+
+      // Auto-trigger professional thermal slip print!
+      if (preferredPrintFormat === '80mm' || preferredPrintFormat === '58mm') {
+        printRestaurantReceipt(createdOrder, currentHostelDoc, preferredPrintFormat);
+      } else {
+        printRestaurantGstInvoice(createdOrder, currentHostelDoc);
+      }
+
+      // Open the on-screen bill success & print preview modal
+      setCompletedOrder(createdOrder);
+      toast({ message: isHindi ? '⚡ बिल सफलतापूर्वक जनरेट एवं प्रिंट हुआ!' : '⚡ Bill generated & printed successfully!', type: 'success' });
+
+      // Reset cart
+      clearCart();
+      fetchOrders(activeHostelId);
     } catch (err) {
       toast({ message: (isHindi ? 'ऑर्डर में त्रुटि: ' : 'Order failed: ') + (err.response?.data?.message || err.message), type: 'error' });
     } finally {
@@ -381,18 +570,49 @@ export default function RestaurantPos() {
     if (!pendingOrderPayload) return;
     setIsSubmittingOrder(true);
     try {
-      const res = await axios.post(`${API}/api/restaurant/orders`, pendingOrderPayload);
-      if (res.data?.success) {
-        setCompletedOrder(res.data.data);
-        toast({ message: isHindi ? 'यूपीआई भुगतान एवं बिल सफल!' : 'UPI payment & bill created!', type: 'success' });
-        clearCart();
-        fetchOrders(activeHostelId);
+      let orderDoc;
+      if (activeRunningOrderId) {
+        const res = await axios.put(`${API}/api/restaurant/orders/${activeRunningOrderId}/settle`, {
+          paymentMethod: 'UPI',
+          discount,
+          taxPercent,
+          guestName: pendingOrderPayload.guestName,
+          guestPhone: pendingOrderPayload.guestPhone
+        });
+        orderDoc = res.data?.data;
+      } else {
+        const res = await axios.post(`${API}/api/restaurant/orders`, pendingOrderPayload);
+        orderDoc = res.data?.data;
       }
+
+      printRestaurantReceipt(orderDoc, currentHostelDoc, preferredPrintFormat);
+      setCompletedOrder(orderDoc);
+      toast({ message: isHindi ? 'यूपीआई भुगतान एवं बिल सफल!' : 'UPI payment & bill printed!', type: 'success' });
+      clearCart();
+      fetchOrders(activeHostelId);
     } catch (err) {
       toast({ message: err.message, type: 'error' });
     } finally {
       setIsSubmittingOrder(false);
       setPendingOrderPayload(null);
+    }
+  };
+
+  // Save Hostel FSSAI Number
+  const handleSaveFssai = async (e) => {
+    e.preventDefault();
+    if (!currentHostelDoc?._id) return;
+    try {
+      const res = await axios.put(`${API}/api/hostels/${currentHostelDoc._id}`, {
+        fssaiNumber: tempFssai.trim()
+      });
+      if (res.data?.success) {
+        setHostels(prev => prev.map(h => h._id === currentHostelDoc._id ? { ...h, fssaiNumber: tempFssai.trim() } : h));
+        setShowFssaiModal(false);
+        toast({ message: isHindi ? 'FSSAI नंबर सुरक्षित हुआ!' : 'FSSAI License Number saved!', type: 'success' });
+      }
+    } catch (err) {
+      toast({ message: err.message, type: 'error' });
     }
   };
 
@@ -462,7 +682,11 @@ export default function RestaurantPos() {
     return counts;
   }, [menuItems]);
 
-  // ⌨️ Global POS Shortcuts: F2 or '/' to search, Ctrl+Enter to quick bill, Esc to close
+  // ⌨️ Global POS Keyboard Shortcuts:
+  // F2 or '/' -> search input
+  // Ctrl+Enter -> Settle & Print Bill
+  // Ctrl+K -> Send Kitchen KOT
+  // Esc -> Close modals
   useEffect(() => {
     const handleGlobalKeyDown = (e) => {
       const isInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName);
@@ -482,6 +706,14 @@ export default function RestaurantPos() {
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault();
+        if (cart.length > 0 && !isSubmittingOrder) {
+          handleSendKitchenKot();
+        }
+        return;
+      }
+
       if (e.key === 'Escape') {
         if (completedOrder) {
           setCompletedOrder(null);
@@ -490,34 +722,65 @@ export default function RestaurantPos() {
           setShowItemModal(false);
         } else if (showUpiModal) {
           setShowUpiModal(false);
+        } else if (showFssaiModal) {
+          setShowFssaiModal(false);
         }
       }
     };
 
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [cart, isSubmittingOrder, completedOrder, showItemModal, showUpiModal, paymentMethod, selectedStayId, orderType]);
+  }, [cart, isSubmittingOrder, completedOrder, showItemModal, showUpiModal, showFssaiModal, paymentMethod, selectedStayId, orderType]);
+
+  // Dynamic UPI URL for Live Preview
+  const upiLinkForPreview = useMemo(() => {
+    const upiId = currentHostelDoc?.upiId?.trim() || '';
+    const payee = currentHostelDoc?.upiPayeeName?.trim() || currentHostelDoc?.name || 'Hotel';
+    const amt = completedOrder?.totalAmount || grandTotal;
+    const note = `${completedOrder?.tableOrRoom || effectiveTarget} - ${completedOrder?.orderNumber || 'POS'}`;
+    return upiId ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(payee)}&am=${amt.toFixed(2)}&cu=INR&tn=${encodeURIComponent(note)}` : '';
+  }, [currentHostelDoc, completedOrder, grandTotal, effectiveTarget]);
 
   return (
     <div className="space-y-4">
-      {/* Top Header & Property Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs">
+      {/* 🌟 PETPOOJA TOP CONTROL BAR */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white p-4 rounded-3xl border border-slate-200 shadow-2xs">
         <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-orange-100 text-orange-700 flex items-center justify-center shrink-0 shadow-xs">
-            <UtensilsCrossed size={22} />
+          <div className="w-12 h-12 rounded-2xl bg-orange-500 text-white flex items-center justify-center shrink-0 shadow-md shadow-orange-500/20">
+            <UtensilsCrossed size={24} />
           </div>
           <div>
-            <h1 className="text-xl font-black text-slate-900 leading-tight">
-              {isHindi ? 'रेस्टोरेंट एवं फ़ूड पीओएस' : 'Restaurant & Food POS'}
-            </h1>
+            <div className="flex items-center gap-2">
+              <h1 className="text-xl font-black text-slate-900 tracking-tight">
+                {isHindi ? 'पेटपूजा स्टाइल रेस्टोरेंट पीओएस' : 'Restaurant & Food POS (Petpooja Style)'}
+              </h1>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-orange-100 text-orange-800 border border-orange-200">
+                ⚡ Ultra Fast
+              </span>
+            </div>
             <p className="text-xs text-slate-500 font-semibold mt-0.5">
-              {isHindi ? 'फास्ट रूम सर्विस बिलिंग, डाइन-इन, कोड सर्च एवं जीएसटी बिल' : 'Fast Room Service Billing, Dine-In, Code Search & GST Billing'}
+              {isHindi ? 'फास्ट कोड सर्च • किचन KOT • 58mm/80mm थर्मल प्रिंट • रूम फोलियो सिंक' : 'Fast Code Search • Kitchen KOT • 58mm/80mm Thermal Receipt • Room Folio Sync'}
             </p>
           </div>
         </div>
 
-        {/* Property Selector & Tabs */}
+        {/* Property Selector, FSSAI Badge & Tabs */}
         <div className="flex flex-wrap items-center gap-2">
+          {/* FSSAI & GST Quick Info Badge */}
+          <div className="hidden sm:flex items-center gap-1.5 bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-200 text-[11px] font-bold">
+            <span className="text-slate-500">FSSAI:</span>
+            {currentHostelDoc?.fssaiNumber ? (
+              <span className="font-mono text-emerald-700 font-black">{currentHostelDoc.fssaiNumber}</span>
+            ) : (
+              <button 
+                onClick={() => { setTempFssai(''); setShowFssaiModal(true); }}
+                className="text-orange-600 hover:underline cursor-pointer"
+              >
+                + Add FSSAI
+              </button>
+            )}
+          </div>
+
           {hostels.length > 1 && (
             <div className="flex items-center gap-1.5 bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200">
               <Building size={14} className="text-slate-500" />
@@ -533,30 +796,48 @@ export default function RestaurantPos() {
             </div>
           )}
 
-          <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200">
+          {/* Navigation Tabs */}
+          <div className="flex bg-slate-100 p-1 rounded-2xl border border-slate-200">
             <button
               onClick={() => setActiveTab('pos')}
-              className={`px-3 py-1.5 text-xs font-black rounded-lg transition-all cursor-pointer ${
+              className={`px-3 py-1.5 text-xs font-black rounded-xl transition-all cursor-pointer flex items-center gap-1.5 ${
                 activeTab === 'pos' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              ⚡ {isHindi ? 'फास्ट बिलिंग (POS)' : 'Fast Billing (POS)'}
+              <span>⚡</span>
+              <span>{isHindi ? 'फास्ट बिलिंग' : 'Fast POS'}</span>
+            </button>
+            <button
+              onClick={() => setActiveTab('tables')}
+              className={`px-3 py-1.5 text-xs font-black rounded-xl transition-all cursor-pointer flex items-center gap-1.5 ${
+                activeTab === 'tables' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <span>🪑</span>
+              <span>{isHindi ? 'टेबल व फ्लोर' : 'Tables & Floor'}</span>
+              {openRunningOrders.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-rose-600 text-white font-black animate-pulse">
+                  {openRunningOrders.length}
+                </span>
+              )}
             </button>
             <button
               onClick={() => setActiveTab('history')}
-              className={`px-3 py-1.5 text-xs font-black rounded-lg transition-all cursor-pointer ${
+              className={`px-3 py-1.5 text-xs font-black rounded-xl transition-all cursor-pointer flex items-center gap-1.5 ${
                 activeTab === 'history' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              📋 {isHindi ? 'ऑर्डर इतिहास' : 'Order History'}
+              <span>📋</span>
+              <span>{isHindi ? 'ऑर्डर इतिहास' : 'History'}</span>
             </button>
             <button
               onClick={() => setActiveTab('menu')}
-              className={`px-3 py-1.5 text-xs font-black rounded-lg transition-all cursor-pointer ${
+              className={`px-3 py-1.5 text-xs font-black rounded-xl transition-all cursor-pointer flex items-center gap-1.5 ${
                 activeTab === 'menu' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              🍽️ {isHindi ? 'मेनू सूची व कोड' : 'Menu & Item Codes'}
+              <span>🍽️</span>
+              <span>{isHindi ? 'मेनू कोड्स' : 'Menu'}</span>
             </button>
           </div>
         </div>
@@ -587,961 +868,1266 @@ export default function RestaurantPos() {
       ) : (
         <>
           {/* 📊 Today's POS Financial Summary Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center shrink-0">
-            <UtensilsCrossed size={18} />
-          </div>
-          <div className="min-w-0">
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">
-              {isHindi ? 'आज की कुल बिक्री' : "Today's Sales"}
-            </p>
-            <p className="text-base font-black font-mono text-slate-900 leading-tight">
-              ₹{todayStats.totalSales.toLocaleString('en-IN')}
-            </p>
-          </div>
-        </div>
-
-        <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
-            <Receipt size={18} />
-          </div>
-          <div className="min-w-0">
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">
-              {isHindi ? 'कुल ऑर्डर्स' : 'Total Orders'}
-            </p>
-            <p className="text-base font-black font-mono text-slate-900 leading-tight">
-              {todayStats.count}
-            </p>
-          </div>
-        </div>
-
-        <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-            <Wallet size={18} />
-          </div>
-          <div className="min-w-0">
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">
-              {isHindi ? 'नकद / यूपीआई' : 'Cash / UPI'}
-            </p>
-            <p className="text-xs font-black font-mono text-slate-900 leading-tight">
-              ₹{todayStats.cashSales} / ₹{todayStats.upiSales}
-            </p>
-          </div>
-        </div>
-
-        <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
-            <Building size={18} />
-          </div>
-          <div className="min-w-0">
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">
-              {isHindi ? 'रूम सर्विस खाता' : 'Room Folio'}
-            </p>
-            <p className="text-base font-black font-mono text-indigo-700 leading-tight">
-              ₹{todayStats.roomSales.toLocaleString('en-IN')}
-            </p>
-          </div>
-        </div>
-      </div>
-      {activeTab === 'pos' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          {/* LEFT 7-COLS: MENU BROWSER & DISHES */}
-          <div className="lg:col-span-7 bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-3">
-            {/* Search and Dish Code Bar */}
-            <div className="flex flex-col sm:flex-row items-center gap-2">
-              <div className="relative flex-1 w-full">
-                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyDown={handleSearchKeyDown}
-                  placeholder={isHindi ? "कोड (#101) या नाम से खोजें + Enter दबाएं..." : "Search by Code (#101) or Name + press Enter..."}
-                  className="w-full pl-9 pr-14 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 placeholder-slate-400 focus:bg-white focus:ring-2 focus:ring-slate-900 outline-hidden"
-                />
-                <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-mono font-bold text-slate-400 bg-slate-200 px-1.5 py-0.5 rounded">
-                  Enter ↵
-                </span>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center shrink-0">
+                <UtensilsCrossed size={18} />
               </div>
-              <button
-                type="button"
-                onClick={() => setVegOnlyFilter(v => !v)}
-                className={`px-3 py-2 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shrink-0 border ${
-                  vegOnlyFilter 
-                    ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs' 
-                    : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                }`}
-                title="Filter Pure Veg Only"
-              >
-                <Leaf size={14} />
-                <span>{isHindi ? 'शुद्ध शाकाहारी' : 'Pure Veg'}</span>
-              </button>
-              <button
-                onClick={() => fetchMenu(activeHostelId)}
-                className="p-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl transition-colors cursor-pointer"
-                title="Refresh Menu"
-              >
-                <RefreshCw size={15} />
-              </button>
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">
+                  {isHindi ? 'आज की कुल बिक्री' : "Today's Settled Sales"}
+                </p>
+                <p className="text-base font-black font-mono text-slate-900 leading-tight">
+                  ₹{todayStats.totalSales.toLocaleString('en-IN')}
+                </p>
+              </div>
             </div>
 
-            {/* Category Pills */}
-            <div className="flex overflow-x-auto gap-1.5 pb-1 no-scrollbar">
-              {CATEGORIES.map(cat => {
-                const count = categoryCounts[cat] || 0;
-                return (
-                  <button
-                    key={cat}
-                    onClick={() => setSelectedCategory(cat)}
-                    className={`px-3 py-1.5 text-xs font-bold rounded-xl whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 ${
-                      selectedCategory === cat
-                        ? 'bg-orange-600 text-white shadow-xs'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
-                  >
-                    <span>{cat}</span>
-                    <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
-                      selectedCategory === cat ? 'bg-orange-700/60 text-white' : 'bg-slate-200/70 text-slate-500'
-                    }`}>
-                      {count}
+            <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                <ChefHat size={18} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">
+                  {isHindi ? 'रनिंग ऑर्डर्स (Open KOT)' : 'Running Orders (KOT)'}
+                </p>
+                <p className="text-base font-black font-mono text-rose-600 leading-tight flex items-center gap-1">
+                  <span>{todayStats.pendingCount}</span>
+                  {todayStats.pendingSales > 0 && (
+                    <span className="text-xs text-slate-400 font-semibold">(₹{todayStats.pendingSales})</span>
+                  )}
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                <Wallet size={18} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">
+                  {isHindi ? 'नकद / कैश' : 'Food Cash'}
+                </p>
+                <p className="text-base font-black font-mono text-emerald-700 leading-tight">
+                  ₹{todayStats.cashSales.toLocaleString('en-IN')}
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center shrink-0">
+                <Smartphone size={18} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">
+                  {isHindi ? 'यूपीआई भुगतान' : 'UPI Collections'}
+                </p>
+                <p className="text-base font-black font-mono text-purple-700 leading-tight">
+                  ₹{todayStats.upiSales.toLocaleString('en-IN')}
+                </p>
+              </div>
+            </div>
+
+            <div className="col-span-2 sm:col-span-1 bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                <Building size={18} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider truncate">
+                  {isHindi ? 'कमरा खाता (Folio)' : 'Room Folio'}
+                </p>
+                <p className="text-base font-black font-mono text-indigo-700 leading-tight">
+                  ₹{todayStats.roomSales.toLocaleString('en-IN')}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* TAB 1: FAST POS BILLING */}
+          {activeTab === 'pos' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+              {/* LEFT 7-COLS: MENU BROWSER & DISHES */}
+              <div className="lg:col-span-7 bg-white p-4 rounded-3xl border border-slate-200 shadow-2xs space-y-3.5">
+                {/* Search Bar with Numeric Code Hotkey + Veg Toggle */}
+                <div className="flex flex-col sm:flex-row items-center gap-2">
+                  <div className="relative flex-1 w-full">
+                    <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      onKeyDown={handleSearchKeyDown}
+                      placeholder={isHindi ? "कोड (#101) या नाम टाइप करें + Enter दबाएं..." : "Type Code (#101) or Dish Name + press Enter..."}
+                      className="w-full pl-10 pr-20 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-900 placeholder-slate-400 focus:bg-white focus:ring-2 focus:ring-orange-500 focus:border-transparent outline-hidden transition-all shadow-inner"
+                      autoFocus
+                    />
+                    <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-mono font-bold text-slate-500 bg-slate-200/80 px-2 py-0.5 rounded-lg border border-slate-300">
+                      Enter ↵
                     </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setVegOnlyFilter(v => !v)}
+                    className={`px-3 py-2 text-xs font-bold rounded-2xl transition-all flex items-center gap-1.5 cursor-pointer shrink-0 border ${
+                      vegOnlyFilter 
+                        ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs' 
+                        : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                    }`}
+                    title="Filter Pure Veg Only"
+                  >
+                    <Leaf size={14} />
+                    <span>{isHindi ? 'शुद्ध शाकाहारी' : 'Pure Veg'}</span>
                   </button>
-                );
-              })}
-            </div>
+                  <button
+                    onClick={() => fetchMenu(activeHostelId)}
+                    className="p-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-2xl transition-colors cursor-pointer"
+                    title="Refresh Menu"
+                  >
+                    <RefreshCw size={15} />
+                  </button>
+                </div>
 
-            {/* Dishes Grid */}
-            {loadingMenu ? (
-              <div className="py-12 text-center text-xs text-slate-400 font-bold">
-                {isHindi ? 'मेनू लोड हो रहा है...' : 'Loading menu items...'}
+                {/* Category Pills */}
+                <div className="flex overflow-x-auto gap-1.5 pb-1 no-scrollbar">
+                  {CATEGORIES.map(cat => {
+                    const count = categoryCounts[cat] || 0;
+                    return (
+                      <button
+                        key={cat}
+                        onClick={() => setSelectedCategory(cat)}
+                        className={`px-3.5 py-1.5 text-xs font-black rounded-xl whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 ${
+                          selectedCategory === cat
+                            ? 'bg-orange-500 text-white shadow-xs shadow-orange-500/20'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        }`}
+                      >
+                        <span>{cat}</span>
+                        <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
+                          selectedCategory === cat ? 'bg-orange-700/60 text-white' : 'bg-slate-200/70 text-slate-500'
+                        }`}>
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Dishes Grid */}
+                {loadingMenu ? (
+                  <div className="py-16 text-center text-xs text-slate-400 font-bold">
+                    <RefreshCw size={24} className="animate-spin mx-auto text-orange-500 mb-2" />
+                    {isHindi ? 'मेनू लोड हो रहा है...' : 'Loading menu items...'}
+                  </div>
+                ) : filteredMenuItems.length === 0 ? (
+                  <div className="py-16 text-center space-y-3">
+                    <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+                      <UtensilsCrossed size={22} />
+                    </div>
+                    <p className="text-xs text-slate-500 font-bold">
+                      {isHindi ? 'कोई डिश नहीं मिली — नया आइटम जोड़ें' : 'No menu items found'}
+                    </p>
+                    <button
+                      onClick={() => {
+                        setEditingItem(null);
+                        setItemForm({ itemCode: '', name: '', category: 'Main Course', price: '', isVeg: true, isAvailable: true, description: '' });
+                        setShowItemModal(true);
+                      }}
+                      className="px-4 py-2 bg-slate-900 text-white text-xs font-black rounded-xl shadow-xs"
+                    >
+                      + {isHindi ? 'नया आइटम जोड़ें' : 'Add Item'}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-[580px] overflow-y-auto pr-1">
+                    {filteredMenuItems.map(item => {
+                      const cartItem = cart.find(c => c._id === item._id);
+                      return (
+                        <div
+                          key={item._id}
+                          onClick={() => item.isAvailable && addToCart(item)}
+                          className={`p-3 rounded-2xl border transition-all text-left relative flex flex-col justify-between select-none ${
+                            !item.isAvailable 
+                              ? 'opacity-40 bg-slate-50 border-slate-200 cursor-not-allowed'
+                              : cartItem
+                                ? 'bg-orange-50/80 border-orange-300 ring-2 ring-orange-400/40 shadow-xs cursor-pointer active:scale-98'
+                                : 'bg-white hover:bg-slate-50/80 border-slate-200 shadow-2xs hover:shadow-xs cursor-pointer active:scale-98'
+                          }`}
+                        >
+                          <div>
+                            <div className="flex items-center justify-between gap-1 mb-1.5">
+                              {/* Veg / Non-Veg Icon */}
+                              <span className={`w-3.5 h-3.5 border rounded-xs flex items-center justify-center shrink-0 ${
+                                item.isVeg ? 'border-emerald-600' : 'border-rose-600'
+                              }`}>
+                                <span className={`w-1.5 h-1.5 rounded-full ${item.isVeg ? 'bg-emerald-600' : 'bg-rose-600'}`} />
+                              </span>
+                              {item.itemCode && (
+                                <span className="text-[10px] font-black font-mono px-1.5 py-0.5 bg-slate-100 text-slate-700 rounded-md border border-slate-200">
+                                  #{item.itemCode}
+                                </span>
+                              )}
+                            </div>
+                            <h4 className="text-xs font-black text-slate-900 line-clamp-2 leading-snug">
+                              {item.name}
+                            </h4>
+                          </div>
+
+                          <div className="flex items-center justify-between mt-3 pt-2 border-t border-slate-100">
+                            <span className="text-sm font-black text-slate-900 font-mono">
+                              ₹{item.price}
+                            </span>
+                            {cartItem ? (
+                              <div 
+                                className="flex items-center gap-1 bg-orange-500 text-white rounded-lg px-1 py-0.5 shadow-2xs"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => updateQuantity(item._id, -1)}
+                                  className="w-5 h-5 flex items-center justify-center font-black hover:bg-orange-600 rounded-md cursor-pointer text-xs"
+                                >
+                                  -
+                                </button>
+                                <span className="font-mono font-black text-xs px-1">
+                                  {cartItem.quantity}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => updateQuantity(item._id, 1)}
+                                  className="w-5 h-5 flex items-center justify-center font-black hover:bg-orange-600 rounded-md cursor-pointer text-xs"
+                                >
+                                  +
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="w-6 h-6 rounded-lg bg-slate-100 hover:bg-orange-500 hover:text-white text-slate-700 flex items-center justify-center text-xs font-black transition-colors">
+                                +
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            ) : filteredMenuItems.length === 0 ? (
-              <div className="py-12 text-center space-y-2">
-                <p className="text-xs text-slate-500 font-bold">{isHindi ? 'कोई आइटम नहीं मिला' : 'No menu items found'}</p>
+
+              {/* RIGHT 5-COLS: POS ORDER CART & DUAL ACTION PETPOOJA BILLING */}
+              <div className="lg:col-span-5 bg-white p-4 rounded-3xl border border-slate-200 shadow-2xs space-y-3.5 sticky top-4">
+                {/* Header with Active Target */}
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <div className="w-7 h-7 rounded-lg bg-orange-100 text-orange-700 flex items-center justify-center">
+                      <ShoppingBag size={15} />
+                    </div>
+                    <div>
+                      <h3 className="text-xs font-black text-slate-900 uppercase tracking-wider">
+                        {isHindi ? 'करंट ऑर्डर एवं बिल' : 'Order & Thermal Bill'}
+                      </h3>
+                      {activeRunningOrderId && (
+                        <span className="text-[10px] font-bold text-rose-600 flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-rose-600 animate-pulse" />
+                          <span>Editing Running Order #{activeRunningOrderId.slice(-4)}</span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  {cart.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={clearCart}
+                      className="text-[11px] font-bold text-rose-600 hover:text-rose-800 cursor-pointer"
+                    >
+                      {isHindi ? 'खाली करें' : 'Clear'}
+                    </button>
+                  )}
+                </div>
+
+                {/* 3 Order Modes: [🪑 Dine-In] [🏨 Room Service] [⚡ Quick Counter] */}
+                <div className="space-y-2">
+                  <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-2xl text-xs font-black">
+                    {[
+                      { key: 'Room Service', label: isHindi ? '🏨 रूम सर्विस' : '🏨 Room' },
+                      { key: 'Dine-In', label: isHindi ? '🪑 डाइन-इन' : '🪑 Tables' },
+                      { key: 'Quick Counter', label: isHindi ? '⚡ काउंटर' : '⚡ Counter' }
+                    ].map(t => (
+                      <button
+                        key={t.key}
+                        type="button"
+                        onClick={() => {
+                          setOrderType(t.key);
+                          if (t.key === 'Dine-In') {
+                            setCustomTableOrRoom(selectedTable);
+                            if (paymentMethod === 'Room Folio') setPaymentMethod('Cash');
+                          } else if (t.key === 'Room Service') {
+                            if (selectedStayId) handleSelectRoom(selectedStayId);
+                          } else {
+                            setSelectedStayId('');
+                            if (paymentMethod === 'Room Folio') setPaymentMethod('Cash');
+                          }
+                        }}
+                        className={`py-1.5 rounded-xl transition-all cursor-pointer ${
+                          orderType === t.key 
+                            ? 'bg-white text-slate-900 shadow-xs' 
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Mode-Specific Destination Controls */}
+                  {orderType === 'Dine-In' && (
+                    <div className="space-y-1.5">
+                      <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider">
+                        {isHindi ? 'डाइन-इन टेबल चुनें:' : 'Select Dine-In Table:'}
+                      </label>
+                      <div className="grid grid-cols-4 gap-1">
+                        {STANDARD_TABLES.slice(0, 8).map(tbl => {
+                          const isOccupied = !!runningOrdersByTarget[tbl.toLowerCase()];
+                          const isSelected = selectedTable === tbl;
+                          return (
+                            <button
+                              key={tbl}
+                              type="button"
+                              onClick={() => handleSelectTable(tbl)}
+                              className={`py-1.5 px-1 rounded-xl text-[11px] font-black transition-all cursor-pointer border ${
+                                isSelected
+                                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                                  : isOccupied
+                                    ? 'bg-rose-50 text-rose-700 border-rose-300 font-extrabold'
+                                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              {tbl.replace('Table ', 'T-')}
+                              {isOccupied && <span className="ml-0.5 text-[8px] text-rose-500">●</span>}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {orderType === 'Room Service' && (
+                    <div className="space-y-1.5">
+                      <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider">
+                        {isHindi ? 'इन-हाउस कमरा चुनें (In-House Room):' : 'Select In-House Room:'}
+                      </label>
+                      <select
+                        value={selectedStayId}
+                        onChange={(e) => handleSelectRoom(e.target.value)}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden cursor-pointer"
+                      >
+                        <option value="">{isHindi ? '-- कमरा चुनें --' : '-- Select Room --'}</option>
+                        {activeStays.map(s => (
+                          <option key={s._id} value={s._id}>
+                            Room {s.room?.roomNumber} • {s.guest?.fullName || 'Guest'}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {orderType === 'Quick Counter' && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={customTableOrRoom}
+                        onChange={(e) => setCustomTableOrRoom(e.target.value)}
+                        placeholder={isHindi ? "टोकन / नाम (e.g. T-10)" : "Token / Tag (e.g. T-10)"}
+                        className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden"
+                      />
+                      <input
+                        type="text"
+                        value={guestPhone}
+                        onChange={(e) => setGuestPhone(e.target.value)}
+                        placeholder={isHindi ? "ग्राहक मोबाइल (Optional)" : "Mobile (Optional)"}
+                        className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden font-mono"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Cart Items List */}
+                <div className="border border-slate-100 rounded-2xl p-2.5 bg-slate-50/50 min-h-[140px] max-h-[220px] overflow-y-auto space-y-1.5">
+                  {cart.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-slate-400 font-bold space-y-1">
+                      <p>{isHindi ? 'कार्ट खाली है — बायीं ओर से डिश चुनें' : 'Cart is empty — tap dishes or type code + Enter'}</p>
+                      <p className="text-[10px] text-slate-400 font-mono">Press [F2] or [/] to search</p>
+                    </div>
+                  ) : (
+                    cart.map(item => (
+                      <div key={item._id} className="p-2 bg-white rounded-xl border border-slate-200 text-xs space-y-1 shadow-2xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-1">
+                              {item.itemCode && <span className="text-[10px] font-mono text-slate-400">#{item.itemCode}</span>}
+                              <span className="font-bold text-slate-900 truncate">{item.name}</span>
+                            </div>
+                            <span className="text-[11px] text-slate-400 font-mono">₹{item.price} each</span>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => updateQuantity(item._id, -1)}
+                              className="w-5 h-5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center font-black cursor-pointer"
+                            >
+                              -
+                            </button>
+                            <span className="w-5 text-center font-black font-mono">{item.quantity}</span>
+                            <button
+                              type="button"
+                              onClick={() => updateQuantity(item._id, 1)}
+                              className="w-5 h-5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center font-black cursor-pointer"
+                            >
+                              +
+                            </button>
+                          </div>
+
+                          <div className="w-14 text-right font-black font-mono shrink-0">
+                            ₹{item.price * item.quantity}
+                          </div>
+
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setEditingNoteItemId(editingNoteItemId === item._id ? null : item._id)}
+                              className={`p-1 rounded-md transition-colors cursor-pointer ${
+                                item.notes ? 'text-amber-600 bg-amber-50' : 'text-slate-300 hover:text-slate-600'
+                              }`}
+                              title="Cooking instruction / निर्देश"
+                            >
+                              <MessageSquare size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeFromCart(item._id)}
+                              className="text-slate-300 hover:text-rose-600 p-1 cursor-pointer"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Cooking Note Input with 1-click Quick Tags */}
+                        {editingNoteItemId === item._id && (
+                          <div className="pt-1.5 border-t border-slate-100 space-y-1.5 animate-in fade-in">
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={item.notes || ''}
+                                onChange={(e) => updateItemNotes(item._id, e.target.value)}
+                                placeholder={isHindi ? "निर्देश: कम तीखा, बिना प्याज, आदि..." : "Instruction: e.g. Less spicy, no onion..."}
+                                className="flex-1 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-[11px] outline-hidden font-medium"
+                                autoFocus
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setEditingNoteItemId(null)}
+                                className="text-[10px] font-bold text-slate-600 hover:text-slate-900 px-2 py-1 bg-slate-100 rounded-lg cursor-pointer"
+                              >
+                                ✓
+                              </button>
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {QUICK_INSTRUCTIONS.map(q => (
+                                <button
+                                  key={q}
+                                  type="button"
+                                  onClick={() => updateItemNotes(item._id, item.notes ? `${item.notes}, ${q}` : q)}
+                                  className="text-[9px] font-bold px-1.5 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md cursor-pointer"
+                                >
+                                  + {q}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                        {editingNoteItemId !== item._id && item.notes && (
+                          <div 
+                            onClick={() => setEditingNoteItemId(item._id)}
+                            className="text-[10px] text-amber-700 font-medium italic cursor-pointer truncate hover:underline flex items-center gap-1 pt-0.5"
+                          >
+                            <span>👉</span>
+                            <span>{item.notes}</span>
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                {/* 🏢 CORPORATE B2B GST BILLING TOGGLE */}
+                <div className="border border-slate-200 rounded-2xl p-2.5 bg-slate-50 space-y-2">
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                      <Building2 size={14} className="text-indigo-600" />
+                      <span>{isHindi ? 'कंपनी / कॉर्पोरेट जीएसटी बिल (B2B)' : 'Corporate / Company GST Bill (B2B)'}</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={isB2B}
+                      onChange={(e) => setIsB2B(e.target.checked)}
+                      className="h-4 w-4 text-indigo-600 rounded cursor-pointer"
+                    />
+                  </label>
+
+                  {isB2B && (
+                    <div className="space-y-2 pt-1 border-t border-slate-200 text-xs animate-in fade-in">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">
+                          {isHindi ? 'कंपनी का नाम (Company Name) *' : 'Company Name *'}
+                        </label>
+                        <input
+                          type="text"
+                          value={companyName}
+                          onChange={(e) => setCompanyName(e.target.value)}
+                          placeholder="e.g. Tata Consultancy Services Ltd"
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900 outline-hidden"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">
+                            GSTIN
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={15}
+                            value={gstin}
+                            onChange={(e) => setGstin(e.target.value.toUpperCase())}
+                            placeholder="08AAAAA0000A1Z5"
+                            className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono font-bold text-slate-900 uppercase outline-hidden"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">
+                            SAC Code
+                          </label>
+                          <input
+                            type="text"
+                            disabled
+                            value="996331 (Restaurant)"
+                            className="w-full px-2.5 py-1.5 bg-slate-100 border border-slate-200 rounded-lg text-[11px] font-mono font-bold text-slate-600 outline-hidden"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">
+                          {isHindi ? 'कंपनी का पता' : 'Billing Address'}
+                        </label>
+                        <input
+                          type="text"
+                          value={billingAddress}
+                          onChange={(e) => setBillingAddress(e.target.value)}
+                          placeholder="Street, City, State"
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-medium text-slate-900 outline-hidden"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Price Breakdown */}
+                <div className="space-y-1.5 text-xs pt-1 border-t border-slate-100">
+                  <div className="flex justify-between text-slate-600">
+                    <span>{isHindi ? 'सबटोटल (Subtotal):' : 'Subtotal:'}</span>
+                    <span className="font-mono font-bold">₹{cartSubtotal}</span>
+                  </div>
+
+                  {/* Discount Row */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-slate-600">
+                      <span>{isHindi ? 'छूट / डिस्काउंट:' : 'Discount:'}</span>
+                      <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[10px] font-black">
+                        <button
+                          type="button"
+                          onClick={() => setDiscountType('flat')}
+                          className={`px-1.5 py-0.5 rounded cursor-pointer ${discountType === 'flat' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500'}`}
+                        >
+                          ₹
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDiscountType('percent')}
+                          className={`px-1.5 py-0.5 rounded cursor-pointer ${discountType === 'percent' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500'}`}
+                        >
+                          %
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="number"
+                        min="0"
+                        max={discountType === 'percent' ? 100 : cartSubtotal}
+                        value={discountAmount}
+                        onChange={(e) => setDiscountAmount(e.target.value)}
+                        placeholder="0"
+                        className="w-20 px-2 py-0.5 bg-slate-50 border border-slate-200 rounded-lg text-right font-mono text-xs font-bold outline-hidden"
+                      />
+                      {discountType === 'percent' && discount > 0 && (
+                        <span className="text-[11px] font-mono text-slate-400">(-₹{discount})</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* GST Selector */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-600">{isHindi ? 'जीएसटी दर (GST Rate):' : 'GST Rate:'}</span>
+                    <select
+                      value={taxPercent}
+                      onChange={(e) => setTaxPercent(Number(e.target.value) || 0)}
+                      className="px-2 py-0.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold outline-hidden cursor-pointer"
+                    >
+                      <option value={5}>5% GST (2.5% CGST + 2.5% SGST)</option>
+                      <option value={12}>12% GST</option>
+                      <option value={18}>18% GST</option>
+                      <option value={0}>0% (Non-GST / Exempt)</option>
+                    </select>
+                  </div>
+
+                  {taxAmount > 0 && (
+                    <div className="flex justify-between text-[11px] text-slate-500 pl-2">
+                      <span>CGST ({(taxPercent/2).toFixed(1)}%) + SGST ({(taxPercent/2).toFixed(1)}%):</span>
+                      <span className="font-mono">+₹{taxAmount}</span>
+                    </div>
+                  )}
+
+                  {/* Grand Total */}
+                  <div className="flex justify-between items-center text-sm font-black text-slate-900 border-t border-slate-200 pt-2">
+                    <span>{isHindi ? 'कुल देय राशि (Net Payable):' : 'Net Payable:'}</span>
+                    <span className="text-lg font-mono text-emerald-700 font-black">₹{grandTotal}</span>
+                  </div>
+                </div>
+
+                {/* Payment Method Selector */}
+                <div className="space-y-2 pt-1">
+                  <div>
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">
+                      {isHindi ? 'भुगतान माध्यम (Settlement Mode):' : 'Settlement Mode:'}
+                    </label>
+                    <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-2xl text-xs font-black">
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('Cash')}
+                        className={`py-1.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                          paymentMethod === 'Cash' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <Wallet size={12} />
+                        <span>Cash</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('UPI')}
+                        className={`py-1.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                          paymentMethod === 'UPI' ? 'bg-purple-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <Smartphone size={12} />
+                        <span>UPI</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('Card')}
+                        className={`py-1.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                          paymentMethod === 'Card' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <CreditCard size={12} />
+                        <span>Card</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('Room Folio')}
+                        disabled={orderType !== 'Room Service'}
+                        className={`py-1.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                          paymentMethod === 'Room Folio' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                        } disabled:opacity-30 disabled:cursor-not-allowed`}
+                        title={orderType !== 'Room Service' ? 'Only for Room Service orders' : ''}
+                      >
+                        <Building size={12} />
+                        <span>Folio</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 🌟 PETPOOJA DUAL ACTION BUTTONS: [🍳 SEND KOT] & [⚡ SETTLE & PRINT] */}
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    {/* 1. SEND KOT TO KITCHEN BUTTON */}
+                    <button
+                      type="button"
+                      onClick={handleSendKitchenKot}
+                      disabled={isSubmittingOrder || cart.length === 0}
+                      className="py-3 px-3 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black rounded-2xl text-xs uppercase tracking-wider transition-all shadow-md active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      title="Send KOT ticket to kitchen chef (Ctrl+K)"
+                    >
+                      <ChefHat size={16} />
+                      <span>{isHindi ? '🍳 किचन KOT' : '🍳 Send KOT'}</span>
+                    </button>
+
+                    {/* 2. SETTLE & PRINT THERMAL BILL BUTTON */}
+                    <button
+                      type="button"
+                      onClick={() => handleProcessOrder()}
+                      disabled={isSubmittingOrder || cart.length === 0 || (orderType === 'Room Service' && paymentMethod === 'Room Folio' && !selectedStayId)}
+                      className="py-3 px-3 bg-slate-900 hover:bg-black text-white font-black rounded-2xl text-xs uppercase tracking-wider transition-all shadow-md active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      title="Settle bill & print receipt (Ctrl+Enter)"
+                    >
+                      {isSubmittingOrder ? (
+                        <>
+                          <RefreshCw size={14} className="animate-spin text-orange-400" />
+                          <span>{isHindi ? 'प्रोसेसिंग...' : 'Billing...'}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles size={15} className="text-orange-400" />
+                          <span>{isHindi ? `⚡ बिल करें • ₹${grandTotal}` : `⚡ Settle • ₹${grandTotal}`}</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between text-[10px] text-slate-400 font-bold px-1">
+                    <span>⌨️ Shortcuts: <kbd className="font-mono bg-slate-100 px-1 py-0.5 rounded border border-slate-200 text-slate-600">Ctrl+K</kbd> KOT | <kbd className="font-mono bg-slate-100 px-1 py-0.5 rounded border border-slate-200 text-slate-600">Ctrl+Enter</kbd> Bill</span>
+                    <span>{cart.reduce((s, i) => s + i.quantity, 0)} items</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: TABLES & FLOOR VIEW (Petpooja Visual Dine-In & Running Orders Grid) */}
+          {activeTab === 'tables' && (
+            <div className="space-y-4">
+              <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-2xs space-y-4">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <div>
+                    <h3 className="text-base font-black text-slate-900">
+                      {isHindi ? 'डाइन-इन टेबल एवं सक्रिय ऑर्डर्स (Floor Map)' : 'Dine-In Tables & Running Floor Map'}
+                    </h3>
+                    <p className="text-xs text-slate-500 font-semibold mt-0.5">
+                      {isHindi ? 'लाल टेबल पर सक्रिय ऑर्डर चालू है। क्लिक करके आइटम जोड़ें या बिल सेटल करें।' : 'Red tables have open running KOTs. Click any table to add items or settle bill.'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-xl border border-emerald-200">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                      <span>Vacant</span>
+                    </span>
+                    <span className="flex items-center gap-1 text-xs font-bold text-rose-700 bg-rose-50 px-2.5 py-1 rounded-xl border border-rose-200">
+                      <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                      <span>Running KOT</span>
+                    </span>
+                  </div>
+                </div>
+
+                {/* Table Grid */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
+                  {STANDARD_TABLES.map(tbl => {
+                    const running = runningOrdersByTarget[tbl.toLowerCase()];
+                    return (
+                      <div
+                        key={tbl}
+                        onClick={() => {
+                          if (running) {
+                            handleResumeRunningOrder(running);
+                          } else {
+                            setSelectedTable(tbl);
+                            setCustomTableOrRoom(tbl);
+                            setOrderType('Dine-In');
+                            setActiveTab('pos');
+                          }
+                        }}
+                        className={`p-4 rounded-3xl border text-center transition-all cursor-pointer relative ${
+                          running
+                            ? 'bg-rose-50/70 border-rose-300 shadow-xs hover:border-rose-400 active:scale-98'
+                            : 'bg-white hover:bg-slate-50 border-slate-200 shadow-2xs hover:shadow-xs active:scale-98'
+                        }`}
+                      >
+                        <div className="flex justify-between items-center mb-1">
+                          <span className={`w-2 h-2 rounded-full ${running ? 'bg-rose-500 animate-pulse' : 'bg-emerald-500'}`} />
+                          {running && (
+                            <span className="text-[9px] font-mono font-bold text-rose-600 bg-rose-100 px-1 py-0.2 rounded">
+                              {running.items?.length || 0} items
+                            </span>
+                          )}
+                        </div>
+                        <h4 className="text-base font-black text-slate-900 mt-1">{tbl}</h4>
+                        {running ? (
+                          <div className="mt-2 pt-2 border-t border-rose-200 space-y-0.5">
+                            <p className="text-xs font-mono font-black text-rose-700">₹{running.totalAmount}</p>
+                            <p className="text-[10px] text-slate-500 font-semibold truncate">{running.guestName}</p>
+                            <span className="inline-block mt-1 text-[10px] font-bold text-rose-700 underline">
+                              {isHindi ? 'ऑर्डर खोलें' : 'Open Order'}
+                            </span>
+                          </div>
+                        ) : (
+                          <p className="text-[11px] font-bold text-slate-400 mt-2">
+                            {isHindi ? 'खाली (Tap to order)' : 'Vacant'}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* In-House Rooms with Open Food Orders */}
+              <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-2xs space-y-3">
+                <h3 className="text-sm font-black text-slate-900 uppercase tracking-wider">
+                  {isHindi ? '🏨 सक्रिय रूम सर्विस ऑर्डर्स (In-House Rooms)' : '🏨 Active Room Service Orders'}
+                </h3>
+                {activeStays.length === 0 ? (
+                  <p className="text-xs text-slate-400 font-bold py-4 text-center">
+                    {isHindi ? 'कोई कमरा चेक-इन नहीं है' : 'No in-house guests currently checked in'}
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    {activeStays.map(s => {
+                      const rKey = `room ${s.room?.roomNumber || ''}`.trim().toLowerCase();
+                      const running = runningOrdersByTarget[rKey];
+                      return (
+                        <div
+                          key={s._id}
+                          onClick={() => {
+                            if (running) {
+                              handleResumeRunningOrder(running);
+                            } else {
+                              handleSelectRoom(s._id);
+                              setOrderType('Room Service');
+                              setActiveTab('pos');
+                            }
+                          }}
+                          className={`p-3.5 rounded-2xl border text-left cursor-pointer transition-all ${
+                            running
+                              ? 'bg-rose-50 border-rose-300'
+                              : 'bg-slate-50 hover:bg-slate-100 border-slate-200'
+                          }`}
+                        >
+                          <div className="flex justify-between items-center">
+                            <span className="text-xs font-black text-slate-900">Room {s.room?.roomNumber}</span>
+                            {running ? (
+                              <span className="text-[10px] font-mono font-bold text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded-full">
+                                ₹{running.totalAmount}
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-emerald-600 font-bold">Free</span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-500 font-semibold truncate mt-1">
+                            {s.guest?.fullName || 'Guest'}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: ORDER HISTORY */}
+          {activeTab === 'history' && (
+            <div className="bg-white p-4 rounded-3xl border border-slate-200 shadow-2xs space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 className="text-sm font-black text-slate-900">
+                  {isHindi ? 'हाल के रेस्टोरेंट एवं रूम सर्विस ऑर्डर्स' : 'Recent Restaurant & Room Service Orders'}
+                </h3>
+                <button
+                  onClick={() => fetchOrders(activeHostelId)}
+                  className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw size={13} />
+                  <span>{isHindi ? 'रीफ्रेश' : 'Refresh'}</span>
+                </button>
+              </div>
+
+              {loadingOrders ? (
+                <div className="py-12 text-center text-xs text-slate-400 font-bold">
+                  {isHindi ? 'ऑर्डर लोड हो रहे हैं...' : 'Loading orders...'}
+                </div>
+              ) : orders.length === 0 ? (
+                <div className="py-12 text-center text-xs text-slate-400 font-bold">
+                  {isHindi ? 'अभी कोई ऑर्डर दर्ज नहीं है' : 'No restaurant orders recorded yet'}
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-slate-400 uppercase font-bold text-[10px]">
+                        <th className="py-2.5 px-3">Order #</th>
+                        <th className="py-2.5 px-3">Type / Target</th>
+                        <th className="py-2.5 px-3">Guest / Company</th>
+                        <th className="py-2.5 px-3">Items Summary</th>
+                        <th className="py-2.5 px-3 text-right">Amount</th>
+                        <th className="py-2.5 px-3">Status</th>
+                        <th className="py-2.5 px-3 text-right">Print Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-medium">
+                      {orders.map(o => (
+                        <tr key={o._id} className="hover:bg-slate-50/70">
+                          <td className="py-2.5 px-3 font-mono font-bold text-slate-900">{o.orderNumber}</td>
+                          <td className="py-2.5 px-3">
+                            <span className="font-bold text-slate-800">{o.tableOrRoom || o.orderType}</span>
+                            <span className="text-[10px] text-slate-400 block">{o.orderType}</span>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <span className="font-bold block">{o.companyName || o.guestName}</span>
+                            {o.gstin && <span className="text-[10px] font-mono text-indigo-600 font-bold block">{o.gstin}</span>}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-600 max-w-xs truncate">
+                            {(o.items || []).map(i => `${i.name} x${i.quantity}`).join(', ')}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono font-black text-slate-900">
+                            ₹{o.totalAmount}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              o.paymentStatus === 'Charged to Room'
+                                ? 'bg-indigo-100 text-indigo-700'
+                                : o.paymentStatus === 'Pending'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-emerald-100 text-emerald-700'
+                            }`}>
+                              {o.paymentStatus} ({o.paymentMethod})
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-right space-x-1">
+                            {o.paymentStatus === 'Pending' && (
+                              <button
+                                onClick={() => handleResumeRunningOrder(o)}
+                                className="px-2 py-1 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-md font-bold text-[11px] cursor-pointer inline-flex items-center gap-1"
+                                title="Settle Order"
+                              >
+                                <span>⚡ Settle</span>
+                              </button>
+                            )}
+                            <button
+                              onClick={() => printRestaurantReceipt(o, currentHostelDoc, '80mm')}
+                              className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md font-bold text-[11px] cursor-pointer inline-flex items-center gap-1"
+                              title="Print 80mm POS Slip"
+                            >
+                              <Receipt size={12} />
+                              <span>80mm</span>
+                            </button>
+                            <button
+                              onClick={() => printRestaurantReceipt(o, currentHostelDoc, '58mm')}
+                              className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md font-bold text-[11px] cursor-pointer inline-flex items-center gap-1"
+                              title="Print 58mm Mini Roll"
+                            >
+                              <Receipt size={12} />
+                              <span>58mm</span>
+                            </button>
+                            <button
+                              onClick={() => printKitchenKOT(o, currentHostelDoc, '80mm')}
+                              className="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-md font-bold text-[11px] cursor-pointer inline-flex items-center gap-1"
+                              title="Print Kitchen KOT"
+                            >
+                              <ChefHat size={12} />
+                              <span>KOT</span>
+                            </button>
+                            <button
+                              onClick={() => printRestaurantGstInvoice(o, currentHostelDoc)}
+                              className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-md font-bold text-[11px] cursor-pointer inline-flex items-center gap-1"
+                              title="Print GST Tax Invoice"
+                            >
+                              <FileText size={12} />
+                              <span>GST</span>
+                            </button>
+                            <a
+                              href={getRestaurantWhatsAppShareUrl(o, currentHostelDoc)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2 py-1 bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 rounded-md font-bold text-[11px] cursor-pointer inline-flex items-center gap-1"
+                              title="Share on WhatsApp"
+                            >
+                              <Share2 size={12} />
+                              <span>WA</span>
+                            </a>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 4: MENU & RATES MANAGEMENT */}
+          {activeTab === 'menu' && (
+            <div className="bg-white p-4 rounded-3xl border border-slate-200 shadow-2xs space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div>
+                  <h3 className="text-sm font-black text-slate-900">
+                    {isHindi ? 'रेस्टोरेंट मेनू सूची, कोड एवं मूल्य (Menu & Dish Codes)' : 'Restaurant Menu, Dish Codes & Pricing'}
+                  </h3>
+                  <p className="text-xs text-slate-500 font-semibold mt-0.5">
+                    {isHindi ? 'हर डिश का शार्ट कोड (#101), मूल्य, वेज/नॉन-वेज व उपलब्धता सेट करें' : 'Set item search codes (#101), prices, category and availability'}
+                  </p>
+                </div>
                 <button
                   onClick={() => {
                     setEditingItem(null);
                     setItemForm({ itemCode: '', name: '', category: 'Main Course', price: '', isVeg: true, isAvailable: true, description: '' });
                     setShowItemModal(true);
                   }}
-                  className="px-3 py-1.5 bg-slate-900 text-white text-xs font-bold rounded-xl"
+                  className="px-3.5 py-2 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
                 >
-                  + {isHindi ? 'नया आइटम जोड़ें' : 'Add Item'}
+                  <Plus size={14} />
+                  <span>{isHindi ? 'नया आइटम जोड़ें' : 'Add New Item'}</span>
                 </button>
               </div>
-            ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-[560px] overflow-y-auto pr-1">
-                {filteredMenuItems.map(item => {
-                  const cartItem = cart.find(c => c._id === item._id);
-                  return (
-                    <div
-                      key={item._id}
-                      onClick={() => item.isAvailable && addToCart(item)}
-                      className={`p-3 rounded-2xl border transition-all text-left relative flex flex-col justify-between ${
-                        !item.isAvailable 
-                          ? 'opacity-40 bg-slate-50 border-slate-200 cursor-not-allowed'
-                          : cartItem
-                            ? 'bg-orange-50/70 border-orange-300 shadow-xs cursor-pointer hover:border-orange-400 active:scale-98'
-                            : 'bg-white hover:bg-slate-50/80 border-slate-200 shadow-2xs hover:shadow-xs cursor-pointer active:scale-98'
-                      }`}
-                    >
-                      <div>
-                        <div className="flex items-center justify-between gap-1 mb-1">
-                          <span className={`w-3.5 h-3.5 border rounded-xs flex items-center justify-center shrink-0 ${
-                            item.isVeg ? 'border-emerald-600' : 'border-rose-600'
-                          }`}>
-                            <span className={`w-1.5 h-1.5 rounded-full ${item.isVeg ? 'bg-emerald-600' : 'bg-rose-600'}`} />
-                          </span>
-                          {item.itemCode && (
-                            <span className="text-[10px] font-black font-mono px-1.5 py-0.5 bg-slate-100 text-slate-700 rounded-md border border-slate-200">
-                              #{item.itemCode}
-                            </span>
-                          )}
-                        </div>
-                        <h4 className="text-xs font-black text-slate-900 line-clamp-2 leading-snug">
-                          {item.name}
-                        </h4>
-                      </div>
 
-                      <div className="flex items-center justify-between mt-2.5 pt-2 border-t border-slate-100">
-                        <span className="text-sm font-black text-slate-900 font-mono">
-                          ₹{item.price}
-                        </span>
-                        {cartItem ? (
-                          <div 
-                            className="flex items-center gap-1 bg-orange-600 text-white rounded-lg px-1 py-0.5 shadow-2xs"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => updateQuantity(item._id, -1)}
-                              className="w-5 h-5 flex items-center justify-center font-black hover:bg-orange-700 rounded-md cursor-pointer text-xs"
-                            >
-                              -
-                            </button>
-                            <span className="font-mono font-black text-xs px-1">
-                              {cartItem.quantity}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => updateQuantity(item._id, 1)}
-                              className="w-5 h-5 flex items-center justify-center font-black hover:bg-orange-700 rounded-md cursor-pointer text-xs"
-                            >
-                              +
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="w-6 h-6 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center text-xs font-black">
-                            +
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* RIGHT 5-COLS: POS ORDER CART & FAST SETTLEMENT */}
-          <div className="lg:col-span-5 bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-3.5 sticky top-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-              <div className="flex items-center gap-2">
-                <ShoppingBag size={18} className="text-orange-600" />
-                <h3 className="text-sm font-black text-slate-900">
-                  {isHindi ? 'करंट ऑर्डर एवं बिल' : 'Current Order & Bill'}
-                </h3>
-              </div>
-              {cart.length > 0 && (
-                <button
-                  type="button"
-                  onClick={clearCart}
-                  className="text-[11px] font-bold text-rose-600 hover:text-rose-800 cursor-pointer"
-                >
-                  {isHindi ? 'साफ़ करें' : 'Clear All'}
-                </button>
-              )}
-            </div>
-
-            {/* Order Destination Selector */}
-            <div className="space-y-2">
-              <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl text-xs font-bold">
-                {[
-                  { key: 'Room Service', label: isHindi ? '🏨 रूम सर्विस' : '🏨 Room' },
-                  { key: 'Quick Counter', label: isHindi ? '⚡ काउंटर' : '⚡ Counter' },
-                  { key: 'Dine-In', label: isHindi ? '🍽️ डाइन-इन' : '🍽️ Dine-In' }
-                ].map(t => (
-                  <button
-                    key={t.key}
-                    type="button"
-                    onClick={() => {
-                      setOrderType(t.key);
-                      if (t.key !== 'Room Service') {
-                        setSelectedStayId('');
-                        if (paymentMethod === 'Room Folio') setPaymentMethod('Cash');
-                      }
-                    }}
-                    className={`py-1.5 rounded-lg transition-all cursor-pointer ${
-                      orderType === t.key ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-
-              {/* Room Service Target Selection */}
-              {orderType === 'Room Service' ? (
-                <div>
-                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">
-                    {isHindi ? 'इन-हाउस कमरा चुनें (In-House Room):' : 'Select In-House Room:'}
-                  </label>
-                  <select
-                    value={selectedStayId}
-                    onChange={(e) => handleSelectRoom(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden cursor-pointer"
-                  >
-                    <option value="">{isHindi ? '-- कमरा चुनें --' : '-- Select Room --'}</option>
-                    {activeStays.map(s => (
-                      <option key={s._id} value={s._id}>
-                        Room {s.room?.roomNumber} • {s.guest?.fullName || 'Guest'}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    value={customTableOrRoom}
-                    onChange={(e) => setCustomTableOrRoom(e.target.value)}
-                    placeholder={orderType === 'Dine-In' ? (isHindi ? "टेबल नंबर (e.g. Table 4)" : "Table # (e.g. Table 4)") : (isHindi ? "टोकन / नाम" : "Token / Tag")}
-                    className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden"
-                  />
-                  <input
-                    type="text"
-                    value={guestName}
-                    onChange={(e) => setGuestName(e.target.value)}
-                    placeholder={isHindi ? "ग्राहक का नाम" : "Guest Name (Opt)"}
-                    className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden"
-                  />
-                </div>
-              )}
-            </div>
-
-            {/* Cart Items List */}
-            <div className="border border-slate-100 rounded-2xl p-2.5 bg-slate-50/50 min-h-[140px] max-h-[190px] overflow-y-auto space-y-1.5">
-              {cart.length === 0 ? (
-                <div className="py-8 text-center text-xs text-slate-400 font-bold">
-                  {isHindi ? 'कार्ट खाली है — बायीं ओर से आइटम चुनें या कोड टाइप करें' : 'Cart is empty — tap items or type item code + Enter'}
-                </div>
-              ) : (
-                cart.map(item => (
-                  <div key={item._id} className="p-2 bg-white rounded-xl border border-slate-200 text-xs space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-1">
-                          {item.itemCode && <span className="text-[10px] font-mono text-slate-400">#{item.itemCode}</span>}
-                          <span className="font-bold text-slate-900 truncate">{item.name}</span>
-                        </div>
-                        <span className="text-[11px] text-slate-400 font-mono">₹{item.price} each</span>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => updateQuantity(item._id, -1)}
-                          className="w-5 h-5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center font-black cursor-pointer"
-                        >
-                          -
-                        </button>
-                        <span className="w-5 text-center font-black font-mono">{item.quantity}</span>
-                        <button
-                          type="button"
-                          onClick={() => updateQuantity(item._id, 1)}
-                          className="w-5 h-5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center font-black cursor-pointer"
-                        >
-                          +
-                        </button>
-                      </div>
-
-                      <div className="w-14 text-right font-black font-mono shrink-0">
-                        ₹{item.price * item.quantity}
-                      </div>
-
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setEditingNoteItemId(editingNoteItemId === item._id ? null : item._id)}
-                          className={`p-1 rounded-md transition-colors cursor-pointer ${
-                            item.notes ? 'text-amber-600 bg-amber-50' : 'text-slate-300 hover:text-slate-600'
-                          }`}
-                          title="Add instruction / निर्देश"
-                        >
-                          <MessageSquare size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => removeFromCart(item._id)}
-                          className="text-slate-300 hover:text-rose-600 p-1 cursor-pointer"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Item Cooking Note Input */}
-                    {editingNoteItemId === item._id && (
-                      <div className="pt-1.5 border-t border-slate-100 flex items-center gap-1.5 animate-in fade-in">
-                        <input
-                          type="text"
-                          value={item.notes || ''}
-                          onChange={(e) => updateItemNotes(item._id, e.target.value)}
-                          placeholder={isHindi ? "निर्देश: कम तीखा, बिना प्याज, आदि..." : "Instruction: e.g. Less spicy, no onion..."}
-                          className="flex-1 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-[11px] outline-hidden font-medium"
-                          autoFocus
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setEditingNoteItemId(null)}
-                          className="text-[10px] font-bold text-slate-600 hover:text-slate-900 px-2 py-1 bg-slate-100 rounded-lg cursor-pointer"
-                        >
-                          ✓
-                        </button>
-                      </div>
-                    )}
-                    {editingNoteItemId !== item._id && item.notes && (
-                      <div 
-                        onClick={() => setEditingNoteItemId(item._id)}
-                        className="text-[10px] text-amber-700 font-medium italic cursor-pointer truncate hover:underline flex items-center gap-1 pt-0.5"
-                      >
-                        <span>👉</span>
-                        <span>{item.notes}</span>
-                      </div>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-
-            {/* 🏢 CORPORATE & B2B GST BILLING TOGGLE */}
-            <div className="border border-slate-200 rounded-xl p-2.5 bg-slate-50 space-y-2">
-              <label className="flex items-center justify-between cursor-pointer">
-                <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                  <Building2 size={14} className="text-indigo-600" />
-                  <span>{isHindi ? 'कंपनी / कॉर्पोरेट जीएसटी बिल (B2B)' : 'Corporate / Company GST Bill (B2B)'}</span>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={isB2B}
-                  onChange={(e) => setIsB2B(e.target.checked)}
-                  className="h-4 w-4 text-indigo-600 rounded cursor-pointer"
-                />
-              </label>
-
-              {isB2B && (
-                <div className="space-y-2 pt-1 border-t border-slate-200 text-xs animate-in fade-in">
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">
-                      {isHindi ? 'कंपनी का नाम (Company Name) *' : 'Company Name *'}
-                    </label>
-                    <input
-                      type="text"
-                      value={companyName}
-                      onChange={(e) => setCompanyName(e.target.value)}
-                      placeholder="e.g. Tata Consultancy Services Ltd"
-                      className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-900 outline-hidden"
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">
-                        GSTIN
-                      </label>
-                      <input
-                        type="text"
-                        maxLength={15}
-                        value={gstin}
-                        onChange={(e) => setGstin(e.target.value.toUpperCase())}
-                        placeholder="08AAAAA0000A1Z5"
-                        className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono font-bold text-slate-900 uppercase outline-hidden"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">
-                        SAC Code
-                      </label>
-                      <input
-                        type="text"
-                        disabled
-                        value="996331 (Restaurant)"
-                        className="w-full px-2.5 py-1.5 bg-slate-100 border border-slate-200 rounded-lg text-[11px] font-mono font-bold text-slate-600 outline-hidden"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">
-                      {isHindi ? 'कंपनी का पता' : 'Billing Address'}
-                    </label>
-                    <input
-                      type="text"
-                      value={billingAddress}
-                      onChange={(e) => setBillingAddress(e.target.value)}
-                      placeholder="Street, City, State"
-                      className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-medium text-slate-900 outline-hidden"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Price Breakdown */}
-            <div className="space-y-1.5 text-xs pt-1 border-t border-slate-100">
-              <div className="flex justify-between text-slate-600">
-                <span>{isHindi ? 'सबटोटल (Subtotal):' : 'Subtotal:'}</span>
-                <span className="font-mono font-bold">₹{cartSubtotal}</span>
-              </div>
-
-              {/* Discount Row with Flat ₹ / Percent % Selector */}
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-slate-600">
-                  <span>{isHindi ? 'छूट / डिस्काउंट:' : 'Discount:'}</span>
-                  <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[10px] font-black">
-                    <button
-                      type="button"
-                      onClick={() => setDiscountType('flat')}
-                      className={`px-1.5 py-0.5 rounded cursor-pointer ${discountType === 'flat' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500'}`}
-                    >
-                      ₹
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDiscountType('percent')}
-                      className={`px-1.5 py-0.5 rounded cursor-pointer ${discountType === 'percent' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500'}`}
-                    >
-                      %
-                    </button>
-                  </div>
-                </div>
-                <div className="flex items-center gap-1">
-                  <input
-                    type="number"
-                    min="0"
-                    max={discountType === 'percent' ? 100 : cartSubtotal}
-                    value={discountAmount}
-                    onChange={(e) => setDiscountAmount(e.target.value)}
-                    placeholder="0"
-                    className="w-20 px-2 py-0.5 bg-slate-50 border border-slate-200 rounded-lg text-right font-mono text-xs font-bold outline-hidden"
-                  />
-                  {discountType === 'percent' && discount > 0 && (
-                    <span className="text-[11px] font-mono text-slate-400">(-₹{discount})</span>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-600">{isHindi ? 'जीएसटी दर (GST Rate):' : 'GST Rate:'}</span>
-                <select
-                  value={taxPercent}
-                  onChange={(e) => setTaxPercent(Number(e.target.value) || 0)}
-                  className="px-2 py-0.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold outline-hidden cursor-pointer"
-                >
-                  <option value={5}>5% GST (2.5% CGST + 2.5% SGST)</option>
-                  <option value={12}>12% GST</option>
-                  <option value={18}>18% GST</option>
-                  <option value={0}>0% (Tax Exempt)</option>
-                </select>
-              </div>
-
-              {taxAmount > 0 && (
-                <div className="flex justify-between text-[11px] text-slate-500 pl-2">
-                  <span>CGST ({(taxPercent/2).toFixed(1)}%) + SGST ({(taxPercent/2).toFixed(1)}%):</span>
-                  <span className="font-mono">+₹{taxAmount}</span>
-                </div>
-              )}
-
-              <div className="flex justify-between items-center text-sm font-black text-slate-900 border-t border-slate-200 pt-2">
-                <span>{isHindi ? 'कुल बिल राशि (Grand Total):' : 'Grand Total:'}</span>
-                <span className="text-lg font-mono text-emerald-700">₹{grandTotal}</span>
-              </div>
-            </div>
-
-            {/* Payment Method Selector & SINGLE Billing Button */}
-            <div className="space-y-2 pt-1">
-              <div>
-                <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">
-                  {isHindi ? 'भुगतान का प्रकार (Payment Method):' : 'Payment Method:'}
-                </label>
-                <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl text-xs font-bold">
-                  {orderType === 'Room Service' ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setPaymentMethod('Room Folio')}
-                        className={`py-1.5 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1 ${
-                          paymentMethod === 'Room Folio' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <Building size={13} />
-                        <span>{isHindi ? 'कमरा खाता' : 'Room Folio'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPaymentMethod('Cash')}
-                        className={`py-1.5 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1 ${
-                          paymentMethod === 'Cash' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <Wallet size={13} />
-                        <span>{isHindi ? 'नकद' : 'Cash'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPaymentMethod('UPI')}
-                        className={`py-1.5 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1 ${
-                          paymentMethod === 'UPI' ? 'bg-purple-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <Smartphone size={13} />
-                        <span>{isHindi ? 'यूपीआई' : 'UPI'}</span>
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setPaymentMethod('Cash')}
-                        className={`py-1.5 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1 ${
-                          paymentMethod === 'Cash' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <Wallet size={13} />
-                        <span>{isHindi ? '💵 नकद' : '💵 Cash'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPaymentMethod('UPI')}
-                        className={`py-1.5 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1 ${
-                          paymentMethod === 'UPI' ? 'bg-purple-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <Smartphone size={13} />
-                        <span>{isHindi ? '📱 यूपीआई' : '📱 UPI'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPaymentMethod('Card')}
-                        className={`py-1.5 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1 ${
-                          paymentMethod === 'Card' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <CreditCard size={13} />
-                        <span>{isHindi ? '💳 कार्ड' : '💳 Card'}</span>
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {/* 🌟 ONE SINGLE MASTER BILLING BUTTON */}
-              <button
-                type="button"
-                onClick={() => handleProcessOrder()}
-                disabled={isSubmittingOrder || cart.length === 0 || (orderType === 'Room Service' && paymentMethod === 'Room Folio' && !selectedStayId)}
-                className="w-full py-3.5 bg-slate-900 hover:bg-black text-white rounded-2xl text-xs font-black uppercase tracking-wider transition-all shadow-md active:scale-98 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed group"
-              >
-                {isSubmittingOrder ? (
-                  <>
-                    <RefreshCw size={15} className="animate-spin text-orange-400" />
-                    <span>{isHindi ? 'बिल बन रहा है...' : 'Generating Bill...'}</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles size={16} className="text-orange-400 group-hover:rotate-12 transition-transform" />
-                    <span>
-                      {paymentMethod === 'Room Folio'
-                        ? (isHindi ? `कमरा बिल में जोड़ें • ₹${grandTotal}` : `Charge to Room • ₹${grandTotal}`)
-                        : (isHindi ? `⚡ बिल बनाएं एवं प्रिंट करें • ₹${grandTotal}` : `⚡ Generate Bill & Print • ₹${grandTotal}`)}
-                    </span>
-                  </>
-                )}
-              </button>
-              <div className="flex items-center justify-between text-[10px] text-slate-400 font-bold px-1">
-                <span>⌨️ Tip: <kbd className="font-mono bg-slate-100 px-1 py-0.5 rounded border border-slate-200 text-slate-600">Ctrl+Enter</kbd> to quick bill</span>
-                <span>{cart.reduce((s, i) => s + i.quantity, 0)} {isHindi ? 'आइटम्स' : 'items'}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 2: ORDER HISTORY */}
-      {activeTab === 'history' && (
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-3">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <h3 className="text-sm font-black text-slate-900">
-              {isHindi ? 'हाल के रेस्टोरेंट एवं रूम सर्विस ऑर्डर्स' : 'Recent Restaurant & Room Service Orders'}
-            </h3>
-            <button
-              onClick={() => fetchOrders(activeHostelId)}
-              className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer"
-            >
-              <RefreshCw size={13} />
-              <span>{isHindi ? 'रीफ्रेश' : 'Refresh'}</span>
-            </button>
-          </div>
-
-          {loadingOrders ? (
-            <div className="py-12 text-center text-xs text-slate-400 font-bold">
-              {isHindi ? 'ऑर्डर लोड हो रहे हैं...' : 'Loading orders...'}
-            </div>
-          ) : orders.length === 0 ? (
-            <div className="py-12 text-center text-xs text-slate-400 font-bold">
-              {isHindi ? 'अभी कोई ऑर्डर दर्ज नहीं है' : 'No restaurant orders recorded yet'}
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-slate-400 uppercase font-bold text-[10px]">
-                    <th className="py-2.5 px-3">Order #</th>
-                    <th className="py-2.5 px-3">Type / Target</th>
-                    <th className="py-2.5 px-3">Guest / Company</th>
-                    <th className="py-2.5 px-3">Items Summary</th>
-                    <th className="py-2.5 px-3 text-right">Amount</th>
-                    <th className="py-2.5 px-3">Status</th>
-                    <th className="py-2.5 px-3 text-right">Print Options</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 font-medium">
-                  {orders.map(o => (
-                    <tr key={o._id} className="hover:bg-slate-50/70">
-                      <td className="py-2.5 px-3 font-mono font-bold text-slate-900">{o.orderNumber}</td>
-                      <td className="py-2.5 px-3">
-                        <span className="font-bold text-slate-800">{o.tableOrRoom || o.orderType}</span>
-                        <span className="text-[10px] text-slate-400 block">{o.orderType}</span>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <span className="font-bold block">{o.companyName || o.guestName}</span>
-                        {o.gstin && <span className="text-[10px] font-mono text-indigo-600 font-bold block">{o.gstin}</span>}
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-600 max-w-xs truncate">
-                        {(o.items || []).map(i => `${i.name} x${i.quantity}`).join(', ')}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-black text-slate-900">
-                        ₹{o.totalAmount}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                          o.paymentStatus === 'Charged to Room'
-                            ? 'bg-indigo-100 text-indigo-700'
-                            : 'bg-emerald-100 text-emerald-700'
-                        }`}>
-                          {o.paymentStatus} ({o.paymentMethod})
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3 text-right space-x-1">
-                        <button
-                          onClick={() => printRestaurantReceipt(o, currentHostelDoc)}
-                          className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md font-bold text-[11px] cursor-pointer inline-flex items-center gap-1"
-                          title="Print 80mm POS Slip"
-                        >
-                          <Receipt size={12} />
-                          <span>80mm</span>
-                        </button>
-                        <button
-                          onClick={() => printRestaurantGstInvoice(o, currentHostelDoc)}
-                          className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-md font-bold text-[11px] cursor-pointer inline-flex items-center gap-1"
-                          title="Print GST Tax Invoice"
-                        >
-                          <FileText size={12} />
-                          <span>GST</span>
-                        </button>
-                        <button
-                          onClick={() => printKitchenKOT(o, currentHostelDoc)}
-                          className="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-md font-bold text-[11px] cursor-pointer inline-flex items-center gap-1"
-                          title="Print Kitchen KOT"
-                        >
-                          <ChefHat size={12} />
-                          <span>KOT</span>
-                        </button>
-                        <a
-                          href={getRestaurantWhatsAppShareUrl(o, currentHostelDoc)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="px-2 py-1 bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 rounded-md font-bold text-[11px] cursor-pointer inline-flex items-center gap-1"
-                          title="Share on WhatsApp"
-                        >
-                          <Share2 size={12} />
-                          <span>WA</span>
-                        </a>
-                      </td>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-400 uppercase font-bold text-[10px]">
+                      <th className="py-2.5 px-3">Code</th>
+                      <th className="py-2.5 px-3">Type</th>
+                      <th className="py-2.5 px-3">Dish / Item Name</th>
+                      <th className="py-2.5 px-3">Category</th>
+                      <th className="py-2.5 px-3">Price (₹)</th>
+                      <th className="py-2.5 px-3">Status</th>
+                      <th className="py-2.5 px-3 text-right">Actions</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-medium">
+                    {menuItems.map(it => (
+                      <tr key={it._id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-3 font-mono font-black text-slate-700">
+                          #{it.itemCode || '—'}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span className={`w-3.5 h-3.5 border rounded-xs flex items-center justify-center ${
+                            it.isVeg ? 'border-emerald-600' : 'border-rose-600'
+                          }`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${it.isVeg ? 'bg-emerald-600' : 'bg-rose-600'}`} />
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 font-bold text-slate-900">{it.name}</td>
+                        <td className="py-2.5 px-3 text-slate-600">{it.category}</td>
+                        <td className="py-2.5 px-3 font-mono font-black text-slate-900">₹{it.price}</td>
+                        <td className="py-2.5 px-3">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            it.isAvailable ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'
+                          }`}>
+                            {it.isAvailable ? (isHindi ? 'उपलब्ध' : 'Available') : (isHindi ? 'अनुपलब्ध' : 'Out of Stock')}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-right space-x-1">
+                          <button
+                            onClick={() => {
+                              setEditingItem(it);
+                              setItemForm({
+                                itemCode: it.itemCode || '',
+                                name: it.name,
+                                category: it.category,
+                                price: it.price,
+                                isVeg: it.isVeg,
+                                isAvailable: it.isAvailable,
+                                description: it.description || ''
+                              });
+                              setShowItemModal(true);
+                            }}
+                            className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg cursor-pointer"
+                            title="Edit"
+                          >
+                            <Edit3 size={13} />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteMenuItem(it._id)}
+                            className="p-1.5 bg-slate-100 hover:bg-rose-100 text-slate-500 hover:text-rose-600 rounded-lg cursor-pointer"
+                            title="Delete"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
-        </div>
+        </>
       )}
 
-      {/* TAB 3: MENU & RATES MANAGEMENT */}
-      {activeTab === 'menu' && (
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <div>
-              <h3 className="text-sm font-black text-slate-900">
-                {isHindi ? 'रेस्टोरेंट मेनू सूची, कोड एवं मूल्य (Menu & Dish Codes)' : 'Restaurant Menu, Dish Codes & Pricing'}
-              </h3>
-              <p className="text-xs text-slate-500 font-semibold mt-0.5">
-                {isHindi ? 'हर डिश का शार्ट कोड (#101), मूल्य, वेज/नॉन-वेज व उपलब्धता सेट करें' : 'Set item search codes (#101), prices, category and availability'}
-              </p>
-            </div>
-            <button
-              onClick={() => {
-                setEditingItem(null);
-                setItemForm({ itemCode: '', name: '', category: 'Main Course', price: '', isVeg: true, isAvailable: true, description: '' });
-                setShowItemModal(true);
-              }}
-              className="px-3.5 py-2 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
-            >
-              <Plus size={14} />
-              <span>{isHindi ? 'नया आइटम जोड़ें' : 'Add New Item'}</span>
-            </button>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-slate-400 uppercase font-bold text-[10px]">
-                  <th className="py-2.5 px-3">Code</th>
-                  <th className="py-2.5 px-3">Type</th>
-                  <th className="py-2.5 px-3">Dish / Item Name</th>
-                  <th className="py-2.5 px-3">Category</th>
-                  <th className="py-2.5 px-3">Price (₹)</th>
-                  <th className="py-2.5 px-3">Status</th>
-                  <th className="py-2.5 px-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-medium">
-                {menuItems.map(it => (
-                  <tr key={it._id} className="hover:bg-slate-50/70">
-                    <td className="py-2.5 px-3 font-mono font-black text-slate-700">
-                      #{it.itemCode || '—'}
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <span className={`w-3.5 h-3.5 border rounded-xs flex items-center justify-center ${
-                        it.isVeg ? 'border-emerald-600' : 'border-rose-600'
-                      }`}>
-                        <span className={`w-1.5 h-1.5 rounded-full ${it.isVeg ? 'bg-emerald-600' : 'bg-rose-600'}`} />
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 font-bold text-slate-900">{it.name}</td>
-                    <td className="py-2.5 px-3 text-slate-600">{it.category}</td>
-                    <td className="py-2.5 px-3 font-mono font-black text-slate-900">₹{it.price}</td>
-                    <td className="py-2.5 px-3">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        it.isAvailable ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'
-                      }`}>
-                        {it.isAvailable ? (isHindi ? 'उपलब्ध' : 'Available') : (isHindi ? 'अनुपलब्ध' : 'Out of Stock')}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 text-right space-x-1">
-                      <button
-                        onClick={() => {
-                          setEditingItem(it);
-                          setItemForm({
-                            itemCode: it.itemCode || '',
-                            name: it.name,
-                            category: it.category,
-                            price: it.price,
-                            isVeg: it.isVeg,
-                            isAvailable: it.isAvailable,
-                            description: it.description || ''
-                          });
-                          setShowItemModal(true);
-                        }}
-                        className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg cursor-pointer"
-                        title="Edit"
-                      >
-                        <Edit3 size={13} />
-                      </button>
-                      <button
-                        onClick={() => handleDeleteMenuItem(it._id)}
-                        className="p-1.5 bg-slate-100 hover:bg-rose-100 text-slate-500 hover:text-rose-600 rounded-lg cursor-pointer"
-                        title="Delete"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-      </>
-      )}
-
-      {/* 🎉 ON-SCREEN BILL SUCCESS & PRINT OPTIONS MODAL */}
+      {/* 🧾 REALISTIC THERMAL BILL LIVE PREVIEW & PRINT MODAL */}
       {completedOrder && (
-        <div className="fixed inset-0 z-[10000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4 text-center animate-in zoom-in-95">
-            <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto shadow-xs">
-              <CheckCircle2 size={32} />
+        <div className="fixed inset-0 z-[10000] bg-black/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in">
+          <div className="bg-white rounded-3xl max-w-md w-full p-5 shadow-2xl border border-slate-200 space-y-3.5 max-h-[92vh] overflow-y-auto animate-in zoom-in-95">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                  <CheckCircle2 size={18} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-slate-900">
+                    {isHindi ? 'थर्मल बिल तैयार है' : 'Thermal Bill Slip Preview'}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 font-mono font-bold">
+                    {completedOrder.orderNumber}
+                  </p>
+                </div>
+              </div>
+              <button 
+                onClick={() => setCompletedOrder(null)} 
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-full cursor-pointer"
+              >
+                <X size={18} />
+              </button>
             </div>
 
-            <div>
-              <h3 className="text-lg font-black text-slate-900">
-                {isHindi ? 'बिल सफलतापूर्वक जनरेट हुआ!' : 'Bill Generated Successfully!'}
-              </h3>
-              <p className="text-xs text-slate-500 font-semibold mt-0.5">
-                Bill No: <span className="font-mono font-bold text-slate-800">{completedOrder.orderNumber}</span> • {completedOrder.tableOrRoom || 'Counter'}
-              </p>
-            </div>
-
-            {/* Bill Summary Box */}
-            <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl text-left text-xs space-y-2">
-              <div className="flex justify-between">
-                <span className="text-slate-500 font-bold">{isHindi ? 'ग्राहक / कंपनी:' : 'Client / Guest:'}</span>
-                <span className="font-bold text-slate-900">{completedOrder.companyName || completedOrder.guestName}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500 font-bold">{isHindi ? 'ऑर्डर प्रकार:' : 'Order Type:'}</span>
-                <span className="font-semibold text-slate-800">{completedOrder.orderType}</span>
-              </div>
-              <div className="flex justify-between border-t border-slate-200 pt-1.5">
-                <span className="text-slate-500 font-bold">{isHindi ? 'कुल राशि:' : 'Grand Total:'}</span>
-                <span className="font-mono font-black text-emerald-700 text-sm">₹{completedOrder.totalAmount}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500 font-bold">{isHindi ? 'भुगतान स्थिति:' : 'Payment:'}</span>
-                <span className="font-bold text-indigo-700">{completedOrder.paymentStatus} ({completedOrder.paymentMethod})</span>
-              </div>
-            </div>
-
-            {/* Print Format Toggle */}
-            <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl text-xs font-bold">
+            {/* Print Format Selector */}
+            <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-2xl text-[11px] font-black">
               <button
                 type="button"
                 onClick={() => setPreferredPrintFormat('80mm')}
-                className={`py-1.5 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`py-1.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1 ${
                   preferredPrintFormat === '80mm' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <Receipt size={14} />
-                <span>80mm POS Slip</span>
+                <Receipt size={12} />
+                <span>80mm POS</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreferredPrintFormat('58mm')}
+                className={`py-1.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                  preferredPrintFormat === '58mm' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Receipt size={12} />
+                <span>58mm Mini</span>
               </button>
               <button
                 type="button"
                 onClick={() => setPreferredPrintFormat('a4')}
-                className={`py-1.5 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`py-1.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1 ${
                   preferredPrintFormat === 'a4' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <FileText size={14} />
-                <span>GST Tax Invoice (A4)</span>
+                <FileText size={12} />
+                <span>A4 GST</span>
               </button>
             </div>
 
-            {/* SINGLE PRIMARY PRINT BUTTON */}
+            {/* REALISTIC THERMAL PAPER BILL PREVIEW */}
+            <div className="bg-slate-50 border border-slate-300 rounded-2xl p-4 font-mono text-slate-900 text-[11px] leading-tight space-y-2 shadow-inner">
+              <div className="text-center space-y-0.5">
+                <p className="font-black text-sm uppercase">{currentHostelDoc?.name || 'Hotel Restaurant'}</p>
+                {currentHostelDoc?.address && <p className="text-[10px] text-slate-600">{currentHostelDoc.address}</p>}
+                {currentHostelDoc?.gstin && <p className="text-[10px] font-bold">GSTIN: {currentHostelDoc.gstin}</p>}
+                {currentHostelDoc?.fssaiNumber && <p className="text-[10px] font-bold">FSSAI: {currentHostelDoc.fssaiNumber}</p>}
+                <p className="text-[10px] font-bold border-y border-dashed border-slate-400 py-0.5 my-1 uppercase">
+                  {completedOrder.isB2B ? 'TAX INVOICE' : 'RETAIL BILL / CASH MEMO'}
+                </p>
+              </div>
+
+              <div className="flex justify-between text-[10px]">
+                <span>Bill #: {completedOrder.orderNumber}</span>
+                <span>{completedOrder.orderType}</span>
+              </div>
+              <div className="flex justify-between text-[10px]">
+                <span>Target: <strong>{completedOrder.tableOrRoom}</strong></span>
+                <span>{completedOrder.paymentMethod}</span>
+              </div>
+
+              <div className="border-t border-dashed border-slate-400 pt-1 space-y-1">
+                {(completedOrder.items || []).map((it, idx) => (
+                  <div key={idx} className="flex justify-between text-[10.5px]">
+                    <span className="truncate pr-2">{it.name} x{it.quantity}</span>
+                    <span className="font-bold shrink-0">₹{it.total || (it.price * it.quantity)}</span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="border-t border-dashed border-slate-400 pt-1.5 space-y-1">
+                <div className="flex justify-between">
+                  <span>Subtotal:</span>
+                  <span>₹{completedOrder.subtotal}</span>
+                </div>
+                {completedOrder.discount > 0 && (
+                  <div className="flex justify-between text-rose-600">
+                    <span>Discount:</span>
+                    <span>-₹{completedOrder.discount}</span>
+                  </div>
+                )}
+                {completedOrder.taxAmount > 0 && (
+                  <div className="flex justify-between text-slate-600 text-[10px]">
+                    <span>CGST + SGST ({completedOrder.taxPercent}%):</span>
+                    <span>+₹{completedOrder.taxAmount}</span>
+                  </div>
+                )}
+                <div className="flex justify-between text-sm font-black border-y border-slate-900 py-1">
+                  <span>NET PAYABLE:</span>
+                  <span>₹{completedOrder.totalAmount}</span>
+                </div>
+              </div>
+
+              {/* Dynamic UPI QR Code Preview inside Bill */}
+              {currentHostelDoc?.upiId && (
+                <div className="text-center pt-2 space-y-1">
+                  <div className="inline-block p-2 bg-white rounded-lg border border-slate-300">
+                    <QRCodeSVG 
+                      id="thermal-preview-qr" 
+                      value={upiLinkForPreview} 
+                      size={95} 
+                    />
+                  </div>
+                  <p className="text-[9px] font-bold text-slate-600">Scan to Pay via UPI</p>
+                </div>
+              )}
+
+              <p className="text-center text-[9px] text-slate-500 pt-1">
+                Thank You! Visit Again
+              </p>
+            </div>
+
+            {/* PRIMARY PRINT BUTTON */}
             <button
               type="button"
               onClick={() => {
-                if (preferredPrintFormat === '80mm') {
-                  printRestaurantReceipt(completedOrder, currentHostelDoc);
+                if (preferredPrintFormat === '80mm' || preferredPrintFormat === '58mm') {
+                  printRestaurantReceipt(completedOrder, currentHostelDoc, preferredPrintFormat);
                 } else {
                   printRestaurantGstInvoice(completedOrder, currentHostelDoc);
                 }
               }}
-              className="w-full py-3 px-4 bg-slate-900 hover:bg-black text-white text-xs font-black uppercase tracking-wider rounded-xl transition-all shadow-md active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full py-3 px-4 bg-slate-900 hover:bg-black text-white text-xs font-black uppercase tracking-wider rounded-2xl transition-all shadow-md active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
             >
-              <Printer size={15} />
+              <Printer size={16} />
               <span>
                 {preferredPrintFormat === '80mm'
-                  ? (isHindi ? '🖨️ रसीद प्रिंट करें (80mm POS Slip)' : '🖨️ Print 80mm POS Slip')
-                  : (isHindi ? '🖨️ टैक्स इनवॉइस प्रिंट करें (A4 GST)' : '🖨️ Print GST Tax Invoice (A4)')}
+                  ? '🖨️ Print 80mm POS Bill'
+                  : preferredPrintFormat === '58mm'
+                    ? '🖨️ Print 58mm Mini Roll'
+                    : '🖨️ Print A4 GST Invoice'}
               </span>
             </button>
 
-            {/* Kitchen KOT & WhatsApp Quick Actions */}
+            {/* Quick Actions Grid: KOT & WhatsApp */}
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => printKitchenKOT(completedOrder, currentHostelDoc)}
-                className="py-2 px-3 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                onClick={() => printKitchenKOT(completedOrder, currentHostelDoc, preferredPrintFormat)}
+                className="py-2.5 px-3 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-black rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5"
               >
                 <ChefHat size={14} />
-                <span>{isHindi ? 'किचन पर्ची (KOT)' : 'Kitchen KOT'}</span>
+                <span>{isHindi ? '🍳 किचन KOT' : '🍳 Kitchen KOT'}</span>
               </button>
               <a
                 href={getRestaurantWhatsAppShareUrl(completedOrder, currentHostelDoc)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="py-2 px-3 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 text-center"
+                className="py-2.5 px-3 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-300 text-xs font-black rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 text-center"
               >
                 <Share2 size={14} />
                 <span>WhatsApp</span>
@@ -1556,7 +2142,7 @@ export default function RestaurantPos() {
               }}
               className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-all cursor-pointer"
             >
-              {isHindi ? 'अगला ऑर्डर लें (Enter / Esc)' : 'Take Next Order (Enter / Esc)'}
+              {isHindi ? '⚡ अगला ऑर्डर लें (Enter / Esc)' : '⚡ Next Order (Enter / Esc)'}
             </button>
           </div>
         </div>
@@ -1565,7 +2151,7 @@ export default function RestaurantPos() {
       {/* MODAL: ADD / EDIT MENU ITEM */}
       {showItemModal && (
         <div className="fixed inset-0 z-[10000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900">
                 {editingItem ? (isHindi ? 'आइटम संपादित करें' : 'Edit Menu Item') : (isHindi ? 'नया डिश / आइटम जोड़ें' : 'Add New Menu Item')}
@@ -1652,7 +2238,7 @@ export default function RestaurantPos() {
                     onChange={(e) => setItemForm(f => ({ ...f, isAvailable: e.target.checked }))}
                     className="h-4 w-4 text-slate-900 rounded-sm cursor-pointer"
                   />
-                  <span>Available (स्टॉक में है)</span>
+                  <span>Available (उपलब्ध है)</span>
                 </label>
               </div>
 
@@ -1676,13 +2262,60 @@ export default function RestaurantPos() {
         </div>
       )}
 
+      {/* MODAL: EDIT FSSAI NUMBER */}
+      {showFssaiModal && (
+        <div className="fixed inset-0 z-[10000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <h3 className="text-sm font-black text-slate-900">
+                {isHindi ? 'FSSAI लाइसेंस नंबर सेट करें' : 'Set FSSAI License Number'}
+              </h3>
+              <button onClick={() => setShowFssaiModal(false)} className="p-1 text-slate-400 hover:text-slate-700 rounded-full">
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleSaveFssai} className="space-y-3">
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                  14-Digit FSSAI License Number
+                </label>
+                <input
+                  type="text"
+                  maxLength={14}
+                  value={tempFssai}
+                  onChange={(e) => setTempFssai(e.target.value.replace(/\D/g, ''))}
+                  placeholder="e.g. 10019011000123"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-900 outline-hidden"
+                  autoFocus
+                />
+              </div>
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowFssaiModal(false)}
+                  className="flex-1 py-2 text-xs font-bold text-slate-600 bg-slate-100 rounded-xl"
+                >
+                  {isHindi ? 'रद्द करें' : 'Cancel'}
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2 text-xs font-black uppercase text-white bg-slate-900 hover:bg-black rounded-xl shadow-xs"
+                >
+                  {isHindi ? 'सुरक्षित करें' : 'Save'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* DYNAMIC UPI QR MODAL FOR RESTAURANT COUNTER */}
       {showUpiModal && pendingOrderPayload && (
         <div className="fixed inset-0 z-[10000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 space-y-4 text-center">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2">
               <h3 className="text-sm font-black text-slate-900">
-                {isHindi ? 'क्यूआर स्कैन करके भुगतान करें' : 'Scan QR to Pay Bill'}
+                {isHindi ? 'क्यूआर स्कैन करके भुगतान करें' : 'Scan QR to Pay Food Bill'}
               </h3>
               <button onClick={() => setShowUpiModal(false)} className="p-1 text-slate-400 hover:text-slate-700 rounded-full">
                 <X size={18} />
@@ -1693,8 +2326,8 @@ export default function RestaurantPos() {
               amount={grandTotal}
               hostel={currentHostelDoc}
               guestName={guestName || companyName || 'Restaurant Guest'}
-              roomNumber={customTableOrRoom || 'Counter'}
-              transactionNote={`POS Bill - ${customTableOrRoom || 'Counter'}`}
+              roomNumber={effectiveTarget}
+              transactionNote={`POS Bill - ${effectiveTarget}`}
             />
 
             <div className="flex items-center gap-2 pt-2">

@@ -7,7 +7,10 @@ const {
   updateMenuItem,
   deleteMenuItem,
   getOrders,
-  createOrder
+  createOrder,
+  settleOrder,
+  addItemsToOrder,
+  cancelOrder
 } = require('../controllers/restaurantController');
 
 router.use(protect);
@@ -21,5 +24,8 @@ router.delete('/menu/:id', deleteMenuItem);
 // Order / Billing Routes
 router.get('/orders', getOrders);
 router.post('/orders', createOrder);
+router.put('/orders/:id/settle', settleOrder);
+router.put('/orders/:id/items', addItemsToOrder);
+router.put('/orders/:id/cancel', cancelOrder);
 
 module.exports = router;

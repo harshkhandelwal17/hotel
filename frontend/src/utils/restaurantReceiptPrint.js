@@ -11,7 +11,12 @@ function esc(str) {
 
 function fmtCurrency(num) {
   const n = Number(num) || 0;
-  return '₹' + n.toLocaleString('en-IN');
+  return '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function fmtCurrencyPlain(num) {
+  const n = Number(num) || 0;
+  return n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 // Convert number to Indian currency words
@@ -59,245 +64,50 @@ function numberToWordsINR(amount) {
 }
 
 /**
- * 🖨️ 1. THERMAL POS RECEIPT (80mm / 3-inch roll format)
+ * ⚡ Ultra-reliable hidden iframe print executor.
+ * Never blocked by popup blockers! Does not leave ugly blank tabs.
  */
-export function printRestaurantReceipt(order, hostel = null) {
-  const dateStr = order.createdAt ? format(new Date(order.createdAt), 'dd/MM/yyyy, hh:mm a') : format(new Date(), 'dd/MM/yyyy, hh:mm a');
-  const hotelName = hostel?.name || 'Hotel Cafe & Restaurant';
-  const hotelAddress = hostel?.address || '';
-  const hotelPhone = hostel?.contactNumber || '';
-  const hotelGst = hostel?.gstin || '';
+function executePrint(html, fallbackTitle = 'Print') {
+  try {
+    let iframe = document.getElementById('pos-print-frame');
+    if (!iframe) {
+      iframe = document.createElement('iframe');
+      iframe.id = 'pos-print-frame';
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      iframe.style.visibility = 'hidden';
+      document.body.appendChild(iframe);
+    }
 
-  const items = order.items || [];
+    const doc = iframe.contentWindow.document;
+    doc.open();
+    doc.write(html);
+    doc.close();
 
-  const html = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title>Receipt - ${esc(order.orderNumber)}</title>
-  <style>
-    @page {
-      size: 80mm auto;
-      margin: 3mm 2mm;
-    }
-    * {
-      box-sizing: border-box;
-      -webkit-print-color-adjust: exact !important;
-      print-color-adjust: exact !important;
-    }
-    body {
-      margin: 0;
-      padding: 6px;
-      font-family: 'Courier New', Courier, monospace, -apple-system, sans-serif;
-      font-size: 12px;
-      color: #000000;
-      background: #ffffff;
-      width: 76mm;
-      margin: 0 auto;
-    }
-    .text-center { text-align: center; }
-    .text-right { text-align: right; }
-    .text-left { text-align: left; }
-    .font-bold { font-weight: bold; }
-    
-    .header {
-      text-align: center;
-      margin-bottom: 6px;
-    }
-    .title {
-      font-size: 15px;
-      font-weight: 900;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-    }
-    .sub {
-      font-size: 10px;
-      margin-top: 1px;
-    }
-    .divider {
-      border-top: 1px dashed #000000;
-      margin: 6px 0;
-    }
-    .meta-row {
-      display: flex;
-      justify-content: space-between;
-      font-size: 10px;
-      margin-bottom: 2px;
-    }
-    .items-table {
-      width: 100%;
-      border-collapse: collapse;
-      margin: 6px 0;
-      font-size: 11px;
-    }
-    .items-table th {
-      border-top: 1px dashed #000;
-      border-bottom: 1px dashed #000;
-      padding: 4px 1px;
-      font-weight: bold;
-    }
-    .items-table td {
-      padding: 3px 1px;
-    }
-    .total-row {
-      display: flex;
-      justify-content: space-between;
-      font-size: 11px;
-      margin-bottom: 3px;
-    }
-    .grand-total {
-      font-size: 14px;
-      font-weight: 900;
-      border-top: 1px solid #000;
-      border-bottom: 1px solid #000;
-      padding: 4px 0;
-      margin: 4px 0;
-    }
-    .badge {
-      display: inline-block;
-      padding: 2px 6px;
-      border: 1px solid #000;
-      border-radius: 4px;
-      font-weight: bold;
-      font-size: 10px;
-      margin-top: 4px;
-    }
-    .footer {
-      text-align: center;
-      font-size: 10px;
-      margin-top: 8px;
-    }
-    .no-print {
-      text-align: center;
-      margin-bottom: 10px;
-    }
-    .btn-print {
-      background: #000;
-      color: #fff;
-      border: none;
-      padding: 6px 14px;
-      border-radius: 6px;
-      font-weight: bold;
-      cursor: pointer;
-    }
-    @media print {
-      .no-print { display: none; }
-      body { width: 100%; padding: 0; }
-    }
-  </style>
-</head>
-<body>
-  <div class="no-print">
-    <button class="btn-print" onclick="window.print()">🖨️ Print 80mm POS Bill</button>
-  </div>
+    // Allow CSS, web fonts & images 200ms to settle before triggering OS print dialog
+    setTimeout(() => {
+      try {
+        iframe.contentWindow.focus();
+        iframe.contentWindow.print();
+      } catch (err) {
+        console.warn('Iframe print error, falling back to window.open:', err);
+        fallbackWindowPrint(html, fallbackTitle);
+      }
+    }, 200);
+  } catch (err) {
+    console.warn('executePrint iframe setup failed, using popup fallback:', err);
+    fallbackWindowPrint(html, fallbackTitle);
+  }
+}
 
-  <div class="header">
-    <div class="title">${esc(hotelName)}</div>
-    ${hotelAddress ? `<div class="sub">${esc(hotelAddress)}</div>` : ''}
-    ${hotelPhone ? `<div class="sub">Tel: ${esc(hotelPhone)}</div>` : ''}
-    ${hotelGst ? `<div class="sub">GSTIN: ${esc(hotelGst)}</div>` : ''}
-    <div class="divider"></div>
-    <div class="font-bold" style="font-size: 11px; text-transform: uppercase;">
-      ${order.isB2B ? 'TAX INVOICE' : 'RESTAURANT RECEIPT'}
-    </div>
-  </div>
-
-  <div class="meta-row">
-    <span>Bill No: <strong>${esc(order.orderNumber)}</strong></span>
-    <span>${esc(order.orderType || 'Room Service')}</span>
-  </div>
-  <div class="meta-row">
-    <span>Date: ${esc(dateStr)}</span>
-  </div>
-  ${order.tableOrRoom ? `
-    <div class="meta-row">
-      <span>Target: <strong>${esc(order.tableOrRoom)}</strong></span>
-    </div>
-  ` : ''}
-  ${order.isB2B && order.companyName ? `
-    <div class="meta-row">
-      <span>M/s: <strong>${esc(order.companyName)}</strong></span>
-    </div>
-    ${order.gstin ? `<div class="meta-row"><span>GSTIN: <strong>${esc(order.gstin)}</strong></span></div>` : ''}
-  ` : (order.guestName && order.guestName !== 'Walk-in Guest') ? `
-    <div class="meta-row">
-      <span>Guest: ${esc(order.guestName)}</span>
-    </div>
-  ` : ''}
-
-  <table class="items-table">
-    <thead>
-      <tr>
-        <th class="text-left" style="width: 50%;">Item</th>
-        <th class="text-center" style="width: 15%;">Qty</th>
-        <th class="text-right" style="width: 15%;">Rate</th>
-        <th class="text-right" style="width: 20%;">Amt</th>
-      </tr>
-    </thead>
-    <tbody>
-      ${items.map(it => `
-        <tr>
-          <td class="text-left">
-            ${esc(it.name)}
-            ${it.notes ? `<div style="font-size: 9px; font-style: italic; color: #444;">(${esc(it.notes)})</div>` : ''}
-          </td>
-          <td class="text-center">${it.quantity}</td>
-          <td class="text-right">${fmtCurrency(it.price).replace('₹', '')}</td>
-          <td class="text-right font-bold">${fmtCurrency(it.total).replace('₹', '')}</td>
-        </tr>
-      `).join('')}
-    </tbody>
-  </table>
-
-  <div class="divider"></div>
-
-  <div class="total-row">
-    <span>Subtotal:</span>
-    <span class="font-bold">${fmtCurrency(order.subtotal || order.totalAmount)}</span>
-  </div>
-  ${order.discount > 0 ? `
-    <div class="total-row">
-      <span>Discount:</span>
-      <span>-${fmtCurrency(order.discount)}</span>
-    </div>
-  ` : ''}
-  ${order.taxAmount > 0 ? `
-    <div class="total-row">
-      <span>Tax / GST (${order.taxPercent}%):</span>
-      <span>+${fmtCurrency(order.taxAmount)}</span>
-    </div>
-  ` : ''}
-
-  <div class="total-row grand-total">
-    <span>TOTAL:</span>
-    <span>${fmtCurrency(order.totalAmount)}</span>
-  </div>
-
-  <div class="text-center">
-    <div class="badge">
-      ${order.paymentStatus === 'Charged to Room' ? `CHARGED TO ${esc(order.tableOrRoom || 'ROOM')}` : `PAID VIA ${esc(order.paymentMethod || 'CASH')}`}
-    </div>
-  </div>
-
-  <div class="footer">
-    <div class="divider"></div>
-    <div>Thank you for dining with us!</div>
-    <div style="font-size: 9px; margin-top: 3px; color: #444;">Please visit again</div>
-  </div>
-
-  <script>
-    window.addEventListener('load', function() {
-      setTimeout(function() {
-        try { window.print(); } catch(e) {}
-      }, 300);
-    });
-  </script>
-</body>
-</html>`;
-
+function fallbackWindowPrint(html, title) {
   const w = window.open('', '_blank');
   if (!w) {
-    alert('Please allow popups to print the restaurant receipt.');
+    alert('Please allow popups for printing receipts.');
     return;
   }
   w.document.open();
@@ -306,16 +116,581 @@ export function printRestaurantReceipt(order, hostel = null) {
 }
 
 /**
- * 📄 2. CORPORATE & B2B GST TAX INVOICE (Full A4 / A5 Standard Format)
+ * 🖨️ 1. PETPOOJA-STYLE PROFESSIONAL THERMAL RECEIPT (80mm 3-inch & 58mm 2-inch)
+ */
+export function printRestaurantReceipt(order, hostel = null, formatType = '80mm', customQrSvg = null) {
+  const is58 = formatType === '58mm';
+  const dateStr = order.createdAt 
+    ? format(new Date(order.createdAt), 'dd/MM/yyyy, hh:mm a') 
+    : format(new Date(), 'dd/MM/yyyy, hh:mm a');
+
+  const hotelName = hostel?.name || 'Hotel Restaurant & Cafe';
+  const hotelAddress = hostel?.address || '';
+  const hotelPhone = hostel?.contactNumber || '';
+  const hotelGst = hostel?.gstin || '';
+  const fssai = hostel?.fssaiNumber || '';
+  const upiId = hostel?.upiId?.trim() || '';
+  const upiPayee = hostel?.upiPayeeName?.trim() || hotelName;
+
+  const items = order.items || [];
+  const subtotal = Number(order.subtotal) || Number(order.totalAmount) || 0;
+  const discount = Number(order.discount) || 0;
+  const taxable = Math.max(0, subtotal - discount);
+  const taxAmount = Number(order.taxAmount) || 0;
+  const taxPercent = Number(order.taxPercent) || 0;
+  const cgst = Number(order.cgst) || (taxAmount > 0 ? Math.round((taxAmount / 2) * 100) / 100 : 0);
+  const sgst = Number(order.sgst) || (taxAmount > 0 ? Math.round((taxAmount - cgst) * 100) / 100 : 0);
+  const grandTotal = Number(order.totalAmount) || Math.round(taxable + taxAmount);
+
+  // Generate UPI payment URL if UPI ID exists
+  const targetLabel = order.tableOrRoom || order.orderType || 'Counter';
+  const upiNote = `${targetLabel} - ${order.orderNumber}`;
+  const upiUrl = upiId 
+    ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(upiPayee)}&am=${grandTotal.toFixed(2)}&cu=INR&tn=${encodeURIComponent(upiNote)}` 
+    : '';
+
+  // Thermal width: 72mm for 80mm roll, 48mm for 58mm roll
+  const printableWidth = is58 ? '48mm' : '72mm';
+  const fontSizeBase = is58 ? '10px' : '11px';
+  const fontSizeTitle = is58 ? '13px' : '15px';
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Receipt - ${esc(order.orderNumber)}</title>
+  <style>
+    @page {
+      size: ${is58 ? '58mm auto' : '80mm auto'};
+      margin: 0;
+    }
+    * {
+      box-sizing: border-box;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      width: ${printableWidth};
+      max-width: ${printableWidth};
+      margin: 0 auto;
+      padding: ${is58 ? '4px 2px' : '6px 4px'};
+      font-family: 'Courier New', Courier, monospace, -apple-system, sans-serif;
+      font-size: ${fontSizeBase};
+      line-height: 1.25;
+      color: #000000;
+      background: #ffffff;
+    }
+    .text-center { text-align: center; }
+    .text-right { text-align: right; }
+    .text-left { text-align: left; }
+    .font-bold { font-weight: bold; }
+    .uppercase { text-transform: uppercase; }
+
+    .header {
+      text-align: center;
+      margin-bottom: 4px;
+    }
+    .restaurant-name {
+      font-size: ${fontSizeTitle};
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      line-height: 1.2;
+    }
+    .sub-meta {
+      font-size: ${is58 ? '8.5px' : '9.5px'};
+      margin-top: 1px;
+      color: #222;
+    }
+    .dashed-line {
+      border-top: 1px dashed #000;
+      margin: 4px 0;
+    }
+    .double-line {
+      border-top: 1px solid #000;
+      border-bottom: 1px solid #000;
+      height: 2px;
+      margin: 4px 0;
+    }
+    .bill-title-box {
+      border: 1px solid #000;
+      padding: 2px 4px;
+      margin: 3px 0;
+      font-size: ${is58 ? '9px' : '10px'};
+      font-weight: bold;
+      text-align: center;
+      text-transform: uppercase;
+    }
+    .meta-grid {
+      font-size: ${is58 ? '9px' : '10px'};
+      line-height: 1.35;
+      margin-bottom: 3px;
+    }
+    .meta-row {
+      display: flex;
+      justify-content: space-between;
+    }
+    
+    /* 80mm Table Styling */
+    .items-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: ${fontSizeBase};
+      margin: 3px 0;
+    }
+    .items-table th {
+      border-top: 1px dashed #000;
+      border-bottom: 1px dashed #000;
+      padding: 3px 0;
+      font-weight: bold;
+      font-size: ${is58 ? '9px' : '10px'};
+      text-transform: uppercase;
+    }
+    .items-table td {
+      padding: 2.5px 0;
+      vertical-align: top;
+    }
+
+    /* 58mm 2-Line Item Styling */
+    .item-58-block {
+      border-bottom: 1px dotted #ccc;
+      padding: 2px 0;
+      font-size: 9.5px;
+    }
+    .item-58-name {
+      font-weight: bold;
+      text-transform: uppercase;
+    }
+    .item-58-calc {
+      display: flex;
+      justify-content: space-between;
+      color: #333;
+      font-size: 9px;
+    }
+
+    .calc-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: ${is58 ? '9.5px' : '10.5px'};
+      margin-bottom: 2px;
+    }
+    .grand-total-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: ${is58 ? '13px' : '15px'};
+      font-weight: 900;
+      border-top: 1px solid #000;
+      border-bottom: 1px solid #000;
+      padding: 3px 0;
+      margin: 4px 0;
+    }
+    .payment-badge {
+      text-align: center;
+      font-size: ${is58 ? '10px' : '11px'};
+      font-weight: 900;
+      border: 1px solid #000;
+      padding: 3px 6px;
+      margin: 4px 0;
+      text-transform: uppercase;
+    }
+    .qr-section {
+      text-align: center;
+      margin: 6px 0 3px 0;
+    }
+    .qr-container {
+      display: inline-block;
+      padding: 4px;
+      background: #fff;
+    }
+    .qr-caption {
+      font-size: 8.5px;
+      font-weight: bold;
+      margin-top: 2px;
+    }
+    .footer {
+      text-align: center;
+      font-size: ${is58 ? '8.5px' : '9.5px'};
+      margin-top: 6px;
+      line-height: 1.35;
+    }
+    .paper-cut-space {
+      height: 18mm;
+    }
+    @media print {
+      body { width: 100%; margin: 0; padding: 2px; }
+      .no-print { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="restaurant-name">${esc(hotelName)}</div>
+    ${hotelAddress ? `<div class="sub-meta">${esc(hotelAddress)}</div>` : ''}
+    ${hotelPhone ? `<div class="sub-meta">Tel: ${esc(hotelPhone)}</div>` : ''}
+    ${hotelGst ? `<div class="sub-meta"><strong>GSTIN: ${esc(hotelGst)}</strong></div>` : ''}
+    ${fssai ? `<div class="sub-meta">FSSAI Lic: ${esc(fssai)}</div>` : ''}
+    
+    <div class="bill-title-box">
+      ${order.isB2B ? 'TAX INVOICE' : 'RETAIL BILL / CASH MEMO'}
+    </div>
+  </div>
+
+  <div class="meta-grid">
+    <div class="meta-row">
+      <span>Bill #: <strong>${esc(order.orderNumber)}</strong></span>
+      <span>${esc(order.orderType || 'Room Service')}</span>
+    </div>
+    <div class="meta-row">
+      <span>Date: ${esc(dateStr)}</span>
+      ${order.billedBy?.name ? `<span>By: ${esc(order.billedBy.name)}</span>` : ''}
+    </div>
+    ${order.tableOrRoom ? `
+      <div class="meta-row" style="font-size: ${is58 ? '10px' : '11px'}; font-weight: 900; margin-top: 1px;">
+        <span>Target: [ ${esc(order.tableOrRoom)} ]</span>
+      </div>
+    ` : ''}
+    ${order.isB2B && order.companyName ? `
+      <div class="meta-row">
+        <span>M/s: <strong>${esc(order.companyName)}</strong></span>
+      </div>
+      ${order.gstin ? `<div class="meta-row"><span>GSTIN: <strong>${esc(order.gstin)}</strong></span></div>` : ''}
+    ` : (order.guestName && order.guestName !== 'Walk-in Guest') ? `
+      <div class="meta-row">
+        <span>Guest: ${esc(order.guestName)}</span>
+        ${order.guestPhone ? `<span>Mob: ${esc(order.guestPhone)}</span>` : ''}
+      </div>
+    ` : ''}
+  </div>
+
+  ${is58 ? `
+    <!-- 58mm OPTIMIZED 2-LINE ITEM LIST (Zero Cutoff Guaranteed) -->
+    <div class="dashed-line"></div>
+    <div class="meta-row font-bold" style="font-size: 9px; text-transform: uppercase;">
+      <span>Item Description</span>
+      <span>Amount</span>
+    </div>
+    <div class="dashed-line"></div>
+    ${items.map(it => `
+      <div class="item-58-block">
+        <div class="item-58-name">${esc(it.name)}</div>
+        ${it.notes ? `<div style="font-size: 8px; color: #555; font-style: italic;">(${esc(it.notes)})</div>` : ''}
+        <div class="item-58-calc">
+          <span>${it.quantity} x ₹${fmtCurrencyPlain(it.price)}</span>
+          <span class="font-bold">₹${fmtCurrencyPlain(it.total || (it.price * it.quantity))}</span>
+        </div>
+      </div>
+    `).join('')}
+  ` : `
+    <!-- 80mm STANDARD 4-COLUMN ITEM TABLE -->
+    <table class="items-table">
+      <thead>
+        <tr>
+          <th class="text-left" style="width: 46%;">Item</th>
+          <th class="text-center" style="width: 14%;">Qty</th>
+          <th class="text-right" style="width: 18%;">Rate</th>
+          <th class="text-right" style="width: 22%;">Amount</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${items.map(it => `
+          <tr>
+            <td class="text-left font-bold">
+              ${esc(it.name)}
+              ${it.notes ? `<div style="font-size: 8.5px; font-weight: normal; color: #444; font-style: italic;">(${esc(it.notes)})</div>` : ''}
+            </td>
+            <td class="text-center">${it.quantity}</td>
+            <td class="text-right font-mono">${fmtCurrencyPlain(it.price)}</td>
+            <td class="text-right font-mono font-bold">${fmtCurrencyPlain(it.total || (it.price * it.quantity))}</td>
+          </tr>
+        `).join('')}
+      </tbody>
+    </table>
+  `}
+
+  <div class="dashed-line"></div>
+
+  <!-- FINANCIAL BREAKDOWN -->
+  <div class="calc-row">
+    <span>Subtotal:</span>
+    <span class="font-mono font-bold">${fmtCurrency(subtotal)}</span>
+  </div>
+  ${discount > 0 ? `
+    <div class="calc-row">
+      <span>Discount:</span>
+      <span class="font-mono">-${fmtCurrency(discount)}</span>
+    </div>
+  ` : ''}
+  ${taxAmount > 0 ? `
+    <div class="calc-row">
+      <span>Taxable Value:</span>
+      <span class="font-mono">${fmtCurrency(taxable)}</span>
+    </div>
+    <div class="calc-row">
+      <span>CGST (${(taxPercent / 2).toFixed(1)}%):</span>
+      <span class="font-mono">+${fmtCurrency(cgst)}</span>
+    </div>
+    <div class="calc-row">
+      <span>SGST (${(taxPercent / 2).toFixed(1)}%):</span>
+      <span class="font-mono">+${fmtCurrency(sgst)}</span>
+    </div>
+  ` : ''}
+
+  <div class="grand-total-row">
+    <span>NET PAYABLE:</span>
+    <span class="font-mono">${fmtCurrency(grandTotal)}</span>
+  </div>
+
+  <div class="payment-badge">
+    ${order.paymentStatus === 'Charged to Room'
+      ? `CHARGED TO ${esc(order.tableOrRoom || 'ROOM FOLIO')}`
+      : `PAID VIA ${esc(order.paymentMethod || 'CASH')}`}
+  </div>
+
+  <!-- DYNAMIC UPI QR CODE PRINTED DIRECTLY ON RECEIPT -->
+  ${upiId ? `
+    <div class="qr-section">
+      <div class="qr-container">
+        ${customQrSvg ? customQrSvg : `
+          <img 
+            src="https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${encodeURIComponent(upiUrl)}" 
+            alt="Scan to Pay UPI" 
+            width="${is58 ? 95 : 115}" 
+            height="${is58 ? 95 : 115}" 
+            style="display: block; margin: 0 auto;"
+          />
+        `}
+      </div>
+      <div class="qr-caption">Scan with PhonePe / GPay / Paytm</div>
+      <div class="sub-meta">UPI ID: <strong>${esc(upiId)}</strong></div>
+    </div>
+  ` : ''}
+
+  <div class="dashed-line"></div>
+
+  <div class="footer">
+    <div class="font-bold">THANK YOU! VISIT AGAIN</div>
+    <div>GST SAC: 996331 (Restaurant Services)</div>
+    <div style="font-size: 8px; color: #555; margin-top: 2px;">Software Powered by Hotel PMS POS</div>
+  </div>
+
+  <!-- Extra feed spacing so tear cutter doesn't cut through the text -->
+  <div class="paper-cut-space"></div>
+</body>
+</html>`;
+
+  executePrint(html, `POS-Bill-${order.orderNumber}`);
+}
+
+/**
+ * 🍳 2. KITCHEN ORDER TICKET (KOT) (80mm & 58mm)
+ * High contrast, massive Table/Room indicator, no prices/taxes.
+ */
+export function printKitchenKOT(order, hostel = null, formatType = '80mm') {
+  const is58 = formatType === '58mm';
+  const dateStr = order.createdAt 
+    ? format(new Date(order.createdAt), 'dd/MM/yyyy, hh:mm a') 
+    : format(new Date(), 'dd/MM/yyyy, hh:mm a');
+
+  const hotelName = hostel?.name || 'Hotel Kitchen';
+  const target = order.tableOrRoom || (order.orderType === 'Quick Counter' ? 'COUNTER / TAKEAWAY' : order.orderType || 'KITCHEN');
+  const items = order.items || [];
+  const printableWidth = is58 ? '48mm' : '72mm';
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>KOT - ${esc(order.orderNumber)}</title>
+  <style>
+    @page {
+      size: ${is58 ? '58mm auto' : '80mm auto'};
+      margin: 0;
+    }
+    * {
+      box-sizing: border-box;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      width: ${printableWidth};
+      max-width: ${printableWidth};
+      margin: 0 auto;
+      padding: ${is58 ? '4px 2px' : '6px 4px'};
+      font-family: 'Courier New', Courier, monospace, -apple-system, sans-serif;
+      font-size: ${is58 ? '11px' : '12px'};
+      line-height: 1.25;
+      color: #000;
+      background: #fff;
+    }
+    .text-center { text-align: center; }
+    .text-left { text-align: left; }
+    .font-bold { font-weight: bold; }
+    .uppercase { text-transform: uppercase; }
+
+    .kot-header-box {
+      border: 2px solid #000;
+      text-align: center;
+      padding: 3px 0;
+      margin-bottom: 4px;
+      font-size: ${is58 ? '13px' : '15px'};
+      font-weight: 900;
+      letter-spacing: 1px;
+    }
+    .target-box {
+      font-size: ${is58 ? '16px' : '20px'};
+      font-weight: 900;
+      text-align: center;
+      border: 2px dashed #000;
+      padding: 5px 2px;
+      margin: 5px 0;
+      text-transform: uppercase;
+      background: #eee;
+    }
+    .meta-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: ${is58 ? '9px' : '10.5px'};
+      font-weight: bold;
+      margin-bottom: 2px;
+    }
+    .dashed-line {
+      border-top: 2px dashed #000;
+      margin: 5px 0;
+    }
+    .kot-items-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 4px 0;
+    }
+    .kot-items-table th {
+      border-top: 1px dashed #000;
+      border-bottom: 1px dashed #000;
+      padding: 3px 0;
+      font-size: ${is58 ? '9.5px' : '11px'};
+      text-transform: uppercase;
+      font-weight: 900;
+    }
+    .kot-items-table td {
+      padding: 4px 0;
+      vertical-align: top;
+      border-bottom: 1px dotted #888;
+    }
+    .qty-badge {
+      font-size: ${is58 ? '14px' : '17px'};
+      font-weight: 900;
+      text-align: center;
+      display: block;
+    }
+    .item-name {
+      font-size: ${is58 ? '11px' : '13px'};
+      font-weight: 900;
+      text-transform: uppercase;
+    }
+    .item-note {
+      font-size: ${is58 ? '9px' : '10px'};
+      font-weight: bold;
+      font-style: italic;
+      color: #111;
+      margin-top: 2px;
+      background: #f4f4f4;
+      padding: 1px 3px;
+    }
+    .order-note-box {
+      margin-top: 6px;
+      padding: 4px;
+      border: 1px solid #000;
+      font-size: ${is58 ? '9.5px' : '11px'};
+      font-weight: bold;
+    }
+    .footer {
+      text-align: center;
+      font-size: 9.5px;
+      font-weight: 900;
+      margin-top: 6px;
+    }
+    .paper-cut-space {
+      height: 18mm;
+    }
+  </style>
+</head>
+<body>
+  <div class="kot-header-box">
+    KITCHEN KOT
+  </div>
+
+  <div class="target-box">
+    ${esc(target)}
+  </div>
+
+  <div class="meta-row">
+    <span>KOT #: <strong>${esc(order.orderNumber)}</strong></span>
+    <span>${esc(order.orderType || 'Room Service')}</span>
+  </div>
+  <div class="meta-row">
+    <span>Time: ${esc(dateStr)}</span>
+    ${order.guestName && order.guestName !== 'Walk-in Guest' ? `<span>${esc(order.guestName)}</span>` : ''}
+  </div>
+
+  <div class="dashed-line"></div>
+
+  <table class="kot-items-table">
+    <thead>
+      <tr>
+        <th style="width: 24%; text-align: center;">Qty</th>
+        <th style="width: 76%; text-align: left;">Item & Cooking Notes</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${items.map(it => `
+        <tr>
+          <td class="qty-badge">${it.quantity}x</td>
+          <td>
+            <div class="item-name">${esc(it.name)}</div>
+            ${it.notes ? `<div class="item-note">👉 Note: ${esc(it.notes)}</div>` : ''}
+          </td>
+        </tr>
+      `).join('')}
+    </tbody>
+  </table>
+
+  ${order.notes ? `
+    <div class="order-note-box">
+      <strong>Special Instruction:</strong><br>
+      ${esc(order.notes)}
+    </div>
+  ` : ''}
+
+  <div class="dashed-line"></div>
+  <div class="footer">
+    *** CHEF COPY - PREPARE ORDER ***
+  </div>
+
+  <div class="paper-cut-space"></div>
+</body>
+</html>`;
+
+  executePrint(html, `KOT-${order.orderNumber}`);
+}
+
+/**
+ * 📄 3. CORPORATE & B2B GST TAX INVOICE (Full A4 / A5 Standard Format)
  */
 export function printRestaurantGstInvoice(order, hostel = null) {
-  const dateStr = order.createdAt ? format(new Date(order.createdAt), 'dd MMMM yyyy, hh:mm a') : format(new Date(), 'dd MMMM yyyy, hh:mm a');
+  const dateStr = order.createdAt 
+    ? format(new Date(order.createdAt), 'dd MMMM yyyy, hh:mm a') 
+    : format(new Date(), 'dd MMMM yyyy, hh:mm a');
+
   const hotelName = hostel?.name || 'Hotel Restaurant';
   const hotelAddress = hostel?.address || '';
   const hotelPhone = hostel?.contactNumber || '';
   const hotelEmail = hostel?.email || '';
   const hotelGst = hostel?.gstin || '';
-  const hotelState = hotelGst ? hotelGst.slice(0, 2) : '08';
+  const fssai = hostel?.fssaiNumber || '';
+  const upiId = hostel?.upiId?.trim() || '';
 
   const clientName = order.companyName || order.guestName || 'Valued Customer';
   const clientGst = order.gstin || '';
@@ -430,13 +805,11 @@ export function printRestaurantGstInvoice(order, hostel = null) {
       margin-top: 2px;
       line-height: 1.4;
     }
-    .table-container {
-      margin-bottom: 20px;
-    }
     table.data-table {
       width: 100%;
       border-collapse: collapse;
       font-size: 12px;
+      margin-bottom: 20px;
     }
     table.data-table th {
       background: #0f172a;
@@ -543,7 +916,8 @@ export function printRestaurantGstInvoice(order, hostel = null) {
           ${hotelAddress ? `${esc(hotelAddress)}<br>` : ''}
           ${hotelPhone ? `Phone: ${esc(hotelPhone)} | ` : ''}
           ${hotelEmail ? `Email: ${esc(hotelEmail)}<br>` : ''}
-          ${hotelGst ? `<strong>GSTIN: ${esc(hotelGst)}</strong>` : ''}
+          ${hotelGst ? `<strong>GSTIN: ${esc(hotelGst)}</strong><br>` : ''}
+          ${fssai ? `FSSAI Lic No: <strong>${esc(fssai)}</strong>` : ''}
         </div>
       </div>
       <div class="invoice-title-block">
@@ -573,35 +947,33 @@ export function printRestaurantGstInvoice(order, hostel = null) {
       </div>
     </div>
 
-    <div class="table-container">
-      <table class="data-table">
-        <thead>
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th style="width: 6%; text-align: center;">#</th>
+          <th style="width: 44%; text-align: left;">Item Description</th>
+          <th style="width: 12%; text-align: center;">SAC</th>
+          <th style="width: 10%; text-align: center;">Qty</th>
+          <th style="width: 13%; text-align: right;">Rate (₹)</th>
+          <th style="width: 15%; text-align: right;">Amount (₹)</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${items.map((it, idx) => `
           <tr>
-            <th style="width: 6%; text-align: center;">#</th>
-            <th style="width: 44%; text-align: left;">Item Description</th>
-            <th style="width: 12%; text-align: center;">SAC</th>
-            <th style="width: 10%; text-align: center;">Qty</th>
-            <th style="width: 13%; text-align: right;">Rate (₹)</th>
-            <th style="width: 15%; text-align: right;">Amount (₹)</th>
+            <td style="text-align: center; color: #64748b;">${idx + 1}</td>
+            <td>
+              <strong>${esc(it.name)}</strong>
+              ${it.notes ? `<div style="font-size: 10px; color: #64748b; font-style: italic;">(${esc(it.notes)})</div>` : ''}
+            </td>
+            <td style="text-align: center; font-family: monospace;">${esc(order.hsnSacCode || '996331')}</td>
+            <td style="text-align: center; font-weight: 700;">${it.quantity}</td>
+            <td style="text-align: right; font-family: monospace;">${fmtCurrencyPlain(it.price)}</td>
+            <td style="text-align: right; font-family: monospace; font-weight: 700;">${fmtCurrencyPlain(it.total || (it.price * it.quantity))}</td>
           </tr>
-        </thead>
-        <tbody>
-          ${items.map((it, idx) => `
-            <tr>
-              <td style="text-align: center; color: #64748b;">${idx + 1}</td>
-              <td>
-                <strong>${esc(it.name)}</strong>
-                ${it.notes ? `<div style="font-size: 10px; color: #64748b; font-style: italic;">(${esc(it.notes)})</div>` : ''}
-              </td>
-              <td style="text-align: center; font-family: monospace;">${esc(order.hsnSacCode || '996331')}</td>
-              <td style="text-align: center; font-weight: 700;">${it.quantity}</td>
-              <td style="text-align: right; font-family: monospace;">${fmtCurrency(it.price).replace('₹', '')}</td>
-              <td style="text-align: right; font-family: monospace; font-weight: 700;">${fmtCurrency(it.total).replace('₹', '')}</td>
-            </tr>
-          `).join('')}
-        </tbody>
-      </table>
-    </div>
+        `).join('')}
+      </tbody>
+    </table>
 
     <div class="summary-section">
       <div class="words-box">
@@ -610,8 +982,9 @@ export function printRestaurantGstInvoice(order, hostel = null) {
           ${esc(amountInWords)}
         </span>
         <div style="margin-top: 12px; font-size: 10px; color: #64748b; line-height: 1.4;">
-          <em>• Food & Beverage Restaurant Services under GST SAC 996331.<br>
-          • This is a system-generated official Tax Invoice.</em>
+          • Food & Beverage Restaurant Services under GST SAC 996331.<br>
+          • This is a system-generated official Tax Invoice.
+          ${upiId ? `<br>• UPI ID for settlement: <strong>${esc(upiId)}</strong>` : ''}
         </div>
       </div>
 
@@ -637,11 +1010,11 @@ export function printRestaurantGstInvoice(order, hostel = null) {
           </div>
         ` : totalTax > 0 ? `
           <div class="totals-row">
-            <span>CGST (${(order.taxPercent || 5) / 2}%):</span>
+            <span>CGST (${((order.taxPercent || 5) / 2).toFixed(1)}%):</span>
             <span style="font-family: monospace;">+${fmtCurrency(cgst)}</span>
           </div>
           <div class="totals-row">
-            <span>SGST (${(order.taxPercent || 5) / 2}%):</span>
+            <span>SGST (${((order.taxPercent || 5) / 2).toFixed(1)}%):</span>
             <span style="font-family: monospace;">+${fmtCurrency(sgst)}</span>
           </div>
         ` : ''}
@@ -662,225 +1035,10 @@ export function printRestaurantGstInvoice(order, hostel = null) {
       </div>
     </div>
   </div>
-
-  <script>
-    window.addEventListener('load', function() {
-      setTimeout(function() {
-        try { window.print(); } catch(e) {}
-      }, 350);
-    });
-  </script>
 </body>
 </html>`;
 
-  const w = window.open('', '_blank');
-  if (!w) {
-    alert('Please allow popups to print the GST Tax Invoice.');
-    return;
-  }
-  w.document.open();
-  w.document.write(html);
-  w.document.close();
-}
-
-/**
- * 🍳 3. KITCHEN ORDER TICKET (KOT) (80mm / 3-inch roll format)
- */
-export function printKitchenKOT(order, hostel = null) {
-  const dateStr = order.createdAt ? format(new Date(order.createdAt), 'dd/MM/yyyy, hh:mm a') : format(new Date(), 'dd/MM/yyyy, hh:mm a');
-  const hotelName = hostel?.name || 'Hotel Kitchen';
-  const target = order.tableOrRoom || (order.orderType === 'Quick Counter' ? 'Counter / Takeaway' : order.orderType || 'Kitchen');
-  const items = order.items || [];
-
-  const html = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title>KOT - ${esc(order.orderNumber)}</title>
-  <style>
-    @page {
-      size: 80mm auto;
-      margin: 3mm 2mm;
-    }
-    * {
-      box-sizing: border-box;
-      -webkit-print-color-adjust: exact !important;
-      print-color-adjust: exact !important;
-    }
-    body {
-      margin: 0;
-      padding: 6px;
-      font-family: 'Courier New', Courier, monospace, -apple-system, sans-serif;
-      font-size: 13px;
-      color: #000000;
-      background: #ffffff;
-      width: 76mm;
-      margin: 0 auto;
-    }
-    .text-center { text-align: center; }
-    .text-right { text-align: right; }
-    .text-left { text-align: left; }
-    .font-bold { font-weight: bold; }
-    .header {
-      text-align: center;
-      margin-bottom: 6px;
-    }
-    .title {
-      font-size: 16px;
-      font-weight: 900;
-      letter-spacing: 1px;
-      border: 2px solid #000;
-      padding: 3px 6px;
-      display: inline-block;
-      margin-bottom: 4px;
-    }
-    .divider {
-      border-top: 2px dashed #000;
-      margin: 6px 0;
-    }
-    .target-box {
-      font-size: 17px;
-      font-weight: 900;
-      text-align: center;
-      background: #f1f5f9;
-      padding: 6px;
-      border: 2px solid #000;
-      margin: 6px 0;
-      text-transform: uppercase;
-    }
-    .meta-row {
-      display: flex;
-      justify-content: space-between;
-      font-size: 11px;
-      margin-bottom: 2px;
-      font-weight: bold;
-    }
-    .items-table {
-      width: 100%;
-      border-collapse: collapse;
-      margin: 8px 0;
-      font-size: 13px;
-    }
-    .items-table th {
-      border-top: 1px dashed #000;
-      border-bottom: 1px dashed #000;
-      padding: 4px 1px;
-      font-weight: 900;
-      font-size: 11px;
-      text-transform: uppercase;
-    }
-    .items-table td {
-      padding: 5px 1px;
-      border-bottom: 1px dotted #ccc;
-    }
-    .item-name {
-      font-weight: 900;
-      font-size: 13px;
-    }
-    .item-qty {
-      font-weight: 900;
-      font-size: 16px;
-      text-align: center;
-    }
-    .item-note {
-      font-size: 10px;
-      font-style: italic;
-      color: #333;
-      margin-top: 2px;
-    }
-    .no-print {
-      text-align: center;
-      margin-bottom: 10px;
-    }
-    .btn-print {
-      background: #000;
-      color: #fff;
-      border: none;
-      padding: 6px 14px;
-      border-radius: 6px;
-      font-weight: bold;
-      cursor: pointer;
-    }
-    @media print {
-      .no-print { display: none; }
-      body { width: 100%; padding: 0; }
-    }
-  </style>
-</head>
-<body>
-  <div class="no-print">
-    <button class="btn-print" onclick="window.print()">🍳 Print Kitchen KOT</button>
-  </div>
-
-  <div class="header">
-    <div class="title">KITCHEN KOT</div>
-    <div style="font-size: 10px; font-weight: bold;">${esc(hotelName)}</div>
-  </div>
-
-  <div class="target-box">
-    ${esc(target)}
-  </div>
-
-  <div class="meta-row">
-    <span>KOT #: ${esc(order.orderNumber)}</span>
-    <span>${esc(order.orderType || 'Room Service')}</span>
-  </div>
-  <div class="meta-row">
-    <span>Time: ${esc(dateStr)}</span>
-    ${order.guestName && order.guestName !== 'Walk-in Guest' ? `<span>${esc(order.guestName)}</span>` : ''}
-  </div>
-
-  <div class="divider"></div>
-
-  <table class="items-table">
-    <thead>
-      <tr>
-        <th class="text-center" style="width: 25%;">Qty</th>
-        <th class="text-left" style="width: 75%;">Item & Instructions</th>
-      </tr>
-    </thead>
-    <tbody>
-      ${items.map(it => `
-        <tr>
-          <td class="item-qty">${it.quantity}</td>
-          <td>
-            <div class="item-name">${esc(it.name)}</div>
-            ${it.notes ? `<div class="item-note">👉 Note: ${esc(it.notes)}</div>` : ''}
-          </td>
-        </tr>
-      `).join('')}
-    </tbody>
-  </table>
-
-  ${order.notes ? `
-    <div style="margin-top: 8px; padding: 4px; border: 1px dashed #000; font-size: 11px;">
-      <strong>Order Note:</strong> ${esc(order.notes)}
-    </div>
-  ` : ''}
-
-  <div class="divider"></div>
-  <div class="text-center" style="font-size: 10px; font-weight: bold; margin-top: 4px;">
-    *** SEND TO KITCHEN / CHEF ***
-  </div>
-
-  <script>
-    window.addEventListener('load', function() {
-      setTimeout(function() {
-        try { window.print(); } catch(e) {}
-      }, 300);
-    });
-  </script>
-</body>
-</html>`;
-
-  const w = window.open('', '_blank');
-  if (!w) {
-    alert('Please allow popups to print Kitchen KOT.');
-    return;
-  }
-  w.document.open();
-  w.document.write(html);
-  w.document.close();
+  fallbackWindowPrint(html, `GST-Invoice-${order.orderNumber}`);
 }
 
 /**
@@ -890,15 +1048,20 @@ export function getRestaurantWhatsAppShareUrl(order, hostel = null) {
   const phone = (order.guestPhone || '').replace(/\D/g, '');
   const cleanPhone = phone.length === 10 ? `91${phone}` : phone;
   const hotelName = hostel?.name || 'Hotel & Restaurant';
-  const itemsText = (order.items || []).map(i => `• ${i.name} x${i.quantity} = ₹${i.total || (i.price * i.quantity)}${i.notes ? ` (${i.notes})` : ''}`).join('\n');
+  const upiId = hostel?.upiId?.trim() || '';
+
+  const itemsText = (order.items || [])
+    .map(i => `• *${i.name}* x${i.quantity} = ₹${i.total || (i.price * i.quantity)}${i.notes ? ` _(${i.notes})_` : ''}`)
+    .join('\n');
   
-  const text = `🍽️ *${hotelName.toUpperCase()} - FOOD BILL*\n` +
+  const text = `🍽️ *${hotelName.toUpperCase()} - RESTAURANT BILL*\n` +
     `--------------------------------\n` +
     `📄 *Bill No:* ${order.orderNumber}\n` +
     `📅 *Date:* ${order.createdAt ? format(new Date(order.createdAt), 'dd/MM/yyyy, hh:mm a') : format(new Date(), 'dd/MM/yyyy, hh:mm a')}\n` +
     `📍 *Target:* ${order.tableOrRoom || order.orderType}\n` +
     (order.isB2B && order.companyName ? `🏢 *Company:* ${order.companyName}\n` : `👤 *Guest:* ${order.guestName}\n`) +
     (order.gstin ? `🔢 *GSTIN:* ${order.gstin}\n` : '') +
+    (hostel?.fssaiNumber ? `🥗 *FSSAI Lic:* ${hostel.fssaiNumber}\n` : '') +
     `--------------------------------\n` +
     `*ITEMS ORDERED:*\n` +
     `${itemsText}\n` +
@@ -907,8 +1070,9 @@ export function getRestaurantWhatsAppShareUrl(order, hostel = null) {
     (order.taxAmount > 0 ? `GST (${order.taxPercent}%): +₹${order.taxAmount}\n` : '') +
     `*GRAND TOTAL: ₹${order.totalAmount}*\n` +
     `Payment Status: *${order.paymentStatus} (${order.paymentMethod})*\n` +
+    (upiId && order.paymentStatus === 'Pending' ? `\n📲 *Pay via UPI:* upi://pay?pa=${upiId}&pn=${encodeURIComponent(hotelName)}&am=${order.totalAmount}&cu=INR\n` : '') +
     `--------------------------------\n` +
-    `Thank you! Visit again 🙏`;
+    `Thank you for dining with us! Visit again 🙏`;
 
   return `https://wa.me/${cleanPhone || ''}?text=${encodeURIComponent(text)}`;
 }

@@ -136,9 +136,16 @@ const restaurantOrderSchema = new mongoose.Schema({
   },
   paymentStatus: {
     type: String,
-    enum: ['Paid', 'Charged to Room', 'Pending'],
+    enum: ['Paid', 'Charged to Room', 'Pending', 'Cancelled'],
     default: 'Paid',
     index: true
+  },
+  kotPrinted: {
+    type: Boolean,
+    default: false
+  },
+  kotPrintedAt: {
+    type: Date
   },
   paymentMethod: {
     type: String,
