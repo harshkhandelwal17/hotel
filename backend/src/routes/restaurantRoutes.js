@@ -10,6 +10,7 @@ const {
   createOrder,
   settleOrder,
   addItemsToOrder,
+  transferOrder,
   cancelOrder
 } = require('../controllers/restaurantController');
 
@@ -26,6 +27,7 @@ router.get('/orders', getOrders);
 router.post('/orders', createOrder);
 router.put('/orders/:id/settle', settleOrder);
 router.put('/orders/:id/items', addItemsToOrder);
+router.put('/orders/:id/transfer', transferOrder);
 router.put('/orders/:id/cancel', cancelOrder);
 
 module.exports = router;

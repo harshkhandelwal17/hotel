@@ -6,7 +6,8 @@ import {
   X, Edit3, ArrowRight, Clock, Coffee, ShieldCheck, Flame, Leaf, Receipt,
   FileText, Building2, Hash, Tag, Check, ChevronDown, ChevronUp, Sparkles,
   ChefHat, Share2, MessageSquare, AlertCircle, QrCode, SlidersHorizontal,
-  Layers, CheckSquare, CornerDownLeft
+  Layers, CheckSquare, CornerDownLeft, Volume2, VolumeX, ArrowRightLeft,
+  Percent, Zap
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useAuth } from '../../context/AuthContext';
@@ -21,6 +22,52 @@ import {
 import DynamicUpiQr from '../../components/DynamicUpiQr';
 
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
+
+// 🔊 Web Audio API tactile sound generator (Zero external audio files, zero latency)
+function playPosSound(type = 'beep', soundEnabled = true) {
+  if (!soundEnabled) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+
+    if (type === 'beep') {
+      // Crisp 800Hz tactile punch beep
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(800, ctx.currentTime);
+      gain.gain.setValueAtTime(0.06, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.07);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.07);
+    } else if (type === 'success') {
+      // Cheerful 2-tone chime (523Hz C5 -> 659Hz E5)
+      const now = ctx.currentTime;
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.1, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+
+      osc1.type = 'triangle';
+      osc1.frequency.setValueAtTime(523.25, now);
+      osc1.connect(gain);
+
+      osc2.type = 'triangle';
+      osc2.frequency.setValueAtTime(659.25, now + 0.1);
+      osc2.connect(gain);
+
+      gain.connect(ctx.destination);
+      osc1.start(now);
+      osc1.stop(now + 0.12);
+      osc2.start(now + 0.1);
+      osc2.stop(now + 0.35);
+    }
+  } catch (_) {}
+}
 
 const CATEGORIES = [
   'All',
@@ -118,6 +165,47 @@ export default function RestaurantPos() {
   const [completedOrder, setCompletedOrder] = useState(null);
   const [showFssaiModal, setShowFssaiModal] = useState(false);
   const [tempFssai, setTempFssai] = useState('');
+
+  // 🔊 Audio Feedback Setting
+  const [soundEnabled, setSoundEnabled] = useState(() => {
+    try {
+      return localStorage.getItem('pos_sound') !== 'false';
+    } catch (_) {
+      return true;
+    }
+  });
+
+  const toggleSound = () => {
+    setSoundEnabled(prev => {
+      const nextVal = !prev;
+      try { localStorage.setItem('pos_sound', String(nextVal)); } catch (_) {}
+      if (nextVal) playPosSound('beep', true);
+      return nextVal;
+    });
+  };
+
+  // 🍳 Open Food / Custom Item Modal State
+  const [showOpenFoodModal, setShowOpenFoodModal] = useState(false);
+  const [openFoodForm, setOpenFoodForm] = useState({
+    name: '',
+    price: '',
+    quantity: 1,
+    isVeg: true,
+    category: 'Other',
+    notes: ''
+  });
+
+  // 🔄 Table / Room Transfer Modal State
+  const [transferModalOrder, setTransferModalOrder] = useState(null);
+  const [transferTarget, setTransferTarget] = useState({
+    mode: 'Table',
+    table: 'Table 1',
+    stayId: '',
+    custom: ''
+  });
+
+  // ⚡ Quick Quantity Popover Item ID
+  const [quickQtyItemId, setQuickQtyItemId] = useState(null);
 
   // Orders History
   const [orders, setOrders] = useState([]);
@@ -338,6 +426,7 @@ export default function RestaurantPos() {
 
   // Cart Operations
   const addToCart = (item) => {
+    playPosSound('beep', soundEnabled);
     setCart(prev => {
       const existing = prev.find(i => i._id === item._id);
       if (existing) {
@@ -348,6 +437,7 @@ export default function RestaurantPos() {
   };
 
   const updateQuantity = (itemId, delta) => {
+    playPosSound('beep', soundEnabled);
     setCart(prev => {
       return prev.map(i => {
         if (i._id === itemId) {
@@ -357,6 +447,120 @@ export default function RestaurantPos() {
         return i;
       }).filter(Boolean);
     });
+  };
+
+  // ⚡ 1-Click Explicit Quantity Setter (e.g. 5 or 10 Rotis)
+  const setExplicitQuantity = (itemId, qty) => {
+    const validQty = Math.max(1, parseInt(qty, 10) || 1);
+    playPosSound('beep', soundEnabled);
+    setCart(prev => prev.map(i => i._id === itemId ? { ...i, quantity: validQty } : i));
+    setQuickQtyItemId(null);
+  };
+
+  // 🍳 Open Food / Custom Item Punch
+  const handleAddOpenFood = (e) => {
+    e.preventDefault();
+    if (!openFoodForm.name.trim() || !openFoodForm.price) {
+      toast({ message: isHindi ? 'आइटम का नाम और मूल्य दर्ज करें' : 'Name and price are required', type: 'warning' });
+      return;
+    }
+    const customItem = {
+      _id: 'custom-' + Date.now(),
+      itemCode: 'OPEN',
+      name: openFoodForm.name.trim(),
+      price: Math.max(0, parseFloat(openFoodForm.price) || 0),
+      quantity: Math.max(1, parseInt(openFoodForm.quantity, 10) || 1),
+      isVeg: Boolean(openFoodForm.isVeg),
+      isCustom: true,
+      notes: (openFoodForm.notes || '').trim()
+    };
+    playPosSound('beep', soundEnabled);
+    setCart(prev => [...prev, customItem]);
+    setOpenFoodForm({ name: '', price: '', quantity: 1, isVeg: true, category: 'Other', notes: '' });
+    setShowOpenFoodModal(false);
+    toast({ message: isHindi ? `कस्टम आइटम "${customItem.name}" जोड़ा गया!` : `Custom item "${customItem.name}" added to order!`, type: 'success' });
+  };
+
+  // 🔄 Table / Room Transfer Executor
+  const handleExecuteTransfer = async (e) => {
+    e.preventDefault();
+    if (!transferModalOrder?._id) return;
+
+    let newTargetStr = '';
+    let newOrderType = 'Dine-In';
+    let newStayId = null;
+    let newGuestName = transferModalOrder.guestName;
+    let newGuestPhone = transferModalOrder.guestPhone;
+
+    if (transferTarget.mode === 'Table') {
+      newTargetStr = transferTarget.table || 'Table 1';
+      newOrderType = 'Dine-In';
+    } else if (transferTarget.mode === 'Room') {
+      newOrderType = 'Room Service';
+      if (transferTarget.stayId) {
+        newStayId = transferTarget.stayId;
+        const stayDoc = activeStays.find(s => s._id === transferTarget.stayId);
+        if (stayDoc) {
+          newTargetStr = `Room ${stayDoc.room?.roomNumber || 'Room'}`;
+          newGuestName = stayDoc.guest?.fullName || newGuestName;
+          newGuestPhone = stayDoc.guest?.mobileNumber || newGuestPhone;
+        } else {
+          newTargetStr = 'Room Service';
+        }
+      } else {
+        newTargetStr = transferTarget.custom || 'Room Service';
+      }
+    } else {
+      newOrderType = 'Quick Counter';
+      newTargetStr = transferTarget.custom || 'Quick Counter';
+    }
+
+    try {
+      await axios.put(`${API}/api/restaurant/orders/${transferModalOrder._id}/transfer`, {
+        tableOrRoom: newTargetStr,
+        orderType: newOrderType,
+        stayId: newStayId,
+        guestName: newGuestName,
+        guestPhone: newGuestPhone
+      });
+      playPosSound('success', soundEnabled);
+      toast({ 
+        message: isHindi 
+          ? `ऑर्डर सफलतापूर्वक [${newTargetStr}] में ट्रांसफर हुआ!` 
+          : `Order successfully transferred to [${newTargetStr}]!`, 
+        type: 'success' 
+      });
+      setTransferModalOrder(null);
+      fetchOrders(activeHostelId);
+    } catch (err) {
+      toast({ message: (isHindi ? 'ट्रांसफर में त्रुटि: ' : 'Transfer failed: ') + (err.response?.data?.message || err.message), type: 'error' });
+    }
+  };
+
+  // 🗑️ Cancel / Void Running Order
+  const handleCancelRunningOrder = async (order) => {
+    if (!order?._id) return;
+    const confirmMsg = isHindi 
+      ? `क्या आप वाकई ऑर्डर #${order.orderNumber} (${order.tableOrRoom}) को रद्द / कैंसिल करना चाहते हैं?` 
+      : `Are you sure you want to cancel / void order #${order.orderNumber} (${order.tableOrRoom})?`;
+    if (!window.confirm(confirmMsg)) return;
+
+    try {
+      await axios.put(`${API}/api/restaurant/orders/${order._id}/cancel`);
+      playPosSound('beep', soundEnabled);
+      toast({ 
+        message: isHindi 
+          ? `ऑर्डर #${order.orderNumber} कैंसिल हुआ` 
+          : `Order #${order.orderNumber} cancelled successfully`, 
+        type: 'info' 
+      });
+      if (activeRunningOrderId === order._id) {
+        clearCart();
+      }
+      fetchOrders(activeHostelId);
+    } catch (err) {
+      toast({ message: (isHindi ? 'कैंसिल करने में त्रुटि: ' : 'Failed to cancel: ') + (err.response?.data?.message || err.message), type: 'error' });
+    }
   };
 
   const updateItemNotes = (itemId, notes) => {
@@ -445,19 +649,52 @@ export default function RestaurantPos() {
       };
 
       let orderResult;
+      let kotToPrint;
+
       if (activeRunningOrderId) {
-        // If updating an already open running order
+        // Calculate incremental new dishes only for Kitchen KOT
+        const oldOrder = orders.find(o => o._id === activeRunningOrderId);
+        const incrementalItems = [];
+
+        cart.forEach(ci => {
+          const oldItem = oldOrder?.items?.find(oi => 
+            (oi.menuItem && (oi.menuItem === ci._id || oi.menuItem._id === ci._id)) || 
+            oi.name?.toLowerCase().trim() === ci.name?.toLowerCase().trim()
+          );
+          const oldQty = oldItem ? oldItem.quantity : 0;
+          if (ci.quantity > oldQty) {
+            incrementalItems.push({
+              name: ci.name,
+              price: ci.price,
+              quantity: ci.quantity - oldQty,
+              notes: ci.notes ? `${ci.notes} (Add-on)` : '(Add-on item)'
+            });
+          }
+        });
+
         const res = await axios.put(`${API}/api/restaurant/orders/${activeRunningOrderId}/items`, {
-          items: payload.items
+          items: payload.items,
+          replaceItems: true,
+          tableOrRoom: effectiveTarget,
+          orderType,
+          stayId: selectedStayId || null,
+          guestName: payload.guestName,
+          guestPhone: payload.guestPhone,
+          notes: orderNotes.trim()
         });
         orderResult = res.data?.data;
+        kotToPrint = (incrementalItems.length > 0)
+          ? { ...orderResult, items: incrementalItems, notes: '⚡ ADD-ON DISHES KOT' }
+          : orderResult;
       } else {
         const res = await axios.post(`${API}/api/restaurant/orders`, payload);
         orderResult = res.data?.data;
+        kotToPrint = orderResult;
       }
 
       // Trigger instant Kitchen KOT print!
-      printKitchenKOT(orderResult, currentHostelDoc, preferredPrintFormat);
+      printKitchenKOT(kotToPrint, currentHostelDoc, preferredPrintFormat);
+      playPosSound('success', soundEnabled);
       setLastKotOrder(orderResult);
       toast({ message: isHindi ? '🍳 KOT किचन में भेजा गया एवं प्रिंट हुआ!' : '🍳 KOT sent to kitchen & printed!', type: 'success' });
 
@@ -475,6 +712,7 @@ export default function RestaurantPos() {
   const handleDirectPrintBill = (order) => {
     if (!order) return;
     printRestaurantReceipt(order, currentHostelDoc, preferredPrintFormat);
+    playPosSound('beep', soundEnabled);
     toast({ message: isHindi ? '🖨️ ग्राहक के लिए बिल प्रिंट हो रहा है...' : '🖨️ Printing guest bill receipt...', type: 'info' });
   };
 
@@ -503,6 +741,7 @@ export default function RestaurantPos() {
       createdAt: new Date().toISOString()
     };
     printRestaurantReceipt(tempOrder, currentHostelDoc, preferredPrintFormat);
+    playPosSound('beep', soundEnabled);
     toast({ message: isHindi ? '🖨️ बिल प्रिंट हो रहा है...' : '🖨️ Printing bill receipt...', type: 'info' });
   };
 
@@ -519,6 +758,7 @@ export default function RestaurantPos() {
       });
       const settled = res.data?.data;
       printRestaurantReceipt(settled, currentHostelDoc, preferredPrintFormat);
+      playPosSound('success', soundEnabled);
       setCompletedOrder(settled);
       setSettleModalOrder(null);
       if (lastKotOrder?._id === order._id) setLastKotOrder(null);
@@ -741,6 +981,25 @@ export default function RestaurantPos() {
     });
   }, [menuItems, selectedCategory, searchQuery, vegOnlyFilter]);
 
+  // ⚡ Dynamic Top Quick-Picks (Ranked by order popularity / frequency)
+  const topQuickPicks = useMemo(() => {
+    if (!menuItems || menuItems.length === 0) return [];
+    const freq = {};
+    (orders || []).slice(0, 80).forEach(o => {
+      (o.items || []).forEach(it => {
+        const k = it.name?.trim().toLowerCase();
+        if (k) freq[k] = (freq[k] || 0) + (it.quantity || 1);
+      });
+    });
+
+    const avail = menuItems.filter(m => m.isAvailable);
+    return [...avail].sort((a, b) => {
+      const fa = freq[a.name?.trim().toLowerCase()] || 0;
+      const fb = freq[b.name?.trim().toLowerCase()] || 0;
+      return fb - fa;
+    }).slice(0, 8);
+  }, [menuItems, orders]);
+
   // Category Items Count
   const categoryCounts = useMemo(() => {
     const counts = { All: menuItems.length };
@@ -802,6 +1061,10 @@ export default function RestaurantPos() {
           searchInputRef.current?.focus();
         } else if (settleModalOrder) {
           setSettleModalOrder(null);
+        } else if (transferModalOrder) {
+          setTransferModalOrder(null);
+        } else if (showOpenFoodModal) {
+          setShowOpenFoodModal(false);
         } else if (showItemModal) {
           setShowItemModal(false);
         } else if (showUpiModal) {
@@ -814,7 +1077,7 @@ export default function RestaurantPos() {
 
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [cart, isSubmittingOrder, completedOrder, settleModalOrder, showItemModal, showUpiModal, showFssaiModal, paymentMethod, selectedStayId, orderType, activeRunningOrderId, openRunningOrders]);
+  }, [cart, isSubmittingOrder, completedOrder, settleModalOrder, transferModalOrder, showOpenFoodModal, showItemModal, showUpiModal, showFssaiModal, paymentMethod, selectedStayId, orderType, activeRunningOrderId, openRunningOrders]);
 
   // Dynamic UPI URL for Live Preview
   const upiLinkForPreview = useMemo(() => {
@@ -850,6 +1113,21 @@ export default function RestaurantPos() {
 
         {/* Property Selector, FSSAI Badge & Tabs */}
         <div className="flex flex-wrap items-center gap-2">
+          {/* Audio Feedback Sound Toggle */}
+          <button
+            type="button"
+            onClick={toggleSound}
+            className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
+              soundEnabled
+                ? 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200 shadow-2xs'
+                : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200 shadow-2xs'
+            }`}
+            title={soundEnabled ? 'Mute Audio Beep' : 'Enable Tactile Sound Effects'}
+          >
+            {soundEnabled ? <Volume2 size={13} className="text-emerald-600" /> : <VolumeX size={13} />}
+            <span className="hidden md:inline">{soundEnabled ? 'Audio ON' : 'Muted'}</span>
+          </button>
+
           {/* FSSAI & GST Quick Info Badge */}
           <div className="hidden sm:flex items-center gap-1.5 bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-200 text-[11px] font-bold">
             <span className="text-slate-500">FSSAI:</span>
@@ -1135,9 +1413,35 @@ export default function RestaurantPos() {
                               <span className="font-black text-xs text-slate-950 px-2 py-0.5 rounded-md bg-white border border-slate-200">
                                 {ro.tableOrRoom || 'Counter'}
                               </span>
-                              <span className="font-mono font-black text-sm text-slate-950">
-                                ₹{(ro.totalAmount || 0).toLocaleString('en-IN')}
-                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono font-black text-sm text-slate-950">
+                                  ₹{(ro.totalAmount || 0).toLocaleString('en-IN')}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setTransferModalOrder(ro);
+                                    setTransferTarget({
+                                      mode: ro.orderType === 'Dine-In' ? 'Table' : 'Room',
+                                      table: ro.tableOrRoom || 'Table 1',
+                                      stayId: ro.stay ? (typeof ro.stay === 'object' ? ro.stay._id : ro.stay) : '',
+                                      custom: ro.tableOrRoom || ''
+                                    });
+                                  }}
+                                  className="p-1 rounded-md text-slate-400 hover:text-indigo-600 hover:bg-white transition-colors cursor-pointer"
+                                  title="Transfer Table or Room (टेबल/कमरा बदलें)"
+                                >
+                                  <ArrowRightLeft size={13} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCancelRunningOrder(ro)}
+                                  className="p-1 rounded-md text-slate-300 hover:text-rose-600 hover:bg-white transition-colors cursor-pointer"
+                                  title="Cancel / Void Order (ऑर्डर रद्द करें)"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </div>
                             </div>
 
                             <div className="mt-1.5">
@@ -1237,6 +1541,29 @@ export default function RestaurantPos() {
                     <RefreshCw size={15} />
                   </button>
                 </div>
+
+                {/* ⚡ Dynamic Fast-Picks Bar (Top popular dishes) */}
+                {topQuickPicks.length > 0 && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-orange-700 bg-orange-100/80 border border-orange-200 px-2 py-1 rounded-xl shrink-0 flex items-center gap-1">
+                      <Zap size={11} className="fill-orange-600 text-orange-600" />
+                      <span>{isHindi ? 'फास्ट पिक्स' : 'Quick Picks'}</span>
+                    </span>
+                    {topQuickPicks.map(qp => (
+                      <button
+                        key={qp._id}
+                        type="button"
+                        onClick={() => addToCart(qp)}
+                        className="px-2.5 py-1 bg-white hover:bg-orange-50 text-slate-800 hover:text-orange-950 border border-slate-200 hover:border-orange-300 rounded-xl text-xs font-bold shrink-0 transition-all active:scale-95 flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                        title={`Add ${qp.name} (₹${qp.price})`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full ${qp.isVeg ? 'bg-emerald-600' : 'bg-rose-600'}`} />
+                        <span>{qp.name}</span>
+                        <span className="font-mono text-[10px] text-slate-500 font-black">₹{qp.price}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 {/* Category Pills */}
                 <div className="flex overflow-x-auto gap-1.5 pb-1 no-scrollbar">
@@ -1383,15 +1710,26 @@ export default function RestaurantPos() {
                       )}
                     </div>
                   </div>
-                  {cart.length > 0 && (
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={clearCart}
-                      className="text-[11px] font-bold text-rose-600 hover:text-rose-800 cursor-pointer"
+                      onClick={() => setShowOpenFoodModal(true)}
+                      className="text-[10px] font-black text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2.5 py-1 rounded-xl flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
+                      title="Add custom or off-menu dish"
                     >
-                      {isHindi ? 'खाली करें' : 'Clear'}
+                      <Plus size={11} className="text-indigo-600" />
+                      <span>{isHindi ? '+ कस्टम डिश' : '+ Open Food'}</span>
                     </button>
-                  )}
+                    {cart.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={clearCart}
+                        className="text-[11px] font-bold text-rose-600 hover:text-rose-800 cursor-pointer px-1 py-0.5"
+                      >
+                        {isHindi ? 'खाली करें' : 'Clear'}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* ACTIVE RUNNING ORDER RESUME INDICATOR */}
@@ -1546,7 +1884,30 @@ export default function RestaurantPos() {
                             >
                               -
                             </button>
-                            <span className="w-5 text-center font-black font-mono">{item.quantity}</span>
+                            <div className="relative">
+                              <button
+                                type="button"
+                                onClick={() => setQuickQtyItemId(quickQtyItemId === item._id ? null : item._id)}
+                                className="w-6 text-center font-black font-mono hover:bg-slate-100 rounded cursor-pointer transition-colors"
+                                title="Click to pick quantity (e.g. 5, 10)"
+                              >
+                                {item.quantity}
+                              </button>
+                              {quickQtyItemId === item._id && (
+                                <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1 z-30 bg-slate-900 text-white p-1 rounded-xl shadow-xl flex items-center gap-1 text-[10px] font-black animate-in fade-in">
+                                  {[1, 2, 3, 5, 10].map(q => (
+                                    <button
+                                      key={q}
+                                      type="button"
+                                      onClick={() => setExplicitQuantity(item._id, q)}
+                                      className="px-1.5 py-0.5 rounded hover:bg-slate-700 text-amber-400 cursor-pointer"
+                                    >
+                                      {q}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
                             <button
                               type="button"
                               onClick={() => updateQuantity(item._id, 1)}
@@ -1705,6 +2066,82 @@ export default function RestaurantPos() {
                   <div className="flex justify-between text-slate-600">
                     <span>{isHindi ? 'सबटोटल (Subtotal):' : 'Subtotal:'}</span>
                     <span className="font-mono font-bold">₹{cartSubtotal}</span>
+                  </div>
+
+                  {/* Quick Discount Presets */}
+                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
+                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider shrink-0">
+                      ⚡ Quick:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => { setDiscountType('percent'); setDiscountAmount('5'); playPosSound('beep', soundEnabled); }}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-black cursor-pointer border transition-all ${
+                        discountType === 'percent' && discountAmount === '5'
+                          ? 'bg-orange-500 text-white border-orange-600'
+                          : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      5%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setDiscountType('percent'); setDiscountAmount('10'); playPosSound('beep', soundEnabled); }}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-black cursor-pointer border transition-all ${
+                        discountType === 'percent' && discountAmount === '10'
+                          ? 'bg-orange-500 text-white border-orange-600'
+                          : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      10%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setDiscountType('percent'); setDiscountAmount('15'); playPosSound('beep', soundEnabled); }}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-black cursor-pointer border transition-all ${
+                        discountType === 'percent' && discountAmount === '15'
+                          ? 'bg-orange-500 text-white border-orange-600'
+                          : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      15%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setDiscountType('flat'); setDiscountAmount('50'); playPosSound('beep', soundEnabled); }}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-black cursor-pointer border transition-all ${
+                        discountType === 'flat' && discountAmount === '50'
+                          ? 'bg-orange-500 text-white border-orange-600'
+                          : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      ₹50
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const rem = cartSubtotal % 10;
+                        if (rem > 0) {
+                          setDiscountType('flat');
+                          setDiscountAmount(String(rem));
+                          playPosSound('beep', soundEnabled);
+                        }
+                      }}
+                      className="px-2 py-0.5 rounded-md text-[10px] font-black cursor-pointer bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200"
+                      title="Round off to nearest ₹10"
+                    >
+                      Round Off
+                    </button>
+                    {discountAmount && (
+                      <button
+                        type="button"
+                        onClick={() => { setDiscountAmount(''); playPosSound('beep', soundEnabled); }}
+                        className="px-1.5 py-0.5 rounded-md text-[10px] font-bold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        title="Clear Discount"
+                      >
+                        ✕
+                      </button>
+                    )}
                   </div>
 
                   {/* Discount Row */}
@@ -2788,6 +3225,279 @@ export default function RestaurantPos() {
           </div>
         </div>
       )}
+
+      {/* 🔄 MODAL: TRANSFER TABLE / ROOM */}
+      {transferModalOrder && (
+        <div className="fixed inset-0 z-[10000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-700 flex items-center justify-center">
+                  <ArrowRightLeft size={16} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-slate-900">
+                    {isHindi ? 'ऑर्डर ट्रांसफर करें' : 'Transfer Running Order'}
+                  </h3>
+                  <p className="text-[10px] text-slate-400 font-mono">
+                    Order #{transferModalOrder.orderNumber} • Current: [{transferModalOrder.tableOrRoom}]
+                  </p>
+                </div>
+              </div>
+              <button onClick={() => setTransferModalOrder(null)} className="p-1 text-slate-400 hover:text-slate-700 rounded-full cursor-pointer">
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleExecuteTransfer} className="space-y-3.5">
+              <div>
+                <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">
+                  {isHindi ? 'ट्रांसफर डेस्टिनेशन प्रकार:' : 'Transfer Destination Type:'}
+                </label>
+                <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-2xl text-xs font-black">
+                  {['Table', 'Room', 'Counter'].map(mode => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setTransferTarget(t => ({ ...t, mode }))}
+                      className={`py-1.5 rounded-xl transition-all cursor-pointer ${
+                        transferTarget.mode === mode
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {mode === 'Table' ? '🪑 Table' : mode === 'Room' ? '🏨 Room' : '⚡ Counter'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {transferTarget.mode === 'Table' && (
+                <div>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">
+                    {isHindi ? 'नयी टेबल चुनें:' : 'Select New Table:'}
+                  </label>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {STANDARD_TABLES.map(tbl => (
+                      <button
+                        key={tbl}
+                        type="button"
+                        onClick={() => setTransferTarget(t => ({ ...t, table: tbl }))}
+                        className={`py-2 px-1 text-xs font-black rounded-xl border transition-all cursor-pointer ${
+                          transferTarget.table === tbl
+                            ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {tbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {transferTarget.mode === 'Room' && (
+                <div>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">
+                    {isHindi ? 'इन-हाउस कमरा चुनें:' : 'Select In-House Room:'}
+                  </label>
+                  <select
+                    value={transferTarget.stayId}
+                    onChange={(e) => setTransferTarget(t => ({ ...t, stayId: e.target.value }))}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-hidden"
+                  >
+                    <option value="">-- {isHindi ? 'कमरा चुनें' : 'Select Room'} --</option>
+                    {activeStays.map(s => (
+                      <option key={s._id} value={s._id}>
+                        Room {s.room?.roomNumber} • {s.guest?.fullName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {transferTarget.mode === 'Counter' && (
+                <div>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">
+                    {isHindi ? 'टोकन / टैग नाम:' : 'Token / Tag Name:'}
+                  </label>
+                  <input
+                    type="text"
+                    value={transferTarget.custom}
+                    onChange={(e) => setTransferTarget(t => ({ ...t, custom: e.target.value }))}
+                    placeholder="e.g. Counter-2, Takeaway-5"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-hidden"
+                  />
+                </div>
+              )}
+
+              <div className="pt-2 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTransferModalOrder(null)}
+                  className="w-1/2 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-all cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="w-1/2 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl transition-all shadow-md active:scale-95 cursor-pointer"
+                >
+                  {isHindi ? '🔄 ट्रांसफर करें' : '🔄 Confirm Move'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 🍳 MODAL: OPEN FOOD / CUSTOM ITEM PUNCH */}
+      {showOpenFoodModal && (
+        <div className="fixed inset-0 z-[10000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-orange-100 text-orange-700 flex items-center justify-center font-black">
+                  🍳
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-slate-900">
+                    {isHindi ? 'कस्टम डिश / ओपन फूड' : 'Custom Item / Open Food'}
+                  </h3>
+                  <p className="text-[10px] text-slate-400">
+                    {isHindi ? 'बिना मेनू वाली कोई भी डिश तुरंत बिल में जोड़ें' : 'Punch off-menu dishes or instant items'}
+                  </p>
+                </div>
+              </div>
+              <button onClick={() => setShowOpenFoodModal(false)} className="p-1 text-slate-400 hover:text-slate-700 rounded-full cursor-pointer">
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleAddOpenFood} className="space-y-3">
+              <div>
+                <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">
+                  {isHindi ? 'डिश / आइटम का नाम' : 'Dish / Item Name'} *
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={openFoodForm.name}
+                  onChange={(e) => setOpenFoodForm(f => ({ ...f, name: e.target.value }))}
+                  placeholder={isHindi ? "e.g. गरम दूध, अतिरिक्त रायता, स्पेशल थाली" : "e.g. Warm Milk, Extra Raita, Special Thali"}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-hidden focus:bg-white focus:ring-2 focus:ring-orange-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">
+                    {isHindi ? 'रेट / मूल्य (₹)' : 'Price (₹)'} *
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    required
+                    value={openFoodForm.price}
+                    onChange={(e) => setOpenFoodForm(f => ({ ...f, price: e.target.value }))}
+                    placeholder="e.g. 50"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-900 outline-hidden"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">
+                    {isHindi ? 'मात्रा (Qty)' : 'Quantity'}
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={openFoodForm.quantity}
+                    onChange={(e) => setOpenFoodForm(f => ({ ...f, quantity: e.target.value }))}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-900 outline-hidden"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between p-2 rounded-xl bg-slate-50 border border-slate-200">
+                <span className="text-xs font-bold text-slate-700">
+                  {isHindi ? 'शाकाहारी (Veg)?' : 'Pure Veg?'}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={openFoodForm.isVeg}
+                  onChange={(e) => setOpenFoodForm(f => ({ ...f, isVeg: e.target.checked }))}
+                  className="h-4 w-4 text-emerald-600 rounded cursor-pointer"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">
+                  {isHindi ? 'निर्देश (Optional Notes)' : 'Instruction / Notes'}
+                </label>
+                <input
+                  type="text"
+                  value={openFoodForm.notes}
+                  onChange={(e) => setOpenFoodForm(f => ({ ...f, notes: e.target.value }))}
+                  placeholder={isHindi ? "e.g. कम शक्कर, बिना बर्फ" : "e.g. Less sugar, hot"}
+                  className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 outline-hidden"
+                />
+              </div>
+
+              <div className="pt-2 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowOpenFoodModal(false)}
+                  className="w-1/2 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-all cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="w-1/2 py-2 bg-orange-600 hover:bg-orange-700 text-white text-xs font-black rounded-xl transition-all shadow-md active:scale-95 cursor-pointer"
+                >
+                  {isHindi ? '+ कार्ट में जोड़ें' : '+ Add to Cart'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ⌨️ BOTTOM KEYBOARD SHORTCUTS QUICK-HELPER RIBBON */}
+      <div className="bg-slate-950 text-slate-300 px-4 py-2.5 rounded-2xl flex flex-wrap items-center justify-between gap-2 shadow-lg text-[11px] font-mono border border-slate-800">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="flex items-center gap-1.5">
+            <kbd className="bg-slate-800 text-amber-400 px-1.5 py-0.5 rounded border border-slate-700 font-bold">F2 / /</kbd>
+            <span>{isHindi ? 'सर्च डिश' : 'Search Dish'}</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <kbd className="bg-slate-800 text-amber-400 px-1.5 py-0.5 rounded border border-slate-700 font-bold">Enter</kbd>
+            <span>{isHindi ? 'कार्ट में जोड़ें' : 'Add Matched'}</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <kbd className="bg-slate-800 text-amber-400 px-1.5 py-0.5 rounded border border-slate-700 font-bold">Ctrl+K</kbd>
+            <span>{isHindi ? 'किचन KOT' : 'Kitchen KOT'}</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <kbd className="bg-slate-800 text-amber-400 px-1.5 py-0.5 rounded border border-slate-700 font-bold">Ctrl+P</kbd>
+            <span>{isHindi ? 'कस्टमर बिल' : 'Print Bill'}</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <kbd className="bg-slate-800 text-amber-400 px-1.5 py-0.5 rounded border border-slate-700 font-bold">Ctrl+Enter</kbd>
+            <span>{isHindi ? 'पेमेंट सेटल' : 'Settle & Pay'}</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <kbd className="bg-slate-800 text-amber-400 px-1.5 py-0.5 rounded border border-slate-700 font-bold">Esc</kbd>
+            <span>{isHindi ? 'क्लोज़' : 'Close'}</span>
+          </span>
+        </div>
+        <div className="hidden sm:flex items-center gap-2 text-slate-500 font-sans text-xs">
+          <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block animate-pulse" />
+          <span>⚡ Lightning Fast POS</span>
+        </div>
+      </div>
     </div>
   );
 }

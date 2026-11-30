@@ -538,7 +538,7 @@ exports.settleOrder = async (req, res, next) => {
   }
 };
 
-// @desc    Add additional items to an open order (Incremental KOT)
+// @desc    Add additional items to an open order (Incremental KOT) or sync items
 // @route   PUT /api/restaurant/orders/:id/items
 // @access  Private
 exports.addItemsToOrder = async (req, res, next) => {
@@ -554,23 +554,41 @@ exports.addItemsToOrder = async (req, res, next) => {
 
     await assertHostelAccess(req.user, order.hostel, true);
 
-    const { items } = req.body;
+    const { items, replaceItems, tableOrRoom, orderType, stayId, guestName, guestPhone, notes } = req.body;
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ success: false, message: 'At least one item is required' });
     }
 
-    for (const i of items) {
-      const price = Number(i.price) || 0;
-      const quantity = Math.max(1, Number(i.quantity) || 1);
-      order.items.push({
+    if (replaceItems) {
+      order.items = items.map(i => ({
         menuItem: i.menuItem || null,
         name: i.name,
-        price,
-        quantity,
-        total: price * quantity,
+        price: Number(i.price) || 0,
+        quantity: Math.max(1, Number(i.quantity) || 1),
+        total: (Number(i.price) || 0) * Math.max(1, Number(i.quantity) || 1),
         notes: (i.notes || '').trim()
-      });
+      }));
+    } else {
+      for (const i of items) {
+        const price = Number(i.price) || 0;
+        const quantity = Math.max(1, Number(i.quantity) || 1);
+        order.items.push({
+          menuItem: i.menuItem || null,
+          name: i.name,
+          price,
+          quantity,
+          total: price * quantity,
+          notes: (i.notes || '').trim()
+        });
+      }
     }
+
+    if (tableOrRoom) order.tableOrRoom = tableOrRoom.trim();
+    if (orderType) order.orderType = orderType;
+    if (stayId !== undefined) order.stay = stayId || null;
+    if (guestName) order.guestName = guestName;
+    if (guestPhone !== undefined) order.guestPhone = guestPhone;
+    if (notes !== undefined) order.notes = notes;
 
     // Recalculate subtotal
     order.subtotal = order.items.reduce((s, it) => s + (it.price * it.quantity), 0);
@@ -589,7 +607,47 @@ exports.addItemsToOrder = async (req, res, next) => {
 
     res.status(200).json({
       success: true,
-      message: 'Items added to order successfully',
+      message: 'Items updated successfully',
+      data: order
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Transfer running order to another Table or Room
+// @route   PUT /api/restaurant/orders/:id/transfer
+// @access  Private
+exports.transferOrder = async (req, res, next) => {
+  try {
+    const order = await RestaurantOrder.findById(req.params.id);
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Order not found' });
+    }
+
+    if (order.paymentStatus !== 'Pending') {
+      return res.status(400).json({ success: false, message: 'Only running/pending orders can be transferred' });
+    }
+
+    await assertHostelAccess(req.user, order.hostel, true);
+
+    const { tableOrRoom, orderType, stayId, guestName, guestPhone } = req.body;
+    if (!tableOrRoom) {
+      return res.status(400).json({ success: false, message: 'New table or room target is required' });
+    }
+
+    const oldTarget = order.tableOrRoom;
+    order.tableOrRoom = tableOrRoom.trim();
+    if (orderType) order.orderType = orderType;
+    if (stayId !== undefined) order.stay = stayId || null;
+    if (guestName) order.guestName = guestName;
+    if (guestPhone !== undefined) order.guestPhone = guestPhone;
+
+    await order.save();
+
+    res.status(200).json({
+      success: true,
+      message: `Order transferred from ${oldTarget} to ${order.tableOrRoom}`,
       data: order
     });
   } catch (err) {
