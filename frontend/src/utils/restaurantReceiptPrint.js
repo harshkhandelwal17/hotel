@@ -139,8 +139,9 @@ export function printRestaurantReceipt(order, hostel = null, formatType = '80mm'
   const taxable = Math.max(0, subtotal - discount);
   const taxAmount = Number(order.taxAmount) || 0;
   const taxPercent = Number(order.taxPercent) || 0;
-  const cgst = Number(order.cgst) || (taxAmount > 0 ? Math.round((taxAmount / 2) * 100) / 100 : 0);
-  const sgst = Number(order.sgst) || (taxAmount > 0 ? Math.round((taxAmount - cgst) * 100) / 100 : 0);
+  const igst = Number(order.igst) || 0;
+  const cgst = Number(order.cgst) || (taxAmount > 0 && igst === 0 ? Math.round((taxAmount / 2) * 100) / 100 : 0);
+  const sgst = Number(order.sgst) || (taxAmount > 0 && igst === 0 ? Math.round((taxAmount - cgst) * 100) / 100 : 0);
   const grandTotal = Number(order.totalAmount) || Math.round(taxable + taxAmount);
 
   // Generate UPI payment URL if UPI ID exists
@@ -418,8 +419,8 @@ export function printRestaurantReceipt(order, hostel = null, formatType = '80mm'
     <div class="dashed-line"></div>
     ${items.map(it => `
       <div class="item-58-block">
-        <div class="item-58-name">${esc(it.name)}</div>
-        ${it.notes ? `<div style="font-size: 8px; color: #555; font-style: italic;">(${esc(it.notes)})</div>` : ''}
+        <div class="item-58-name" style="word-break: break-word; overflow-wrap: break-word;">${esc(it.name)}</div>
+        ${it.notes ? `<div style="font-size: 8px; color: #555; font-style: italic; word-break: break-word;">(${esc(it.notes)})</div>` : ''}
         <div class="item-58-calc">
           <span>${it.quantity} x ₹${fmtCurrencyPlain(it.price)}</span>
           <span class="font-bold">₹${fmtCurrencyPlain(it.total || (it.price * it.quantity))}</span>
@@ -440,9 +441,9 @@ export function printRestaurantReceipt(order, hostel = null, formatType = '80mm'
       <tbody>
         ${items.map(it => `
           <tr>
-            <td class="text-left font-bold">
+            <td class="text-left font-bold" style="word-break: break-word; overflow-wrap: break-word;">
               ${esc(it.name)}
-              ${it.notes ? `<div style="font-size: 8.5px; font-weight: normal; color: #444; font-style: italic;">(${esc(it.notes)})</div>` : ''}
+              ${it.notes ? `<div style="font-size: 8.5px; font-weight: normal; color: #444; font-style: italic; word-break: break-word;">(${esc(it.notes)})</div>` : ''}
             </td>
             <td class="text-center">${it.quantity}</td>
             <td class="text-right font-mono">${fmtCurrencyPlain(it.price)}</td>
@@ -471,14 +472,21 @@ export function printRestaurantReceipt(order, hostel = null, formatType = '80mm'
       <span>Taxable Value:</span>
       <span class="font-mono">${fmtCurrency(taxable)}</span>
     </div>
-    <div class="calc-row">
-      <span>CGST (${(taxPercent / 2).toFixed(1)}%):</span>
-      <span class="font-mono">+${fmtCurrency(cgst)}</span>
-    </div>
-    <div class="calc-row">
-      <span>SGST (${(taxPercent / 2).toFixed(1)}%):</span>
-      <span class="font-mono">+${fmtCurrency(sgst)}</span>
-    </div>
+    ${igst > 0 ? `
+      <div class="calc-row">
+        <span>IGST (${taxPercent}%):</span>
+        <span class="font-mono">+${fmtCurrency(igst)}</span>
+      </div>
+    ` : `
+      <div class="calc-row">
+        <span>CGST (${(taxPercent / 2).toFixed(1)}%):</span>
+        <span class="font-mono">+${fmtCurrency(cgst)}</span>
+      </div>
+      <div class="calc-row">
+        <span>SGST (${(taxPercent / 2).toFixed(1)}%):</span>
+        <span class="font-mono">+${fmtCurrency(sgst)}</span>
+      </div>
+    `}
   ` : ''}
 
   <div class="grand-total-row">
@@ -489,7 +497,9 @@ export function printRestaurantReceipt(order, hostel = null, formatType = '80mm'
   <div class="payment-badge">
     ${order.paymentStatus === 'Charged to Room'
       ? `CHARGED TO ${esc(order.tableOrRoom || 'ROOM FOLIO')}`
-      : `PAID VIA ${esc(order.paymentMethod || 'CASH')}`}
+      : (order.paymentStatus === 'Pending'
+          ? `RUNNING CHECK • DUE: ${fmtCurrency(grandTotal)}`
+          : `PAID VIA ${esc(order.paymentMethod || 'CASH')}`)}
   </div>
 
   <!-- DYNAMIC UPI QR CODE PRINTED DIRECTLY ON RECEIPT -->
@@ -732,8 +742,8 @@ export function printKitchenKOT(order, hostel = null, formatType = '80mm') {
         <tr>
           <td class="qty-badge">${it.quantity}x</td>
           <td>
-            <div class="item-name">${esc(it.name)}</div>
-            ${it.notes ? `<div class="item-note">👉 Note: ${esc(it.notes)}</div>` : ''}
+            <div class="item-name" style="word-break: break-word; overflow-wrap: break-word;">${esc(it.name)}</div>
+            ${it.notes ? `<div class="item-note" style="word-break: break-word; overflow-wrap: break-word;">👉 Note: ${esc(it.notes)}</div>` : ''}
           </td>
         </tr>
       `).join('')}
