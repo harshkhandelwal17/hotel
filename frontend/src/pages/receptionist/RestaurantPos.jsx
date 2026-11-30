@@ -1116,7 +1116,9 @@ export default function RestaurantPos() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
                     {openRunningOrders.map(ro => {
                       const isCurrentlyLoaded = activeRunningOrderId === ro._id;
-                      const timeStr = ro.createdAt ? format(new Date(ro.createdAt), 'hh:mm a') : '';
+                      const timeStr = ro.createdAt 
+                        ? new Date(ro.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true }) 
+                        : '';
                       const itemsSummary = (ro.items || []).map(i => `${i.quantity}x ${i.name}`).join(', ');
 
                       return (
