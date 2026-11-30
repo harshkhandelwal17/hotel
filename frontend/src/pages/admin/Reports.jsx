@@ -1,13 +1,14 @@
 import { useState, useEffect, useMemo } from 'react';
 import axios from 'axios';
 import { format, isToday, isYesterday, isThisWeek, isThisMonth, parseISO, isWithinInterval, startOfDay, endOfDay } from 'date-fns';
-import { Search, Download, TrendingUp, TrendingDown, PieChart, Users, Receipt, ArrowRight, ShieldCheck, Trash, Shirt, BookOpen, Wallet, Share2, Clock, Banknote, CheckCircle, Building, Sparkles, PlusCircle, Car, Phone, MessageCircle, Printer, FileSpreadsheet } from 'lucide-react';
+import { Search, Download, TrendingUp, TrendingDown, PieChart, Users, Receipt, ArrowRight, ShieldCheck, Trash, Shirt, BookOpen, Wallet, Share2, Clock, Banknote, CheckCircle, Building, Sparkles, PlusCircle, Car, Phone, MessageCircle, Printer, FileSpreadsheet, UtensilsCrossed, ChefHat } from 'lucide-react';
 import { useOutletContext, Link } from 'react-router-dom';
 import PoliceReportModal from './PoliceReportModal';
 import ShiftHandoverModal from './ShiftHandoverModal';
 import ExpenseModal from './ExpenseModal';
 import InvoiceModal from '../../components/InvoiceModal';
 import { useToast } from '../../components/ui/Toast';
+import { printRestaurantReceipt, printKitchenKOT } from '../../utils/restaurantReceiptPrint';
 
 const safeFormat = (dateVal, formatStr, fallback = 'N/A') => {
   if (!dateVal) return fallback;
@@ -25,6 +26,7 @@ const Reports = () => {
   const [payments, setPayments] = useState([]);
   const [expenses, setExpenses] = useState([]);
   const [laundryOrders, setLaundryOrders] = useState([]);
+  const [restaurantOrders, setRestaurantOrders] = useState([]);
   const [hostels, setHostels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showPoliceModal, setShowPoliceModal] = useState(false);
@@ -80,20 +82,22 @@ const Reports = () => {
   async function fetchData() {
     try {
       setLoading(true);
-      const [staysRes, hostelsRes, paymentsRes, expensesRes, laundryRes, khataRes, brokersRes] = await Promise.all([
+      const [staysRes, hostelsRes, paymentsRes, expensesRes, laundryRes, khataRes, brokersRes, restaurantRes] = await Promise.all([
         axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/stays').catch(() => ({ data: { data: [] } })),
         axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/hostels').catch(() => ({ data: { data: [] } })),
         axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/payments').catch(() => ({ data: { data: [] } })),
         axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/expenses').catch(() => ({ data: { data: [] } })),
         axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/laundry').catch(() => ({ data: { data: [] } })),
         axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/guests/khata/summary').catch(() => ({ data: { data: { totalMarketDue: 0, totalAdvanceHeld: 0, netBalance: 0, customers: [] } } })),
-        axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/stays/brokers/summary').catch(() => ({ data: { data: { totalBrokers: 0, totalBookings: 0, totalCommission: 0, totalHotelRevenue: 0, brokers: [] } } }))
+        axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/stays/brokers/summary').catch(() => ({ data: { data: { totalBrokers: 0, totalBookings: 0, totalCommission: 0, totalHotelRevenue: 0, brokers: [] } } })),
+        axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/restaurant/orders').catch(() => ({ data: { data: [] } }))
       ]);
       setStays(staysRes?.data?.data || []);
       setHostels(hostelsRes?.data?.data || []);
       setPayments(paymentsRes?.data?.data || []);
       setExpenses(expensesRes?.data?.data || []);
       setLaundryOrders(laundryRes?.data?.data || []);
+      setRestaurantOrders(restaurantRes?.data?.data || []);
       if (khataRes?.data?.data) {
         setKhataSummary(khataRes.data.data);
       }
@@ -339,6 +343,94 @@ const Reports = () => {
       return true;
     }).sort((a, b) => new Date(b.sentDate || b.createdAt) - new Date(a.sentDate || a.createdAt));
   }, [laundryOrders, hostelFilter, searchQuery, activeDateTimeRange]);
+
+  // Check if Restaurant POS is enabled for the selected property filter
+  const isRestaurantEnabled = useMemo(() => {
+    if (hostelFilter === 'all') {
+      return hostels.some(h => Boolean(h.restaurantPosEnabled));
+    }
+    const found = hostels.find(h => (h._id || h) === hostelFilter);
+    return Boolean(found?.restaurantPosEnabled);
+  }, [hostels, hostelFilter]);
+
+  // Safety switch: If user was on restaurant tab and switched to a hostel without POS, fallback to transactions
+  useEffect(() => {
+    if (activeTab === 'restaurant' && !isRestaurantEnabled) {
+      setActiveTab('transactions');
+    }
+  }, [activeTab, isRestaurantEnabled]);
+
+  // Filtered Restaurant Orders
+  const filteredRestaurantOrders = useMemo(() => {
+    if (!isRestaurantEnabled) return [];
+    return restaurantOrders.filter(order => {
+      if (hostelFilter !== 'all') {
+        const oHostelId = typeof order.hostel === 'object' ? order.hostel?._id : order.hostel;
+        if (oHostelId !== hostelFilter) return false;
+      }
+      if (order.paymentStatus === 'Cancelled') return false;
+
+      if (paymentMethodFilter !== 'all') {
+        if ((order.paymentMethod || '').toLowerCase() !== paymentMethodFilter.toLowerCase()) return false;
+      }
+
+      const searchStr = searchQuery.toLowerCase().trim();
+      if (searchStr) {
+        const matchOrderNo = order.orderNumber?.toLowerCase().includes(searchStr);
+        const matchGuest = order.guestName?.toLowerCase().includes(searchStr);
+        const matchTarget = order.tableOrRoom?.toLowerCase().includes(searchStr);
+        if (!matchOrderNo && !matchGuest && !matchTarget) return false;
+      }
+
+      if (activeDateTimeRange) {
+        const date = new Date(order.createdAt);
+        if (date < activeDateTimeRange.start || date > activeDateTimeRange.end) return false;
+      }
+
+      return true;
+    }).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  }, [restaurantOrders, isRestaurantEnabled, hostelFilter, paymentMethodFilter, searchQuery, activeDateTimeRange]);
+
+  // Restaurant Food Financial Metrics
+  const restaurantStats = useMemo(() => {
+    let totalFoodSales = 0;
+    let foodCash = 0;
+    let foodUpi = 0;
+    let foodCard = 0;
+    let foodFolio = 0;
+    let foodPending = 0;
+    let totalFoodDiscount = 0;
+    let totalFoodTax = 0;
+
+    filteredRestaurantOrders.forEach(o => {
+      const amt = Number(o.totalAmount) || 0;
+      totalFoodSales += amt;
+      totalFoodDiscount += Number(o.discount) || 0;
+      totalFoodTax += Number(o.taxAmount) || 0;
+
+      if (o.paymentStatus === 'Pending') {
+        foodPending += amt;
+      }
+
+      const m = (o.paymentMethod || 'Cash').toLowerCase();
+      if (m === 'cash') foodCash += amt;
+      else if (m === 'upi') foodUpi += amt;
+      else if (m === 'card') foodCard += amt;
+      else if (m === 'room folio' || o.paymentStatus === 'Charged to Room') foodFolio += amt;
+    });
+
+    return {
+      totalFoodSales,
+      foodCash,
+      foodUpi,
+      foodCard,
+      foodFolio,
+      foodPending,
+      totalFoodDiscount,
+      totalFoodTax,
+      ordersCount: filteredRestaurantOrders.length
+    };
+  }, [filteredRestaurantOrders]);
 
   // Comprehensive Financial & Operational Stats
   const stats = useMemo(() => {
@@ -875,6 +967,13 @@ const Reports = () => {
         return `"${(b.name || '').replace(/"/g, '""')}","${b.phone || 'N/A'}",${b.totalBookings || 0},${b.totalCommission || 0},${b.totalHotelRevenue || 0},"${safeFormat(b.lastActive, 'dd MMM yyyy')}"`;
       });
       csvContent = `${summaryBlock}\n"--- BROKERS & REFERRAL COMMISSION LEDGER ---"\n` + [headers.join(','), ...csvData].join('\n');
+    } else if (activeTab === 'restaurant') {
+      const headers = ['Order Number', 'Date & Time', 'Target (Table/Room)', 'Order Type', 'Guest / Company', 'Items Summary', 'Subtotal (INR)', 'Discount (INR)', 'Tax/GST (INR)', 'Total Amount (INR)', 'Payment Method', 'Payment Status', 'Billed By'];
+      const csvData = filteredRestaurantOrders.map(o => {
+        const itemsStr = (o.items || []).map(i => `${i.name} x${i.quantity}`).join('; ');
+        return `"${o.orderNumber || ''}","${safeFormat(o.createdAt, 'dd MMM yyyy hh:mm a')}","${(o.tableOrRoom || '').replace(/"/g, '""')}","${o.orderType || ''}","${(o.companyName || o.guestName || '').replace(/"/g, '""')}","${itemsStr.replace(/"/g, '""')}",${o.subtotal || 0},${o.discount || 0},${o.taxAmount || 0},${o.totalAmount || 0},"${o.paymentMethod || 'Cash'}","${o.paymentStatus || 'Paid'}","${(o.billedBy?.name || 'Staff').replace(/"/g, '""')}"`;
+      });
+      csvContent = `${summaryBlock}\n"--- RESTAURANT & FOOD POS SALES LEDGER (${filteredRestaurantOrders.length} Orders) ---"\n` + [headers.join(','), ...csvData].join('\n');
     }
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -969,8 +1068,8 @@ const Reports = () => {
         </div>
       </div>
 
-      {/* 5-Metric Executive Overview (Consistently visible for instant financial reconciliation) */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-3.5">
+      {/* Executive Overview: Dynamically splits Room vs Restaurant Revenue when POS is enabled */}
+      <div className={`grid gap-2.5 sm:gap-3.5 ${isRestaurantEnabled ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6' : 'grid-cols-2 lg:grid-cols-5'}`}>
         {/* 1. Bookings & Headcount */}
         <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-gray-200/90 shadow-2xs flex flex-col justify-between">
           <div>
@@ -989,12 +1088,14 @@ const Reports = () => {
           </p>
         </div>
 
-        {/* 2. Total Revenue (Collections) */}
+        {/* 2. Hotel Rooms Revenue */}
         <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-gray-200/90 shadow-2xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-[10px] sm:text-[11px] font-bold text-gray-500 uppercase tracking-wider">Total Revenue</span>
-              <span className="px-1.5 sm:px-2 py-0.5 bg-blue-50 text-blue-700 text-[9px] sm:text-[10px] font-bold rounded-md border border-blue-200/60">Gross</span>
+              <span className="text-[10px] sm:text-[11px] font-bold text-gray-500 uppercase tracking-wider">
+                {isRestaurantEnabled ? '🏨 Hotel Rooms Rev' : 'Total Revenue'}
+              </span>
+              <span className="px-1.5 sm:px-2 py-0.5 bg-blue-50 text-blue-700 text-[9px] sm:text-[10px] font-bold rounded-md border border-blue-200/60">Rooms</span>
             </div>
             <div className="mt-1.5 sm:mt-2">
               <h2 className="text-xl sm:text-2xl font-black text-gray-900 tracking-tight">
@@ -1002,20 +1103,91 @@ const Reports = () => {
               </h2>
             </div>
           </div>
-          <div className="flex items-center gap-1.5 mt-2 text-[10px] sm:text-[11px] font-bold flex-wrap">
+          <div className="flex items-center gap-1 mt-2 text-[10px] font-bold flex-wrap">
             <span className="px-1.5 py-0.5 bg-emerald-50 text-emerald-800 rounded border border-emerald-200/60">
               Cash ₹{stats.cashTotal.toLocaleString('en-IN')}
             </span>
             <span className="px-1.5 py-0.5 bg-blue-50 text-blue-800 rounded border border-blue-200/60">
               UPI ₹{stats.upiTotal.toLocaleString('en-IN')}
             </span>
-            <span className="px-1.5 py-0.5 bg-purple-50 text-purple-800 rounded border border-purple-200/60">
-              Card ₹{stats.cardTotal.toLocaleString('en-IN')}
-            </span>
           </div>
         </div>
 
-        {/* 3. Total Expenses */}
+        {/* 3. Restaurant & Food POS Revenue (Shown ONLY when enabled by Super Admin) */}
+        {isRestaurantEnabled && (
+          <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-orange-200 shadow-2xs flex flex-col justify-between bg-orange-50/20">
+            <div>
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] sm:text-[11px] font-bold text-orange-800 uppercase tracking-wider">🍽️ Food POS Sales</span>
+                <span className="px-1.5 sm:px-2 py-0.5 bg-orange-100 text-orange-900 text-[9px] sm:text-[10px] font-black rounded-md border border-orange-300">Restaurant</span>
+              </div>
+              <div className="mt-1.5 sm:mt-2">
+                <h2 className="text-xl sm:text-2xl font-black text-orange-950 tracking-tight">
+                  ₹{restaurantStats.totalFoodSales.toLocaleString('en-IN')}
+                </h2>
+              </div>
+            </div>
+            <div className="flex items-center gap-1 mt-2 text-[10px] font-bold flex-wrap">
+              <span className="px-1.5 py-0.5 bg-emerald-50 text-emerald-800 rounded border border-emerald-200">
+                Cash ₹{restaurantStats.foodCash.toLocaleString('en-IN')}
+              </span>
+              <span className="px-1.5 py-0.5 bg-purple-50 text-purple-800 rounded border border-purple-200">
+                UPI ₹{restaurantStats.foodUpi.toLocaleString('en-IN')}
+              </span>
+              <span className="px-1.5 py-0.5 bg-indigo-50 text-indigo-800 rounded border border-indigo-200">
+                Folio ₹{restaurantStats.foodFolio.toLocaleString('en-IN')}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* 4. Total Combined Revenue (When POS is enabled, shows combined turnover & mix) */}
+        {isRestaurantEnabled ? (
+          <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-emerald-200 shadow-2xs flex flex-col justify-between bg-emerald-50/20">
+            <div>
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] sm:text-[11px] font-bold text-emerald-800 uppercase tracking-wider">💰 Combined Revenue</span>
+                <span className="px-1.5 sm:px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[9px] sm:text-[10px] font-black rounded-md border border-emerald-300">Total</span>
+              </div>
+              <div className="mt-1.5 sm:mt-2">
+                <h2 className="text-xl sm:text-2xl font-black text-emerald-950 tracking-tight">
+                  ₹{(stats.totalCollected + restaurantStats.foodCash + restaurantStats.foodUpi + restaurantStats.foodCard).toLocaleString('en-IN')}
+                </h2>
+              </div>
+            </div>
+            <p className="text-[10px] font-bold text-emerald-700 mt-2 truncate">
+              Mix: Rooms {stats.totalCollected > 0 ? Math.round((stats.totalCollected / (stats.totalCollected + restaurantStats.totalFoodSales || 1)) * 100) : 100}% • Food {stats.totalCollected > 0 ? Math.round((restaurantStats.totalFoodSales / (stats.totalCollected + restaurantStats.totalFoodSales || 1)) * 100) : 0}%
+            </p>
+          </div>
+        ) : (
+          /* When POS is disabled: standard Total Net Profit card */
+          <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-gray-200/90 shadow-2xs flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] sm:text-[11px] font-bold text-gray-500 uppercase tracking-wider">Total Net Profit</span>
+                <span className={`px-1.5 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-bold rounded-md border ${
+                  (stats.totalCollected - stats.totalExpenses) >= 0 
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200/60' 
+                    : 'bg-rose-50 text-rose-700 border-rose-200/60'
+                }`}>
+                  {(stats.totalCollected - stats.totalExpenses) >= 0 ? 'Profit' : 'Loss'}
+                </span>
+              </div>
+              <div className="mt-1.5 sm:mt-2">
+                <h2 className={`text-xl sm:text-2xl font-black tracking-tight ${
+                  (stats.totalCollected - stats.totalExpenses) >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                }`}>
+                  ₹{(stats.totalCollected - stats.totalExpenses).toLocaleString('en-IN')}
+                </h2>
+              </div>
+            </div>
+            <p className="text-[11px] sm:text-xs text-gray-500 mt-2 font-medium truncate">
+              Revenue ₹{stats.totalCollected.toLocaleString('en-IN')} - Exp ₹{stats.totalExpenses.toLocaleString('en-IN')}
+            </p>
+          </div>
+        )}
+
+        {/* 5. Total Daily Expenses */}
         <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-gray-200/90 shadow-2xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
@@ -1028,7 +1200,7 @@ const Reports = () => {
               </h2>
             </div>
           </div>
-          <div className="flex items-center gap-1.5 mt-2 text-[10px] sm:text-[11px] font-bold flex-wrap">
+          <div className="flex items-center gap-1 mt-2 text-[10px] font-bold flex-wrap">
             <span className="px-1.5 py-0.5 bg-gray-50 text-gray-700 rounded border border-gray-200/60">
               Cash: <span className="text-rose-600">-₹{stats.cashExpense.toLocaleString('en-IN')}</span>
             </span>
@@ -1038,34 +1210,8 @@ const Reports = () => {
           </div>
         </div>
 
-        {/* 4. Total Net Profit */}
-        <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-gray-200/90 shadow-2xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] sm:text-[11px] font-bold text-gray-500 uppercase tracking-wider">Total Net Profit</span>
-              <span className={`px-1.5 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-bold rounded-md border ${
-                (stats.totalCollected - stats.totalExpenses) >= 0 
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200/60' 
-                  : 'bg-rose-50 text-rose-700 border-rose-200/60'
-              }`}>
-                {(stats.totalCollected - stats.totalExpenses) >= 0 ? 'Profit' : 'Loss'}
-              </span>
-            </div>
-            <div className="mt-1.5 sm:mt-2">
-              <h2 className={`text-xl sm:text-2xl font-black tracking-tight ${
-                (stats.totalCollected - stats.totalExpenses) >= 0 ? 'text-emerald-700' : 'text-rose-600'
-              }`}>
-                ₹{(stats.totalCollected - stats.totalExpenses).toLocaleString('en-IN')}
-              </h2>
-            </div>
-          </div>
-          <p className="text-[11px] sm:text-xs text-gray-500 mt-2 font-medium truncate">
-            Revenue ₹{stats.totalCollected.toLocaleString('en-IN')} - Exp ₹{stats.totalExpenses.toLocaleString('en-IN')}
-          </p>
-        </div>
-
-        {/* 5. Net Cash in Drawer */}
-        <div className="col-span-2 lg:col-span-1 bg-white p-3.5 sm:p-4 rounded-2xl border border-gray-200/90 shadow-2xs flex flex-col justify-between">
+        {/* 6. Net Cash in Drawer */}
+        <div className="col-span-2 sm:col-span-1 bg-white p-3.5 sm:p-4 rounded-2xl border border-gray-200/90 shadow-2xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between">
               <span className="text-[10px] sm:text-[11px] font-bold text-gray-500 uppercase tracking-wider">Net Cash in Drawer</span>
@@ -1073,12 +1219,14 @@ const Reports = () => {
             </div>
             <div className="mt-1.5 sm:mt-2">
               <h2 className="text-xl sm:text-2xl font-black text-emerald-700 tracking-tight">
-                ₹{stats.netCashInDrawer.toLocaleString('en-IN')}
+                ₹{(stats.netCashInDrawer + (isRestaurantEnabled ? restaurantStats.foodCash : 0)).toLocaleString('en-IN')}
               </h2>
             </div>
           </div>
-          <p className="text-[11px] sm:text-xs text-gray-500 mt-2 font-medium truncate">
-            Cash In ₹{stats.cashTotal.toLocaleString('en-IN')} | Paid -₹{stats.cashExpense.toLocaleString('en-IN')}
+          <p className="text-[10px] sm:text-[11px] text-gray-500 mt-2 font-medium truncate">
+            {isRestaurantEnabled 
+              ? `Room ₹${stats.cashTotal.toLocaleString('en-IN')} + Food ₹${restaurantStats.foodCash.toLocaleString('en-IN')} - Exp`
+              : `Cash In ₹${stats.cashTotal.toLocaleString('en-IN')} | Paid -₹${stats.cashExpense.toLocaleString('en-IN')}`}
           </p>
         </div>
       </div>
@@ -1104,6 +1252,14 @@ const Reports = () => {
           >
             Booking Ledger ({filteredStays.length})
           </button>
+          {isRestaurantEnabled && (
+            <button 
+              onClick={() => setActiveTab('restaurant')} 
+              className={`px-3.5 sm:px-4 py-2 text-xs font-bold rounded-lg transition-all text-center whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 cursor-pointer ${activeTab === 'restaurant' ? 'bg-white shadow-xs text-orange-950 border border-orange-300 font-black' : 'text-gray-500 hover:text-gray-900'}`}
+            >
+              <UtensilsCrossed size={14} className="text-orange-500" /> Restaurant & Food ({filteredRestaurantOrders.length})
+            </button>
+          )}
           <button 
             onClick={() => setActiveTab('khata')} 
             className={`px-3.5 sm:px-4 py-2 text-xs font-bold rounded-lg transition-all text-center whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 cursor-pointer ${activeTab === 'khata' ? 'bg-white shadow-xs text-gray-900' : 'text-gray-500 hover:text-gray-900'}`}
@@ -1129,6 +1285,11 @@ const Reports = () => {
             <Building size={14} className="text-blue-600" /> GST Tax Ledger ({gstLedgerData.totalInvoices})
           </button>
         </div>
+        {activeTab === 'restaurant' && (
+          <Link to="/pos" className="text-xs font-bold text-orange-700 hover:text-orange-900 flex items-center gap-1.5 bg-orange-50 hover:bg-orange-100 border border-orange-200 px-3 py-2 rounded-xl transition-colors">
+            Open Food POS <ArrowRight size={14} />
+          </Link>
+        )}
         {activeTab === 'laundry' && (
           <Link to="/laundry" className="text-xs font-bold text-gray-700 hover:text-gray-900 flex items-center gap-1.5 bg-gray-50 hover:bg-gray-100 border border-gray-200 px-3 py-2 rounded-xl transition-colors">
             Open Laundry Module <ArrowRight size={14} />
@@ -2216,6 +2377,255 @@ const Reports = () => {
                 </tfoot>
               )}
             </table>
+          ) : activeTab === 'restaurant' && isRestaurantEnabled ? (
+            /* 🍽️ RESTAURANT & FOOD POS ORDERS LEDGER */
+            <div className="space-y-0">
+              {/* Header Banner with Mini Metrics */}
+              <div className="p-4 sm:p-5 bg-gradient-to-r from-orange-50/80 via-amber-50/50 to-white border-b border-orange-200/80 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="p-1.5 bg-orange-500 text-white rounded-lg">
+                      <UtensilsCrossed size={16} />
+                    </span>
+                    <h3 className="text-sm sm:text-base font-black text-gray-950">Restaurant & Food POS Sales Ledger</h3>
+                    <span className="px-2 py-0.5 text-[10px] font-black uppercase tracking-wider bg-orange-100 text-orange-800 rounded-md border border-orange-300">
+                      Petpooja Speed POS
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-500 font-medium mt-1">
+                    Table dining, room service & takeaway bills recorded with direct cash drawer sync and KOT tracking.
+                  </p>
+                </div>
+
+                {/* KPI Metric Badges */}
+                <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+                  <div className="bg-white px-3 py-2 rounded-xl border border-orange-200 shadow-2xs">
+                    <span className="text-[10px] font-bold text-gray-400 uppercase block">Total Food Sales</span>
+                    <span className="text-base font-black text-gray-950">₹{restaurantStats.totalFoodSales.toLocaleString('en-IN')}</span>
+                  </div>
+                  <div className="bg-white px-3 py-2 rounded-xl border border-emerald-200 shadow-2xs">
+                    <span className="text-[10px] font-bold text-emerald-700 uppercase block">Food Cash (Galla)</span>
+                    <span className="text-base font-black text-emerald-700">₹{restaurantStats.foodCash.toLocaleString('en-IN')}</span>
+                  </div>
+                  <div className="bg-white px-3 py-2 rounded-xl border border-blue-200 shadow-2xs">
+                    <span className="text-[10px] font-bold text-blue-700 uppercase block">UPI / Card Food</span>
+                    <span className="text-base font-black text-blue-800">₹{(restaurantStats.foodUpi + restaurantStats.foodCard).toLocaleString('en-IN')}</span>
+                  </div>
+                  <div className="bg-white px-3 py-2 rounded-xl border border-indigo-200 shadow-2xs">
+                    <span className="text-[10px] font-bold text-indigo-700 uppercase block">Room Folio (Bill)</span>
+                    <span className="text-base font-black text-indigo-800">₹{restaurantStats.foodFolio.toLocaleString('en-IN')}</span>
+                  </div>
+                  <Link
+                    to="/pos"
+                    className="px-3.5 py-2 bg-orange-600 hover:bg-orange-700 text-white font-black text-xs uppercase tracking-wider rounded-xl shadow-xs flex items-center gap-1.5 transition-all cursor-pointer active:scale-95"
+                  >
+                    <UtensilsCrossed size={14} /> Open POS
+                  </Link>
+                </div>
+              </div>
+
+              {/* Revenue Mix Progress Bar */}
+              {stats.totalCollected + restaurantStats.totalFoodSales > 0 && (
+                <div className="px-5 py-2.5 bg-orange-50/40 border-b border-orange-100 flex items-center justify-between gap-4 text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-gray-700">Business Revenue Mix:</span>
+                    <span className="inline-flex items-center gap-1 font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200">
+                      🏨 Rooms: {stats.totalCollected > 0 ? Math.round((stats.totalCollected / (stats.totalCollected + restaurantStats.totalFoodSales)) * 100) : 0}% (₹{stats.totalCollected.toLocaleString('en-IN')})
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-bold text-orange-700 bg-orange-50 px-2 py-0.5 rounded border border-orange-200">
+                      🍽️ Food POS: {restaurantStats.totalFoodSales > 0 ? Math.round((restaurantStats.totalFoodSales / (stats.totalCollected + restaurantStats.totalFoodSales)) * 100) : 0}% (₹{restaurantStats.totalFoodSales.toLocaleString('en-IN')})
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-black text-gray-900">
+                    Combined Gross: ₹{(stats.totalCollected + restaurantStats.totalFoodSales).toLocaleString('en-IN')}
+                  </div>
+                </div>
+              )}
+
+              {/* Table */}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm whitespace-nowrap">
+                  <thead className="bg-gray-50/80 border-b border-gray-200">
+                    <tr>
+                      <th className="px-5 py-3.5 font-bold text-xs text-gray-500 uppercase tracking-wider">Order # & Time</th>
+                      <th className="px-5 py-3.5 font-bold text-xs text-gray-500 uppercase tracking-wider">Order Type / Target</th>
+                      <th className="px-5 py-3.5 font-bold text-xs text-gray-500 uppercase tracking-wider">Guest / Contact</th>
+                      <th className="px-5 py-3.5 font-bold text-xs text-gray-500 uppercase tracking-wider min-w-[200px]">Items Summary</th>
+                      <th className="px-5 py-3.5 font-bold text-xs text-gray-500 uppercase tracking-wider text-center">Payment Mode</th>
+                      <th className="px-5 py-3.5 font-bold text-xs text-gray-500 uppercase tracking-wider text-center">Payment Status</th>
+                      <th className="px-5 py-3.5 font-bold text-xs text-gray-500 uppercase tracking-wider text-right">Amount (₹)</th>
+                      <th className="px-5 py-3.5 font-bold text-xs text-gray-500 uppercase tracking-wider text-center">Billed By</th>
+                      <th className="px-5 py-3.5 font-bold text-xs text-gray-500 uppercase tracking-wider text-center">Receipt & KOT</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {filteredRestaurantOrders.length === 0 ? (
+                      <tr>
+                        <td colSpan="9" className="py-12 text-center text-gray-400">
+                          <ChefHat className="mx-auto h-10 w-10 text-gray-300 mb-2" />
+                          <p className="font-semibold text-gray-600">No restaurant orders found in this period</p>
+                          <p className="text-xs text-gray-400 mt-1">Orders settled via POS terminal or Room Service will show up here.</p>
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredRestaurantOrders.map((order) => {
+                        const targetHostel = hostels.find(h => (h._id || h) === (order.hostel?._id || order.hostel)) || hostels[0];
+                        const itemsList = (order.items || []).map(i => `${i.quantity}x ${i.name}`).join(', ');
+                        const mode = (order.paymentMethod || 'Cash').toUpperCase();
+                        const isPaid = order.paymentStatus === 'Paid';
+                        const isRoom = order.paymentMethod === 'RoomFolio' || order.paymentStatus === 'AddedToRoom' || order.paymentStatus === 'Charged to Room';
+
+                        return (
+                          <tr key={order._id} className="hover:bg-orange-50/30 transition-colors">
+                            {/* Order # & Time */}
+                            <td className="px-5 py-3.5">
+                              <span className="font-mono font-bold text-gray-900 text-xs block">
+                                {order.orderNumber || `#${order._id.slice(-6).toUpperCase()}`}
+                              </span>
+                              <span className="text-[11px] text-gray-400 flex items-center gap-1 mt-0.5">
+                                <Clock size={11} /> {safeFormat(order.createdAt, 'dd MMM, hh:mm a')}
+                              </span>
+                            </td>
+
+                            {/* Order Type / Target */}
+                            <td className="px-5 py-3.5">
+                              <div className="flex items-center gap-1.5">
+                                <span className={`px-2 py-0.5 text-[10px] font-black uppercase rounded-md border ${
+                                  order.orderType === 'DineIn' ? 'bg-amber-50 text-amber-900 border-amber-200' :
+                                  order.orderType === 'RoomService' ? 'bg-indigo-50 text-indigo-900 border-indigo-200' :
+                                  'bg-emerald-50 text-emerald-900 border-emerald-200'
+                                }`}>
+                                  {order.orderType === 'DineIn' ? `Table ${order.tableNumber || '-'}` :
+                                   order.orderType === 'RoomService' ? `Room ${order.roomNumber || order.stay?.room?.roomNumber || '-'}` :
+                                   order.orderType || 'Takeaway'}
+                                </span>
+                              </div>
+                              {order.orderType === 'RoomService' && (
+                                <span className="text-[10px] text-indigo-700 font-bold block mt-0.5">
+                                  Room Service
+                                </span>
+                              )}
+                            </td>
+
+                            {/* Guest Details */}
+                            <td className="px-5 py-3.5">
+                              <p className="font-bold text-gray-900 text-xs">{order.customerName || order.guestName || 'Walk-in Guest'}</p>
+                              {order.customerPhone && (
+                                <p className="text-[11px] text-gray-400 font-mono">{order.customerPhone}</p>
+                              )}
+                            </td>
+
+                            {/* Items Summary */}
+                            <td className="px-5 py-3.5">
+                              <p className="text-xs text-gray-700 max-w-[280px] truncate font-medium" title={itemsList}>
+                                {itemsList || '—'}
+                              </p>
+                              <span className="text-[10px] text-gray-400 font-bold">
+                                {(order.items || []).reduce((acc, i) => acc + (i.quantity || 1), 0)} items ordered
+                              </span>
+                            </td>
+
+                            {/* Payment Mode */}
+                            <td className="px-5 py-3.5 text-center">
+                              <span className={`px-2.5 py-1 text-[11px] font-bold rounded-md border inline-block ${
+                                mode === 'CASH' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' :
+                                mode === 'UPI' ? 'bg-blue-50 text-blue-800 border-blue-200' :
+                                mode === 'CARD' ? 'bg-purple-50 text-purple-800 border-purple-200' :
+                                isRoom ? 'bg-indigo-50 text-indigo-800 border-indigo-200' :
+                                'bg-gray-100 text-gray-800 border-gray-200'
+                              }`}>
+                                {isRoom ? 'Room Folio' : mode}
+                              </span>
+                            </td>
+
+                            {/* Payment Status */}
+                            <td className="px-5 py-3.5 text-center">
+                              <span className={`px-2 py-0.5 text-[10px] font-black rounded-md uppercase tracking-wider inline-block ${
+                                isPaid ? 'bg-emerald-100 text-emerald-800' :
+                                isRoom ? 'bg-indigo-100 text-indigo-800' :
+                                'bg-amber-100 text-amber-800'
+                              }`}>
+                                {isPaid ? 'Paid' : isRoom ? 'Added To Room' : (order.paymentStatus || 'Pending')}
+                              </span>
+                            </td>
+
+                            {/* Bill Amount */}
+                            <td className="px-5 py-3.5 text-right">
+                              <span className="font-mono font-black text-gray-950 text-sm block">
+                                ₹{(order.totalAmount || 0).toLocaleString('en-IN')}
+                              </span>
+                              {(order.discount > 0 || order.taxAmount > 0) && (
+                                <span className="text-[10px] text-gray-400 font-mono">
+                                  {order.discount > 0 ? `-${order.discount} Disc ` : ''}
+                                  {order.taxAmount > 0 ? `+${order.taxAmount} Tax` : ''}
+                                </span>
+                              )}
+                            </td>
+
+                            {/* Billed By */}
+                            <td className="px-5 py-3.5 text-center">
+                              <span className="text-xs font-semibold text-gray-700 block">
+                                {order.billedBy?.name || 'Staff'}
+                              </span>
+                              <span className="text-[10px] text-gray-400 capitalize">
+                                {order.billedBy?.role || 'Reception'}
+                              </span>
+                            </td>
+
+                            {/* Action Buttons */}
+                            <td className="px-5 py-3.5 text-center">
+                              <div className="flex items-center justify-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => printRestaurantReceipt(order, targetHostel, '80mm')}
+                                  className="px-2 py-1 bg-white hover:bg-orange-50 text-orange-700 border border-orange-200 rounded-lg text-xs font-bold transition-all shadow-2xs flex items-center gap-1 active:scale-95 cursor-pointer"
+                                  title="Print 80mm / 58mm Thermal Receipt"
+                                >
+                                  <Printer size={12} /> Receipt
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => printKitchenKOT(order, targetHostel)}
+                                  className="px-2 py-1 bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 rounded-lg text-xs font-bold transition-all shadow-2xs flex items-center gap-1 active:scale-95 cursor-pointer"
+                                  title="Print KOT Slip"
+                                >
+                                  <ChefHat size={12} /> KOT
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                  {filteredRestaurantOrders.length > 0 && (
+                    <tfoot className="bg-orange-50/50 border-t-2 border-orange-200 font-black text-xs">
+                      <tr>
+                        <td colSpan="4" className="px-5 py-3.5 text-orange-950 uppercase tracking-wider">
+                          Total Restaurant Sales ({filteredRestaurantOrders.length} Orders):
+                        </td>
+                        <td className="px-5 py-3.5 text-center">
+                          <span className="text-[11px] text-emerald-800 font-bold">
+                            Cash: ₹{restaurantStats.foodCash.toLocaleString('en-IN')}
+                          </span>
+                        </td>
+                        <td className="px-5 py-3.5 text-center">
+                          <span className="text-[11px] text-blue-800 font-bold">
+                            UPI/Card: ₹{(restaurantStats.foodUpi + restaurantStats.foodCard).toLocaleString('en-IN')}
+                          </span>
+                        </td>
+                        <td className="px-5 py-3.5 text-right font-mono font-black text-sm text-orange-950">
+                          ₹{restaurantStats.totalFoodSales.toLocaleString('en-IN')}
+                        </td>
+                        <td colSpan="2" className="px-5 py-3.5 text-right text-gray-500 font-normal text-[11px]">
+                          Folio: ₹{restaurantStats.foodFolio.toLocaleString('en-IN')}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
+            </div>
           ) : null}
         </div>
       </div>

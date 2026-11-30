@@ -5,6 +5,7 @@ const Room = require('../models/Room');
 const Bed = require('../models/Bed');
 const Expense = require('../models/Expense');
 const Hostel = require('../models/Hostel');
+const RestaurantOrder = require('../models/RestaurantOrder');
 const { getHostelFilter } = require('../utils/hostelAccess');
 const mongoose = require('mongoose');
 
@@ -104,13 +105,99 @@ exports.getDashboardStats = async (req, res, next) => {
       else if (method === 'upi') todayUpiExpense += amt;
     });
 
-    const todayNetCashInDrawer = todayCashCollected - todayCashExpense;
+    // 🍽️ CHECK SUPER ADMIN GATING: Is Restaurant & Food POS enabled for this property?
+    let isRestaurantEnabled = false;
+    if (filter.hostel) {
+      const hId = typeof filter.hostel === 'object' && filter.hostel._id ? filter.hostel._id : filter.hostel;
+      if (mongoose.isValidObjectId(hId)) {
+        const hDoc = await Hostel.findById(hId).select('restaurantPosEnabled');
+        isRestaurantEnabled = Boolean(hDoc?.restaurantPosEnabled);
+      } else if (filter.hostel.$in && Array.isArray(filter.hostel.$in)) {
+        const count = await Hostel.countDocuments({ _id: { $in: filter.hostel.$in }, restaurantPosEnabled: true });
+        isRestaurantEnabled = count > 0;
+      }
+    } else {
+      const anyPos = await Hostel.findOne({ restaurantPosEnabled: true }).select('_id');
+      isRestaurantEnabled = Boolean(anyPos);
+    }
+
+    let todayFoodSales = 0;
+    let todayFoodCash = 0;
+    let todayFoodUpi = 0;
+    let todayFoodCard = 0;
+    let todayFoodRoomFolio = 0;
+    let todayFoodCount = 0;
+    let weekFoodSales = 0;
+    let monthFoodSales = 0;
+
+    if (isRestaurantEnabled) {
+      const [todayFoodOrders, weekFoodOrders, monthFoodOrders] = await Promise.all([
+        RestaurantOrder.aggregate([
+          { 
+            $match: { 
+              ...aggFilter, 
+              createdAt: { $gte: today, $lt: tomorrow },
+              paymentStatus: { $ne: 'Cancelled' }
+            } 
+          },
+          {
+            $group: {
+              _id: "$paymentMethod",
+              total: { $sum: "$totalAmount" },
+              count: { $sum: 1 }
+            }
+          }
+        ]),
+        RestaurantOrder.aggregate([
+          { 
+            $match: { 
+              ...aggFilter, 
+              createdAt: { $gte: weekStart, $lt: tomorrow },
+              paymentStatus: { $ne: 'Cancelled' }
+            } 
+          },
+          { $group: { _id: null, total: { $sum: "$totalAmount" } } }
+        ]),
+        RestaurantOrder.aggregate([
+          { 
+            $match: { 
+              ...aggFilter, 
+              createdAt: { $gte: monthStart, $lt: tomorrow },
+              paymentStatus: { $ne: 'Cancelled' }
+            } 
+          },
+          { $group: { _id: null, total: { $sum: "$totalAmount" } } }
+        ])
+      ]);
+
+      todayFoodOrders.forEach(f => {
+        const amt = Number(f.total) || 0;
+        todayFoodSales += amt;
+        todayFoodCount += f.count || 0;
+        const m = (f._id || '').toLowerCase();
+        if (m === 'cash') todayFoodCash += amt;
+        else if (m === 'upi') todayFoodUpi += amt;
+        else if (m === 'card') todayFoodCard += amt;
+        else if (m === 'room folio') todayFoodRoomFolio += amt;
+      });
+
+      weekFoodSales = weekFoodOrders?.[0]?.total || 0;
+      monthFoodSales = monthFoodOrders?.[0]?.total || 0;
+    }
+
+    // Direct Cash In Drawer = Room Cash + Food Cash (collected in cash at restaurant) - Cash Expenses
+    const directCashInDrawer = (todayCashCollected + todayFoodCash) - todayCashExpense;
     
     const weekRevenue = weekPayments?.[0]?.total || 0;
     const monthRevenue = monthPayments?.[0]?.total || 0;
 
     const occupiedRooms = activeStays;
     const availableRooms = Math.max(0, totalRooms - occupiedRooms - maintenanceRooms);
+
+    // Total Combined Revenue & Revenue Mix Model
+    const combinedTodaySales = todayTotalCollected + todayFoodSales;
+    const roomPercent = combinedTodaySales > 0 ? Math.round((todayTotalCollected / combinedTodaySales) * 100) : 100;
+    const restaurantPercent = combinedTodaySales > 0 ? (100 - roomPercent) : 0;
 
     res.status(200).json({
       success: true,
@@ -123,15 +210,46 @@ exports.getDashboardStats = async (req, res, next) => {
         checkinsToday,
         checkoutsToday,
         pendingPayments: pendingPayments.length > 0 ? pendingPayments[0].totalPending : 0,
-        todayCashCollected,
-        todayUpiCollected,
-        todayTotalCollected,
+
+        // 🏨 1. HOTEL ROOMS EARNINGS (Pure Room Stay Revenue)
+        roomRevenue: {
+          todayCash: todayCashCollected,
+          todayUpi: todayUpiCollected,
+          todayTotal: todayTotalCollected,
+          week: weekRevenue,
+          month: monthRevenue
+        },
+
+        // 🍽️ 2. RESTAURANT & FOOD POS EARNINGS (Shown only if POS is enabled by Super Admin)
+        isRestaurantEnabled,
+        restaurantRevenue: isRestaurantEnabled ? {
+          todaySales: todayFoodSales,
+          todayCash: todayFoodCash,
+          todayUpi: todayFoodUpi,
+          todayCard: todayFoodCard,
+          todayRoomFolio: todayFoodRoomFolio,
+          todayOrdersCount: todayFoodCount,
+          week: weekFoodSales,
+          month: monthFoodSales
+        } : null,
+
+        // 📊 3. COMBINED TOTAL REVENUE & CASH DRAWER RECONCILIATION
+        todayCashCollected: todayCashCollected + todayFoodCash,
+        todayUpiCollected: todayUpiCollected + todayFoodUpi,
+        todayTotalCollected: todayTotalCollected + (todayFoodCash + todayFoodUpi + todayFoodCard),
         todayCashExpense,
         todayUpiExpense,
         todayTotalExpense,
-        todayNetCashInDrawer,
-        weekRevenue,
-        monthRevenue
+        todayNetCashInDrawer: directCashInDrawer,
+        weekRevenue: weekRevenue + weekFoodSales,
+        monthRevenue: monthRevenue + monthFoodSales,
+
+        // ⚖️ 4. REVENUE MIX MODEL (Hotel Rooms % vs Restaurant Food %)
+        revenueMix: {
+          roomPercent,
+          restaurantPercent,
+          combinedTodaySales
+        }
       }
     });
   } catch (error) {
@@ -352,5 +470,125 @@ exports.getGstReport = async (req, res, next) => {
     });
   } catch (error) {
     next(error);
+  }
+};
+
+// GET /api/reports/restaurant - Comprehensive Restaurant & Food POS Financial Report
+exports.getRestaurantReport = async (req, res, next) => {
+  try {
+    const filter = await getHostelFilter(req.user, req.query.hostel);
+
+    // Verify restaurantPosEnabled for this property
+    let isRestaurantEnabled = false;
+    if (filter.hostel) {
+      const hId = typeof filter.hostel === 'object' && filter.hostel._id ? filter.hostel._id : filter.hostel;
+      if (mongoose.isValidObjectId(hId)) {
+        const h = await Hostel.findById(hId).select('restaurantPosEnabled name');
+        isRestaurantEnabled = Boolean(h?.restaurantPosEnabled);
+      } else if (filter.hostel.$in && Array.isArray(filter.hostel.$in)) {
+        const count = await Hostel.countDocuments({ _id: { $in: filter.hostel.$in }, restaurantPosEnabled: true });
+        isRestaurantEnabled = count > 0;
+      }
+    } else {
+      const anyH = await Hostel.findOne({ restaurantPosEnabled: true }).select('_id');
+      isRestaurantEnabled = Boolean(anyH);
+    }
+
+    if (req.user?.role !== 'superadmin' && !isRestaurantEnabled) {
+      return res.status(200).json({
+        success: true,
+        enabled: false,
+        message: 'Restaurant POS is disabled for this property',
+        data: {
+          enabled: false,
+          summary: { totalSales: 0, totalOrders: 0, cashSales: 0, upiSales: 0, cardSales: 0, roomFolioSales: 0 },
+          orders: []
+        }
+      });
+    }
+
+    const { startDate, endDate, paymentMethod, orderType } = req.query;
+    const query = { ...filter, paymentStatus: { $ne: 'Cancelled' } };
+
+    if (startDate || endDate) {
+      query.createdAt = {};
+      if (startDate) {
+        const s = new Date(startDate);
+        if (!isNaN(s.getTime())) {
+          s.setHours(0, 0, 0, 0);
+          query.createdAt.$gte = s;
+        }
+      }
+      if (endDate) {
+        const e = new Date(endDate);
+        if (!isNaN(e.getTime())) {
+          e.setHours(23, 59, 59, 999);
+          query.createdAt.$lte = e;
+        }
+      }
+      if (Object.keys(query.createdAt).length === 0) delete query.createdAt;
+    }
+
+    if (paymentMethod && paymentMethod !== 'all') {
+      query.paymentMethod = paymentMethod;
+    }
+    if (orderType && orderType !== 'all') {
+      query.orderType = orderType;
+    }
+
+    const orders = await RestaurantOrder.find(query)
+      .populate('stay', 'room occupants guest checkInDate')
+      .populate('billedBy', 'name role')
+      .populate('hostel', 'name gstin')
+      .sort({ createdAt: -1 });
+
+    let totalSales = 0;
+    let cashSales = 0;
+    let upiSales = 0;
+    let cardSales = 0;
+    let roomFolioSales = 0;
+    let totalDiscount = 0;
+    let totalTax = 0;
+    let categorySales = {};
+
+    orders.forEach(o => {
+      const amt = Number(o.totalAmount) || 0;
+      totalSales += amt;
+      totalDiscount += Number(o.discount) || 0;
+      totalTax += Number(o.taxAmount) || 0;
+
+      const m = (o.paymentMethod || 'Cash').toLowerCase();
+      if (m === 'cash') cashSales += amt;
+      else if (m === 'upi') upiSales += amt;
+      else if (m === 'card') cardSales += amt;
+      else if (m === 'room folio' || o.paymentStatus === 'Charged to Room') roomFolioSales += amt;
+
+      (o.items || []).forEach(it => {
+        const cat = it.category || 'General';
+        categorySales[cat] = (categorySales[cat] || 0) + (it.total || (it.price * it.quantity));
+      });
+    });
+
+    res.status(200).json({
+      success: true,
+      enabled: true,
+      data: {
+        enabled: true,
+        summary: {
+          totalOrders: orders.length,
+          totalSales: Math.round(totalSales * 100) / 100,
+          cashSales: Math.round(cashSales * 100) / 100,
+          upiSales: Math.round(upiSales * 100) / 100,
+          cardSales: Math.round(cardSales * 100) / 100,
+          roomFolioSales: Math.round(roomFolioSales * 100) / 100,
+          totalDiscount: Math.round(totalDiscount * 100) / 100,
+          totalTax: Math.round(totalTax * 100) / 100,
+          categorySales
+        },
+        orders
+      }
+    });
+  } catch (err) {
+    next(err);
   }
 };

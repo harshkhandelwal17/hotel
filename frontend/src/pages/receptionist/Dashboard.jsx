@@ -482,8 +482,42 @@ const ReceptionistDashboard = () => {
             <span>{t('dashboard.cashIn', 'In')}: ₹{(stats?.todayCashCollected || 0).toLocaleString('en-IN')}</span>
             <span className="text-rose-600">{t('dashboard.cashExp', 'Exp')}: -₹{(stats?.todayCashExpense || 0).toLocaleString('en-IN')}</span>
           </div>
+          {stats?.isRestaurantEnabled && stats?.restaurantRevenue && (
+            <div className="mt-2 pt-2 border-t border-gray-100 flex items-center justify-between text-[10px] font-bold">
+              <span className="text-indigo-700">🏨 Room: ₹{(stats.roomRevenue?.todayTotal || 0).toLocaleString('en-IN')}</span>
+              <span className="text-orange-700">🍽️ Food: ₹{(stats.restaurantRevenue?.todaySales || 0).toLocaleString('en-IN')}</span>
+            </div>
+          )}
         </Link>
       </div>
+
+      {/* ─── Revenue Mix Model (Rooms vs Restaurant Food POS) ─── */}
+      {stats?.isRestaurantEnabled && stats?.revenueMix && stats.revenueMix.combinedTodaySales > 0 && (
+        <div className="bg-gradient-to-r from-indigo-50/80 via-white to-orange-50/80 rounded-2xl p-3 border border-gray-200/80 shadow-2xs flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-[10px] font-black uppercase tracking-wider bg-black text-white px-2 py-0.5 rounded-md">
+              Revenue Model
+            </span>
+            <span className="font-bold text-gray-800">
+              Today's Combined Sales: <strong className="font-mono text-gray-950 font-black">₹{stats.revenueMix.combinedTodaySales.toLocaleString('en-IN')}</strong>
+            </span>
+          </div>
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex items-center gap-1 font-bold text-indigo-800 bg-indigo-100/70 border border-indigo-200 px-2.5 py-1 rounded-lg text-xs">
+              🏨 Room Stays: <strong>{stats.revenueMix.roomPercent}%</strong> (₹{(stats.roomRevenue?.todayTotal || 0).toLocaleString('en-IN')})
+            </span>
+            <span className="inline-flex items-center gap-1 font-bold text-orange-800 bg-orange-100/70 border border-orange-200 px-2.5 py-1 rounded-lg text-xs">
+              🍽️ Restaurant POS: <strong>{stats.revenueMix.restaurantPercent}%</strong> (₹{(stats.restaurantRevenue?.todaySales || 0).toLocaleString('en-IN')})
+            </span>
+            <Link
+              to="/pos"
+              className="text-xs font-black text-orange-700 hover:text-orange-950 underline ml-1 cursor-pointer"
+            >
+              Food POS &rarr;
+            </Link>
+          </div>
+        </div>
+      )}
 
       {/* ─── Active Operations: In-House Guests Section ─── */}
       <div className="bg-white rounded-2xl sm:rounded-3xl border border-gray-200/70 shadow-xs overflow-hidden">

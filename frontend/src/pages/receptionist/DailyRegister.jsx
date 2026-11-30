@@ -65,6 +65,13 @@ export default function DailyRegister() {
     return String(selectedHostel);
   }, [selectedHostel]);
 
+  // Check if Restaurant & Food POS is activated by Super Admin for this property
+  const isRestaurantEnabled = useMemo(() => {
+    if (!activeHostelId) return false;
+    const found = hostels.find(h => String(h._id || h) === String(activeHostelId));
+    return Boolean(found?.restaurantPosEnabled);
+  }, [hostels, activeHostelId]);
+
   // Fetch Hostels for property selector
   useEffect(() => {
     axios.get(`${API}/api/hostels`)
@@ -319,12 +326,12 @@ export default function DailyRegister() {
 
   // Print & PDF Handler
   const handlePrint = () => {
-    printDailyRegister(registerData, summary, activeHostelName, currentDate);
+    printDailyRegister(registerData, { ...summary, isRestaurantEnabled }, activeHostelName, currentDate);
   };
 
   // Export CSV / Excel Handler
   const handleExportCSV = () => {
-    exportDailyRegisterToCSV(registerData, summary, activeHostelName, currentDate);
+    exportDailyRegisterToCSV(registerData, { ...summary, isRestaurantEnabled }, activeHostelName, currentDate);
   };
 
   const activeHostelName = useMemo(() => {
@@ -491,7 +498,7 @@ export default function DailyRegister() {
       </div>
 
       {/* 3. KEY METRICS RIBBON (REGISTER HIGHLIGHTS) */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+      <div className={`grid grid-cols-2 sm:grid-cols-4 ${isRestaurantEnabled ? 'lg:grid-cols-7' : 'lg:grid-cols-6'} gap-2`}>
         {/* 1. Opening Balance */}
         <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-2.5 relative group">
           <div className="flex items-center justify-between">
@@ -541,14 +548,16 @@ export default function DailyRegister() {
           <span className="text-[9px] text-purple-700 font-semibold block">Online / OTA</span>
         </div>
 
-        {/* 5. Food Cash */}
-        <div className="bg-orange-50/80 border border-orange-200 rounded-xl p-2.5">
-          <span className="text-[10px] uppercase font-black text-orange-800 tracking-wider">Food CASH</span>
-          <p className="text-sm sm:text-base font-black text-orange-950 font-mono mt-0.5">
-            ₹{(summary?.totalFoodCash || 0).toLocaleString('en-IN')}
-          </p>
-          <span className="text-[9px] text-orange-700 font-semibold block">Room Service</span>
-        </div>
+        {/* 5. Food Cash (Shown only when Super Admin enables Restaurant POS) */}
+        {isRestaurantEnabled && (
+          <div className="bg-orange-50/80 border border-orange-200 rounded-xl p-2.5">
+            <span className="text-[10px] uppercase font-black text-orange-800 tracking-wider">Food CASH</span>
+            <p className="text-sm sm:text-base font-black text-orange-950 font-mono mt-0.5">
+              ₹{(summary?.totalFoodCash || 0).toLocaleString('en-IN')}
+            </p>
+            <span className="text-[9px] text-orange-700 font-semibold block">Room Service</span>
+          </div>
+        )}
 
         {/* 6. Total Expenses */}
         <div className="bg-rose-50/80 border border-rose-200 rounded-xl p-2.5">
@@ -591,7 +600,7 @@ export default function DailyRegister() {
           )}
         </div>
 
-        <form onSubmit={handleQuickAddRow} className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-10 gap-1.5 items-end">
+        <form onSubmit={handleQuickAddRow} className={`grid grid-cols-2 sm:grid-cols-4 ${isRestaurantEnabled ? 'lg:grid-cols-10' : 'lg:grid-cols-9'} gap-1.5 items-end`}>
           {/* 1. Room N. */}
           <div className="col-span-1">
             <label className="text-[10px] font-bold text-gray-400 block mb-0.5">Room N.</label>
@@ -668,18 +677,20 @@ export default function DailyRegister() {
             />
           </div>
 
-          {/* 7. Food CASH */}
-          <div className="col-span-1">
-            <label className="text-[10px] font-bold text-orange-400 block mb-0.5">Food CASH</label>
-            <input
-              type="number"
-              placeholder="0"
-              min="0"
-              value={quickRow.foodCashAmount}
-              onChange={e => setQuickRow(r => ({ ...r, foodCashAmount: e.target.value }))}
-              className="w-full px-2 py-1.5 bg-orange-950/60 border border-orange-500/50 rounded-lg text-xs font-mono font-bold text-orange-300 focus:border-orange-400 outline-none"
-            />
-          </div>
+          {/* 7. Food CASH (Shown only if Restaurant POS is enabled) */}
+          {isRestaurantEnabled && (
+            <div className="col-span-1">
+              <label className="text-[10px] font-bold text-orange-400 block mb-0.5">Food CASH</label>
+              <input
+                type="number"
+                placeholder="0"
+                min="0"
+                value={quickRow.foodCashAmount}
+                onChange={e => setQuickRow(r => ({ ...r, foodCashAmount: e.target.value }))}
+                className="w-full px-2 py-1.5 bg-orange-950/60 border border-orange-500/50 rounded-lg text-xs font-mono font-bold text-orange-300 focus:border-orange-400 outline-none"
+              />
+            </div>
+          )}
 
           {/* 8. E X P & Amt (Combined on desktop) */}
           <div className="col-span-2 sm:col-span-2 lg:col-span-1 flex gap-1">
@@ -734,7 +745,9 @@ export default function DailyRegister() {
                 <th className="py-2.5 px-3 border-r border-gray-800 text-right w-24 bg-emerald-950/60 text-emerald-300">CASH</th>
                 <th className="py-2.5 px-3 border-r border-gray-800 text-right w-24 bg-blue-950/60 text-blue-300">CARD</th>
                 <th className="py-2.5 px-3 border-r border-gray-800 text-right w-28 bg-purple-950/60 text-purple-300">Fab / Online</th>
-                <th className="py-2.5 px-3 border-r border-gray-800 text-right w-24 bg-orange-950/60 text-orange-300">Food CASH</th>
+                {isRestaurantEnabled && (
+                  <th className="py-2.5 px-3 border-r border-gray-800 text-right w-24 bg-orange-950/60 text-orange-300">Food CASH</th>
+                )}
                 <th className="py-2.5 px-4 border-r border-gray-800 min-w-[170px] bg-rose-950/60 text-rose-300">E X P</th>
                 <th className="py-2.5 px-3 border-r border-gray-800 text-right w-24 bg-rose-950/60 text-rose-300">Amt</th>
                 <th className="py-2.5 px-2 text-center w-16">Action</th>
@@ -824,9 +837,11 @@ export default function DailyRegister() {
                     <td className="py-2 px-3 text-right border-r border-gray-200 font-mono font-bold text-purple-700 bg-purple-50/20">
                       {entry.onlineAmount > 0 ? `₹${entry.onlineAmount.toLocaleString('en-IN')}` : '—'}
                     </td>
-                    <td className="py-2 px-3 text-right border-r border-gray-200 font-mono font-bold text-orange-700 bg-orange-50/20">
-                      {entry.foodCashAmount > 0 ? `₹${entry.foodCashAmount.toLocaleString('en-IN')}` : '—'}
-                    </td>
+                    {isRestaurantEnabled && (
+                      <td className="py-2 px-3 text-right border-r border-gray-200 font-mono font-bold text-orange-700 bg-orange-50/20">
+                        {entry.foodCashAmount > 0 ? `₹${entry.foodCashAmount.toLocaleString('en-IN')}` : '—'}
+                      </td>
+                    )}
                     <td className="py-2 px-4 border-r border-gray-200 font-medium text-rose-900 bg-rose-50/20">
                       {entry.expenseTitle || (entry.expenseAmount > 0 ? 'Expense' : '—')}
                     </td>
@@ -876,9 +891,11 @@ export default function DailyRegister() {
                 <td className="py-2.5 px-3 text-right border-r border-gray-300 font-mono font-black text-purple-800 text-xs bg-purple-100/60">
                   ₹{(summary?.totalOnline || 0).toLocaleString('en-IN')}
                 </td>
-                <td className="py-2.5 px-3 text-right border-r border-gray-300 font-mono font-black text-orange-800 text-xs bg-orange-100/60">
-                  ₹{(summary?.totalFoodCash || 0).toLocaleString('en-IN')}
-                </td>
+                {isRestaurantEnabled && (
+                  <td className="py-2.5 px-3 text-right border-r border-gray-300 font-mono font-black text-orange-800 text-xs bg-orange-100/60">
+                    ₹{(summary?.totalFoodCash || 0).toLocaleString('en-IN')}
+                  </td>
+                )}
                 <td className="py-2.5 px-4 border-r border-gray-300 text-right text-rose-900 uppercase font-bold text-[10px]">
                   Total Expenses:
                 </td>
@@ -899,7 +916,7 @@ export default function DailyRegister() {
               ₹{(summary?.closingCash || 0).toLocaleString('en-IN')}
             </span>
             <span className="text-[11px] text-gray-500 font-medium">
-              (Opening ₹{(summary?.openingBalance || 0).toLocaleString('en-IN')} + Cash In ₹{((summary?.totalCash || 0) + (summary?.totalFoodCash || 0)).toLocaleString('en-IN')} - Cash Expenses ₹{(summary?.cashExpense !== undefined ? summary.cashExpense : (summary?.totalExpense || 0)).toLocaleString('en-IN')})
+              (Opening ₹{(summary?.openingBalance || 0).toLocaleString('en-IN')} + Cash In ₹{((summary?.totalCash || 0) + (isRestaurantEnabled ? (summary?.totalFoodCash || 0) : 0)).toLocaleString('en-IN')} - Cash Expenses ₹{(summary?.cashExpense !== undefined ? summary.cashExpense : (summary?.totalExpense || 0)).toLocaleString('en-IN')})
             </span>
           </div>
 
@@ -1016,7 +1033,9 @@ export default function DailyRegister() {
                     <th className="py-1 px-2 border-r border-black text-right w-20">CASH</th>
                     <th className="py-1 px-2 border-r border-black text-right w-20">CARD</th>
                     <th className="py-1 px-2 border-r border-black text-right w-24">Fab / Online</th>
-                    <th className="py-1 px-2 border-r border-black text-right w-20">Food CASH</th>
+                    {isRestaurantEnabled && (
+                      <th className="py-1 px-2 border-r border-black text-right w-20">Food CASH</th>
+                    )}
                     <th className="py-1 px-2 border-r border-black">E X P</th>
                     <th className="py-1 px-2 text-right w-20">Amt</th>
                   </tr>
@@ -1033,7 +1052,9 @@ export default function DailyRegister() {
                     </td>
                     <td className="py-1 px-2 text-right border-r border-black">—</td>
                     <td className="py-1 px-2 text-right border-r border-black">—</td>
-                    <td className="py-1 px-2 text-right border-r border-black">—</td>
+                    {isRestaurantEnabled && (
+                      <td className="py-1 px-2 text-right border-r border-black">—</td>
+                    )}
                     <td className="py-1 px-2 border-r border-black">—</td>
                     <td className="py-1 px-2 text-right">—</td>
                   </tr>
@@ -1054,9 +1075,11 @@ export default function DailyRegister() {
                       <td className="py-1 px-2 text-right border-r border-black font-mono">
                         {entry.onlineAmount > 0 ? `₹${entry.onlineAmount.toLocaleString('en-IN')}` : '—'}
                       </td>
-                      <td className="py-1 px-2 text-right border-r border-black font-mono">
-                        {entry.foodCashAmount > 0 ? `₹${entry.foodCashAmount.toLocaleString('en-IN')}` : '—'}
-                      </td>
+                      {isRestaurantEnabled && (
+                        <td className="py-1 px-2 text-right border-r border-black font-mono">
+                          {entry.foodCashAmount > 0 ? `₹${entry.foodCashAmount.toLocaleString('en-IN')}` : '—'}
+                        </td>
+                      )}
                       <td className="py-1 px-2 border-r border-black">{entry.expenseTitle || '—'}</td>
                       <td className="py-1 px-2 text-right font-mono">
                         {entry.expenseAmount > 0 ? `₹${entry.expenseAmount.toLocaleString('en-IN')}` : '—'}
@@ -1078,9 +1101,11 @@ export default function DailyRegister() {
                     <td className="py-1.5 px-2 text-right border-r border-black font-mono">
                       ₹{(summary?.totalOnline || 0).toLocaleString('en-IN')}
                     </td>
-                    <td className="py-1.5 px-2 text-right border-r border-black font-mono">
-                      ₹{(summary?.totalFoodCash || 0).toLocaleString('en-IN')}
-                    </td>
+                    {isRestaurantEnabled && (
+                      <td className="py-1.5 px-2 text-right border-r border-black font-mono">
+                        ₹{(summary?.totalFoodCash || 0).toLocaleString('en-IN')}
+                      </td>
+                    )}
                     <td className="py-1.5 px-2 text-right border-r border-black uppercase text-[10px]">
                       Expenses:
                     </td>
@@ -1103,8 +1128,8 @@ export default function DailyRegister() {
                     <strong className="font-mono">₹{(summary?.openingBalance || 0).toLocaleString('en-IN')}</strong>
                   </div>
                   <div className="flex justify-between py-0.5">
-                    <span>(+) कैश कलेक्शन (Room + Food):</span>
-                    <strong className="font-mono text-emerald-800">+₹{((summary?.totalCash || 0) + (summary?.totalFoodCash || 0)).toLocaleString('en-IN')}</strong>
+                    <span>(+) कैश कलेक्शन {isRestaurantEnabled ? '(Room + Food)' : '(Room Cash)'}:</span>
+                    <strong className="font-mono text-emerald-800">+₹{((summary?.totalCash || 0) + (isRestaurantEnabled ? (summary?.totalFoodCash || 0) : 0)).toLocaleString('en-IN')}</strong>
                   </div>
                   <div className="flex justify-between py-0.5">
                     <span>(-) कैश खर्चे (Cash Expenses):</span>
@@ -1130,7 +1155,7 @@ export default function DailyRegister() {
                     <strong className="font-mono text-rose-700">-₹{(summary?.totalExpense || 0).toLocaleString('en-IN')}</strong>
                   </div>
                   <div className="text-[10px] text-gray-500 py-0.5">
-                    (Cash: ₹{((summary?.totalCash || 0) + (summary?.totalFoodCash || 0)).toLocaleString('en-IN')} • Card: ₹{(summary?.totalCard || 0).toLocaleString('en-IN')} • Online: ₹{(summary?.totalOnline || 0).toLocaleString('en-IN')})
+                    (Cash: ₹{((summary?.totalCash || 0) + (isRestaurantEnabled ? (summary?.totalFoodCash || 0) : 0)).toLocaleString('en-IN')} • Card: ₹{(summary?.totalCard || 0).toLocaleString('en-IN')} • Online: ₹{(summary?.totalOnline || 0).toLocaleString('en-IN')})
                   </div>
                   <div className="flex justify-between py-1 border-t border-gray-400 font-black text-indigo-950 text-sm">
                     <span>(=) शुद्ध बैलेंस (Net Balance / आज की बचत):</span>

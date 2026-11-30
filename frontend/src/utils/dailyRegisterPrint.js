@@ -26,6 +26,7 @@ export function generateDailyRegisterHtml(registerData, summary, hostelName, dat
 
   const entries = registerData?.entries || [];
   const openingBal = registerData?.openingBalance || summary?.openingBalance || 0;
+  const showFood = Boolean(summary?.isRestaurantEnabled || (summary?.totalFoodCash && summary.totalFoodCash > 0));
 
   // Build rows
   let rowsHtml = '';
@@ -42,7 +43,7 @@ export function generateDailyRegisterHtml(registerData, summary, hostelName, dat
       <td class="text-right font-mono font-black text-emerald-800">${fmtCurrency(openingBal)}</td>
       <td class="text-center font-mono">—</td>
       <td class="text-center font-mono">—</td>
-      <td class="text-center font-mono">—</td>
+      ${showFood ? '<td class="text-center font-mono">—</td>' : ''}
       <td class="text-left font-mono">—</td>
       <td class="text-right font-mono">—</td>
     </tr>
@@ -60,7 +61,7 @@ export function generateDailyRegisterHtml(registerData, summary, hostelName, dat
         <td class="text-right font-mono">${e.cashAmount > 0 ? fmtCurrency(e.cashAmount) : '—'}</td>
         <td class="text-right font-mono">${e.cardAmount > 0 ? fmtCurrency(e.cardAmount) : '—'}</td>
         <td class="text-right font-mono">${e.onlineAmount > 0 ? fmtCurrency(e.onlineAmount) : '—'}</td>
-        <td class="text-right font-mono">${e.foodCashAmount > 0 ? fmtCurrency(e.foodCashAmount) : '—'}</td>
+        ${showFood ? `<td class="text-right font-mono">${e.foodCashAmount > 0 ? fmtCurrency(e.foodCashAmount) : '—'}</td>` : ''}
         <td class="text-left text-xs">${esc(e.expenseTitle || '—')}</td>
         <td class="text-right font-mono text-rose-700 font-bold">${e.expenseAmount > 0 ? fmtCurrency(e.expenseAmount) : '—'}</td>
       </tr>
@@ -80,7 +81,7 @@ export function generateDailyRegisterHtml(registerData, summary, hostelName, dat
         <td>&nbsp;</td>
         <td>&nbsp;</td>
         <td>&nbsp;</td>
-        <td>&nbsp;</td>
+        ${showFood ? '<td>&nbsp;</td>' : ''}
         <td>&nbsp;</td>
         <td>&nbsp;</td>
       </tr>
@@ -370,7 +371,7 @@ export function generateDailyRegisterHtml(registerData, summary, hostelName, dat
           <th style="width: 85px;" class="text-right">CASH</th>
           <th style="width: 80px;" class="text-right">CARD</th>
           <th style="width: 95px;" class="text-right">Fab / Online</th>
-          <th style="width: 85px;" class="text-right">Food CASH</th>
+          ${showFood ? '<th style="width: 85px;" class="text-right">Food CASH</th>' : ''}
           <th style="width: 130px;" class="text-left">E X P (खर्चा विवरण)</th>
           <th style="width: 85px;" class="text-right">Amt (₹)</th>
         </tr>
@@ -386,7 +387,7 @@ export function generateDailyRegisterHtml(registerData, summary, hostelName, dat
           <td class="text-right font-mono font-black">${fmtCurrency(summary?.totalCash)}</td>
           <td class="text-right font-mono font-black">${fmtCurrency(summary?.totalCard)}</td>
           <td class="text-right font-mono font-black">${fmtCurrency(summary?.totalOnline)}</td>
-          <td class="text-right font-mono font-black">${fmtCurrency(summary?.totalFoodCash)}</td>
+          ${showFood ? `<td class="text-right font-mono font-black">${fmtCurrency(summary?.totalFoodCash)}</td>` : ''}
           <td class="text-right font-bold text-xs" style="color: #475569;">Total Expenses:</td>
           <td class="text-right font-mono font-black text-rose-700">${fmtCurrency(summary?.totalExpense)}</td>
         </tr>
@@ -403,8 +404,8 @@ export function generateDailyRegisterHtml(registerData, summary, hostelName, dat
           <span class="font-mono font-bold">${fmtCurrency(summary?.openingBalance)}</span>
         </div>
         <div class="reconciliation-row">
-          <span>(+) आज का कैश कलेक्शन (Room + Food):</span>
-          <span class="font-mono">+${fmtCurrency((summary?.totalCash || 0) + (summary?.totalFoodCash || 0))}</span>
+          <span>(+) आज का कैश कलेक्शन ${showFood ? '(Room + Food)' : '(Room Cash)'}:</span>
+          <span class="font-mono">+${fmtCurrency((summary?.totalCash || 0) + (showFood ? (summary?.totalFoodCash || 0) : 0))}</span>
         </div>
         <div class="reconciliation-row">
           <span>(-) आज के कैश खर्चे (Cash Expenses):</span>
@@ -428,7 +429,7 @@ export function generateDailyRegisterHtml(registerData, summary, hostelName, dat
           <span class="font-mono text-rose-700">-${fmtCurrency(summary?.totalExpense)}</span>
         </div>
         <div class="reconciliation-row" style="color: #64748b; font-size: 10px;">
-          <span>(Cash: ${fmtCurrency((summary?.totalCash || 0) + (summary?.totalFoodCash || 0))} &bull; Card: ${fmtCurrency(summary?.totalCard)} &bull; Online: ${fmtCurrency(summary?.totalOnline)})</span>
+          <span>(Cash: ${fmtCurrency((summary?.totalCash || 0) + (showFood ? (summary?.totalFoodCash || 0) : 0))} &bull; Card: ${fmtCurrency(summary?.totalCard)} &bull; Online: ${fmtCurrency(summary?.totalOnline)})</span>
           <span>&nbsp;</span>
         </div>
         <div class="reconciliation-row highlight-blue">
@@ -483,80 +484,83 @@ export function printDailyRegister(registerData, summary, hostelName, dateStr) {
 export function exportDailyRegisterToCSV(registerData, summary, hostelName, dateStr) {
   const entries = registerData?.entries || [];
   const openingBal = registerData?.openingBalance || summary?.openingBalance || 0;
+  const showFood = Boolean(summary?.isRestaurantEnabled || (summary?.totalFoodCash && summary.totalFoodCash > 0));
 
   const rows = [];
   rows.push([`"${hostelName} - DAILY DESK REGISTER"`]);
   rows.push([`"Date:", "${dateStr}"`]);
   rows.push([]);
-  rows.push([
+
+  const headers = [
     '#',
     'Room N.',
     'B.I.D',
     'Guest Name / Description',
     'CASH',
     'CARD',
-    'Fab / Online / UPI',
-    'Food CASH',
-    'E X P (Expense)',
-    'Amt (Expense Amt)',
-    'Payment Mode',
-    'Notes'
-  ]);
+    'Fab / Online / UPI'
+  ];
+  if (showFood) headers.push('Food CASH');
+  headers.push('E X P (Expense)', 'Amt (Expense Amt)', 'Payment Mode', 'Notes');
+  rows.push(headers);
 
   // Opening Bal row
-  rows.push([
+  const openingRow = [
     1,
     '-',
     '-',
     'Opening Bal.',
     openingBal,
     0,
-    0,
-    0,
-    '-',
-    0,
-    'Cash',
-    'Carried forward from yesterday'
-  ]);
+    0
+  ];
+  if (showFood) openingRow.push(0);
+  openingRow.push('-', 0, 'Cash', 'Carried forward from yesterday');
+  rows.push(openingRow);
 
   // Entries
   entries.forEach((e, idx) => {
-    rows.push([
+    const entryRow = [
       idx + 2,
       `"${e.roomNo || ''}"`,
       `"${e.bid || ''}"`,
       `"${e.guestName || ''}"`,
       e.cashAmount || 0,
       e.cardAmount || 0,
-      e.onlineAmount || 0,
-      e.foodCashAmount || 0,
+      e.onlineAmount || 0
+    ];
+    if (showFood) entryRow.push(e.foodCashAmount || 0);
+    entryRow.push(
       `"${e.expenseTitle || ''}"`,
       e.expenseAmount || 0,
       `"${e.paymentMode || 'Cash'}"`,
       `"${e.notes || ''}"`
-    ]);
+    );
+    rows.push(entryRow);
   });
 
   // Totals
   rows.push([]);
-  rows.push([
+  const totalsRow = [
     'TOTALS',
     '',
     '',
     '',
     summary?.totalCash || 0,
     summary?.totalCard || 0,
-    summary?.totalOnline || 0,
-    summary?.totalFoodCash || 0,
-    'Total Expense:',
-    summary?.totalExpense || 0
-  ]);
+    summary?.totalOnline || 0
+  ];
+  if (showFood) totalsRow.push(summary?.totalFoodCash || 0);
+  totalsRow.push('Total Expense:', summary?.totalExpense || 0);
+  rows.push(totalsRow);
 
   rows.push([]);
   rows.push(['Cash In Hand Reconciliation:']);
   rows.push(['Opening Balance', openingBal]);
   rows.push(['Room Cash In', summary?.totalCash || 0]);
-  rows.push(['Food Cash In', summary?.totalFoodCash || 0]);
+  if (showFood) {
+    rows.push(['Food Cash In', summary?.totalFoodCash || 0]);
+  }
   rows.push(['Cash Expenses Out', -(summary?.cashExpense || 0)]);
   rows.push(['CLOSING CASH IN HAND', summary?.closingCash || 0]);
   rows.push([]);
