@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import axios from 'axios';
 import { 
-  UtensilsCrossed, Plus, Search, ShoppingBag, Trash2, Printer, 
+  UtensilsCrossed, Plus, PlusCircle, Search, ShoppingBag, Trash2, Printer, 
   CreditCard, Wallet, Smartphone, Building, RefreshCw, CheckCircle2, 
   X, Edit3, ArrowRight, Clock, Coffee, ShieldCheck, Flame, Leaf, Receipt,
   FileText, Building2, Hash, Tag, Check, ChevronDown, ChevronUp, Sparkles,
@@ -88,6 +88,12 @@ export default function RestaurantPos() {
 
   // Active Running Order being edited (if editing an existing KOT/table order)
   const [activeRunningOrderId, setActiveRunningOrderId] = useState(null);
+
+  // Live KOT Notification / Last Action helper
+  const [lastKotOrder, setLastKotOrder] = useState(null);
+
+  // Quick Settle Modal for Running Orders
+  const [settleModalOrder, setSettleModalOrder] = useState(null);
 
   // Corporate & B2B GST Billing
   const [isB2B, setIsB2B] = useState(false);
@@ -452,6 +458,7 @@ export default function RestaurantPos() {
 
       // Trigger instant Kitchen KOT print!
       printKitchenKOT(orderResult, currentHostelDoc, preferredPrintFormat);
+      setLastKotOrder(orderResult);
       toast({ message: isHindi ? '🍳 KOT किचन में भेजा गया एवं प्रिंट हुआ!' : '🍳 KOT sent to kitchen & printed!', type: 'success' });
 
       // Refresh orders
@@ -459,6 +466,69 @@ export default function RestaurantPos() {
       clearCart();
     } catch (err) {
       toast({ message: (isHindi ? 'KOT भेजने में त्रुटि: ' : 'Failed to send KOT: ') + (err.response?.data?.message || err.message), type: 'error' });
+    } finally {
+      setIsSubmittingOrder(false);
+    }
+  };
+
+  // 🖨️ DIRECT PRINT BILL FOR GUEST (Handover check/bill without settling)
+  const handleDirectPrintBill = (order) => {
+    if (!order) return;
+    printRestaurantReceipt(order, currentHostelDoc, preferredPrintFormat);
+    toast({ message: isHindi ? '🖨️ ग्राहक के लिए बिल प्रिंट हो रहा है...' : '🖨️ Printing guest bill receipt...', type: 'info' });
+  };
+
+  // 🖨️ PRINT BILL ESTIMATE FOR CURRENT CART
+  const handlePrintCurrentCartBill = () => {
+    if (cart.length === 0) {
+      toast({ message: isHindi ? 'कार्ट में कोई आइटम नहीं है' : 'Cart is empty', type: 'warning' });
+      return;
+    }
+    const tempOrder = {
+      orderNumber: activeRunningOrderId 
+        ? (openRunningOrders.find(o => o._id === activeRunningOrderId)?.orderNumber || 'POS-RUNNING') 
+        : ('EST-' + Math.floor(1000 + Math.random() * 9000)),
+      orderType,
+      tableOrRoom: effectiveTarget,
+      guestName: guestName.trim() || (selectedStayId ? 'In-House Guest' : 'Dine-In Guest'),
+      guestPhone: guestPhone.trim(),
+      items: cart.map(i => ({ name: i.name, price: i.price, quantity: i.quantity, total: i.price * i.quantity, notes: i.notes })),
+      subtotal: cartSubtotal,
+      discount,
+      taxPercent,
+      taxAmount,
+      totalAmount: grandTotal,
+      paymentStatus: paymentMethod === 'Room Folio' ? 'Charged to Room' : 'Paid',
+      paymentMethod,
+      createdAt: new Date().toISOString()
+    };
+    printRestaurantReceipt(tempOrder, currentHostelDoc, preferredPrintFormat);
+    toast({ message: isHindi ? '🖨️ बिल प्रिंट हो रहा है...' : '🖨️ Printing bill receipt...', type: 'info' });
+  };
+
+  // ⚡ DIRECT QUICK SETTLE FOR ANY RUNNING ORDER
+  const handleDirectQuickSettle = async (order, method) => {
+    if (!order?._id) return;
+    setIsSubmittingOrder(true);
+    try {
+      const res = await axios.put(`${API}/api/restaurant/orders/${order._id}/settle`, {
+        paymentMethod: method,
+        stayId: order.stay ? (typeof order.stay === 'object' ? order.stay._id : order.stay) : (selectedStayId || null),
+        guestName: order.guestName,
+        guestPhone: order.guestPhone
+      });
+      const settled = res.data?.data;
+      printRestaurantReceipt(settled, currentHostelDoc, preferredPrintFormat);
+      setCompletedOrder(settled);
+      setSettleModalOrder(null);
+      if (lastKotOrder?._id === order._id) setLastKotOrder(null);
+      if (activeRunningOrderId === order._id) {
+        clearCart();
+      }
+      fetchOrders(activeHostelId);
+      toast({ message: isHindi ? `⚡ ऑर्डर #${settled.orderNumber} सेटल हुआ!` : `⚡ Order #${settled.orderNumber} settled successfully!`, type: 'success' });
+    } catch (err) {
+      toast({ message: (isHindi ? 'सेटलमेंट में त्रुटि: ' : 'Failed to settle: ') + (err.response?.data?.message || err.message), type: 'error' });
     } finally {
       setIsSubmittingOrder(false);
     }
@@ -706,6 +776,18 @@ export default function RestaurantPos() {
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'p' || e.key === 'P')) {
+        e.preventDefault();
+        if (activeRunningOrderId) {
+          const runOrder = openRunningOrders.find(o => o._id === activeRunningOrderId);
+          if (runOrder) handleDirectPrintBill(runOrder);
+          else handlePrintCurrentCartBill();
+        } else if (cart.length > 0) {
+          handlePrintCurrentCartBill();
+        }
+        return;
+      }
+
       if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
         e.preventDefault();
         if (cart.length > 0 && !isSubmittingOrder) {
@@ -718,6 +800,8 @@ export default function RestaurantPos() {
         if (completedOrder) {
           setCompletedOrder(null);
           searchInputRef.current?.focus();
+        } else if (settleModalOrder) {
+          setSettleModalOrder(null);
         } else if (showItemModal) {
           setShowItemModal(false);
         } else if (showUpiModal) {
@@ -730,7 +814,7 @@ export default function RestaurantPos() {
 
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [cart, isSubmittingOrder, completedOrder, showItemModal, showUpiModal, showFssaiModal, paymentMethod, selectedStayId, orderType]);
+  }, [cart, isSubmittingOrder, completedOrder, settleModalOrder, showItemModal, showUpiModal, showFssaiModal, paymentMethod, selectedStayId, orderType, activeRunningOrderId, openRunningOrders]);
 
   // Dynamic UPI URL for Live Preview
   const upiLinkForPreview = useMemo(() => {
@@ -945,7 +1029,171 @@ export default function RestaurantPos() {
 
           {/* TAB 1: FAST POS BILLING */}
           {activeTab === 'pos' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            <div className="space-y-4">
+              {/* 🍳 RECENT KOT GOLDEN NOTIFICATION BANNER (Instant Bill Print & Settle Helper) */}
+              {lastKotOrder && (
+                <div className="bg-gradient-to-r from-amber-500/15 via-amber-50 to-orange-50 border-2 border-amber-400 rounded-3xl p-3.5 sm:p-4 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3 animate-in fade-in duration-200">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-2xl bg-amber-500 text-slate-950 flex items-center justify-center font-black text-lg shadow-xs shrink-0">
+                      🍳
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-black uppercase text-amber-950 bg-amber-200/80 px-2 py-0.5 rounded-md">
+                          KOT Sent to Kitchen
+                        </span>
+                        <span className="font-mono font-black text-slate-900 text-sm">
+                          [{lastKotOrder.tableOrRoom}]
+                        </span>
+                        <span className="text-xs font-mono font-bold text-slate-500">
+                          #{lastKotOrder.orderNumber}
+                        </span>
+                      </div>
+                      <p className="text-xs text-amber-900 font-semibold mt-0.5">
+                        {isHindi ? 'शेफ खाना बना रहे हैं। जब ग्राहक बिल मांगे, तो नीचे बटन से बिल दें या सेटल करें:' : 'Order is cooking in kitchen. When guest asks for bill, print receipt or settle below:'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => handleDirectPrintBill(lastKotOrder)}
+                      className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-900 border border-slate-300 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-2xs transition-all active:scale-95 cursor-pointer"
+                      title="Print Customer Bill Receipt (1 page)"
+                    >
+                      <Printer size={14} className="text-orange-500" />
+                      <span>{isHindi ? '🖨️ ग्राहक को बिल दें' : '🖨️ Print Guest Bill'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSettleModalOrder(lastKotOrder)}
+                      className="px-3.5 py-2 bg-slate-900 hover:bg-black text-white rounded-xl text-xs font-black flex items-center gap-1.5 shadow-xs transition-all active:scale-95 cursor-pointer"
+                      title="Settle bill & collect payment"
+                    >
+                      <Sparkles size={14} className="text-amber-400" />
+                      <span>{isHindi ? `⚡ पेमेंट लें • ₹${lastKotOrder.totalAmount}` : `⚡ Settle • ₹${lastKotOrder.totalAmount}`}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLastKotOrder(null)}
+                      className="p-2 text-slate-400 hover:text-slate-700 rounded-xl hover:bg-amber-100/60 cursor-pointer"
+                      title="Dismiss notification"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* 🔥 ACTIVE RUNNING TABLES & ROOMS (OPEN KOTS) LIVE RIBBON */}
+              {openRunningOrders.length > 0 && (
+                <div className="bg-white p-3.5 sm:p-4 rounded-3xl border border-rose-200/90 shadow-2xs space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping" />
+                      <h3 className="text-xs sm:text-sm font-black text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+                        <span>{isHindi ? 'सक्रिय रनिंग ऑर्डर्स (Open KOTs)' : 'Active Running Orders (Open KOTs)'}</span>
+                        <span className="px-2 py-0.2 rounded-full bg-rose-100 text-rose-700 font-mono text-xs">
+                          {openRunningOrders.length}
+                        </span>
+                      </h3>
+                      <span className="hidden sm:inline text-[11px] text-slate-400 font-semibold">
+                        • {isHindi ? 'खाना सर्व हो रहा है — यहाँ से डायरेक्ट बिल प्रिंट करें या पेमेंट सेटल करें' : 'Food in service — 1-click print bill or settle anytime'}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('tables')}
+                      className="text-[11px] font-bold text-rose-600 hover:text-rose-800 underline cursor-pointer"
+                    >
+                      {isHindi ? 'पूरा फ्लोर मैप देखें →' : 'Floor Map View →'}
+                    </button>
+                  </div>
+
+                  {/* Horizontal Running Orders Cards */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
+                    {openRunningOrders.map(ro => {
+                      const isCurrentlyLoaded = activeRunningOrderId === ro._id;
+                      const timeStr = ro.createdAt ? format(new Date(ro.createdAt), 'hh:mm a') : '';
+                      const itemsSummary = (ro.items || []).map(i => `${i.quantity}x ${i.name}`).join(', ');
+
+                      return (
+                        <div
+                          key={ro._id}
+                          className={`p-3 rounded-2xl border transition-all flex flex-col justify-between gap-2.5 ${
+                            isCurrentlyLoaded
+                              ? 'bg-orange-50/80 border-orange-400 shadow-xs ring-2 ring-orange-400/40'
+                              : 'bg-slate-50/70 hover:bg-slate-50 border-slate-200 shadow-2xs'
+                          }`}
+                        >
+                          <div>
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-black text-xs text-slate-950 px-2 py-0.5 rounded-md bg-white border border-slate-200">
+                                {ro.tableOrRoom || 'Counter'}
+                              </span>
+                              <span className="font-mono font-black text-sm text-slate-950">
+                                ₹{(ro.totalAmount || 0).toLocaleString('en-IN')}
+                              </span>
+                            </div>
+
+                            <div className="mt-1.5">
+                              <p className="text-xs font-bold text-slate-800 truncate">
+                                {ro.guestName || (ro.orderType === 'Room Service' ? 'In-House Guest' : 'Dine-In Guest')}
+                              </p>
+                              <p className="text-[10px] text-slate-500 truncate" title={itemsSummary}>
+                                {(ro.items || []).length} items • {itemsSummary || 'Food items'}
+                              </p>
+                              <p className="text-[9px] text-slate-400 font-mono mt-0.5">
+                                #{ro.orderNumber} • Placed at {timeStr}
+                              </p>
+                            </div>
+                          </div>
+
+                          {/* 3 Instant Action Buttons on Card */}
+                          <div className="grid grid-cols-3 gap-1 pt-1 border-t border-slate-200/80">
+                            {/* 1. Print Guest Bill */}
+                            <button
+                              type="button"
+                              onClick={() => handleDirectPrintBill(ro)}
+                              className="py-1.5 px-1 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 rounded-lg text-[10px] font-black flex items-center justify-center gap-1 shadow-2xs transition-all active:scale-95 cursor-pointer"
+                              title="Print customer receipt (बिल दें)"
+                            >
+                              <Printer size={11} className="text-orange-500" />
+                              <span>बिल दें</span>
+                            </button>
+
+                            {/* 2. Settle Bill */}
+                            <button
+                              type="button"
+                              onClick={() => setSettleModalOrder(ro)}
+                              className="py-1.5 px-1 bg-slate-900 hover:bg-black text-white rounded-lg text-[10px] font-black flex items-center justify-center gap-1 shadow-xs transition-all active:scale-95 cursor-pointer"
+                              title="Settle bill & collect payment (पेमेंट लें)"
+                            >
+                              <Sparkles size={11} className="text-amber-400" />
+                              <span>पेमेंट लें</span>
+                            </button>
+
+                            {/* 3. Add Dishes / Edit */}
+                            <button
+                              type="button"
+                              onClick={() => handleResumeRunningOrder(ro)}
+                              className="py-1.5 px-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 transition-all active:scale-95 cursor-pointer"
+                              title="Add more dishes or modify order (और जोड़ें)"
+                            >
+                              <PlusCircle size={11} className="text-amber-700" />
+                              <span>डिश +</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
               {/* LEFT 7-COLS: MENU BROWSER & DISHES */}
               <div className="lg:col-span-7 bg-white p-4 rounded-3xl border border-slate-200 shadow-2xs space-y-3.5">
                 {/* Search Bar with Numeric Code Hotkey + Veg Toggle */}
@@ -1143,6 +1391,25 @@ export default function RestaurantPos() {
                     </button>
                   )}
                 </div>
+
+                {/* ACTIVE RUNNING ORDER RESUME INDICATOR */}
+                {activeRunningOrderId && (
+                  <div className="p-2.5 bg-orange-50 border border-orange-300 rounded-2xl flex items-center justify-between text-xs animate-in fade-in">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" />
+                      <span className="font-black text-orange-950">
+                        {isHindi ? 'सक्रिय ऑर्डर संपादन:' : 'Editing Running Order:'} <strong className="underline">[{customTableOrRoom || selectedTable}]</strong>
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={clearCart}
+                      className="text-[10px] font-bold text-orange-700 hover:text-orange-950 underline cursor-pointer"
+                    >
+                      {isHindi ? 'नया ऑर्डर लें' : 'Cancel / New'}
+                    </button>
+                  </div>
+                )}
 
                 {/* 3 Order Modes: [🪑 Dine-In] [🏨 Room Service] [⚡ Quick Counter] */}
                 <div className="space-y-2">
@@ -1556,50 +1823,101 @@ export default function RestaurantPos() {
                     </div>
                   </div>
 
-                  {/* 🌟 PETPOOJA DUAL ACTION BUTTONS: [🍳 SEND KOT] & [⚡ SETTLE & PRINT] */}
-                  <div className="grid grid-cols-2 gap-2 pt-1">
-                    {/* 1. SEND KOT TO KITCHEN BUTTON */}
-                    <button
-                      type="button"
-                      onClick={handleSendKitchenKot}
-                      disabled={isSubmittingOrder || cart.length === 0}
-                      className="py-3 px-3 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black rounded-2xl text-xs uppercase tracking-wider transition-all shadow-md active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                      title="Send KOT ticket to kitchen chef (Ctrl+K)"
-                    >
-                      <ChefHat size={16} />
-                      <span>{isHindi ? '🍳 किचन KOT' : '🍳 Send KOT'}</span>
-                    </button>
+                  {/* 🌟 ACTION BUTTONS: DUAL FLOW (RUNNING ORDER vs FRESH ORDER) */}
+                  {activeRunningOrderId ? (
+                    <div className="space-y-1.5 pt-1">
+                      <div className="grid grid-cols-2 gap-2">
+                        {/* 1. Print Guest Bill */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const runOrder = openRunningOrders.find(o => o._id === activeRunningOrderId);
+                            if (runOrder) handleDirectPrintBill(runOrder);
+                            else handlePrintCurrentCartBill();
+                          }}
+                          className="py-3 px-3 bg-white hover:bg-slate-50 text-slate-900 border-2 border-slate-300 font-black rounded-2xl text-xs uppercase tracking-wider transition-all shadow-xs active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer"
+                          title="Print customer receipt without closing (Ctrl+P)"
+                        >
+                          <Printer size={15} className="text-orange-500" />
+                          <span>{isHindi ? '🖨️ ग्राहक को बिल दें' : '🖨️ Print Bill'}</span>
+                        </button>
 
-                    {/* 2. SETTLE & PRINT THERMAL BILL BUTTON */}
-                    <button
-                      type="button"
-                      onClick={() => handleProcessOrder()}
-                      disabled={isSubmittingOrder || cart.length === 0 || (orderType === 'Room Service' && paymentMethod === 'Room Folio' && !selectedStayId)}
-                      className="py-3 px-3 bg-slate-900 hover:bg-black text-white font-black rounded-2xl text-xs uppercase tracking-wider transition-all shadow-md active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                      title="Settle bill & print receipt (Ctrl+Enter)"
-                    >
-                      {isSubmittingOrder ? (
-                        <>
-                          <RefreshCw size={14} className="animate-spin text-orange-400" />
-                          <span>{isHindi ? 'प्रोसेसिंग...' : 'Billing...'}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Sparkles size={15} className="text-orange-400" />
-                          <span>{isHindi ? `⚡ बिल करें • ₹${grandTotal}` : `⚡ Settle • ₹${grandTotal}`}</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
+                        {/* 2. Settle Bill & Collect Payment */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const runOrder = openRunningOrders.find(o => o._id === activeRunningOrderId);
+                            if (runOrder) setSettleModalOrder(runOrder);
+                            else handleProcessOrder();
+                          }}
+                          disabled={isSubmittingOrder}
+                          className="py-3 px-3 bg-slate-900 hover:bg-black text-white font-black rounded-2xl text-xs uppercase tracking-wider transition-all shadow-md active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer"
+                          title="Settle bill & collect payment (Ctrl+Enter)"
+                        >
+                          <Sparkles size={15} className="text-amber-400" />
+                          <span>{isHindi ? `⚡ पेमेंट लें • ₹${grandTotal}` : `⚡ Settle • ₹${grandTotal}`}</span>
+                        </button>
+                      </div>
+
+                      {/* 3. Send Supplementary KOT (if dishes were added) */}
+                      <button
+                        type="button"
+                        onClick={handleSendKitchenKot}
+                        disabled={isSubmittingOrder || cart.length === 0}
+                        className="w-full py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black rounded-xl text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
+                        title="Send new dishes to kitchen KOT (Ctrl+K)"
+                      >
+                        <ChefHat size={14} />
+                        <span>{isHindi ? '🍳 नई डिश का KOT किचन भेजें' : '🍳 Send Extra KOT to Kitchen'}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    /* 🌟 ACTION BUTTONS FOR NEW ORDER */
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      {/* 1. SEND KOT TO KITCHEN BUTTON */}
+                      <button
+                        type="button"
+                        onClick={handleSendKitchenKot}
+                        disabled={isSubmittingOrder || cart.length === 0}
+                        className="py-3 px-3 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black rounded-2xl text-xs uppercase tracking-wider transition-all shadow-md active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                        title="Send KOT ticket to kitchen chef (Ctrl+K)"
+                      >
+                        <ChefHat size={16} />
+                        <span>{isHindi ? '🍳 किचन KOT (चालू)' : '🍳 Send KOT'}</span>
+                      </button>
+
+                      {/* 2. DIRECT SETTLE & PRINT THERMAL BILL BUTTON */}
+                      <button
+                        type="button"
+                        onClick={() => handleProcessOrder()}
+                        disabled={isSubmittingOrder || cart.length === 0 || (orderType === 'Room Service' && paymentMethod === 'Room Folio' && !selectedStayId)}
+                        className="py-3 px-3 bg-slate-900 hover:bg-black text-white font-black rounded-2xl text-xs uppercase tracking-wider transition-all shadow-md active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                        title="Settle bill & print receipt directly (Ctrl+Enter)"
+                      >
+                        {isSubmittingOrder ? (
+                          <>
+                            <RefreshCw size={14} className="animate-spin text-orange-400" />
+                            <span>{isHindi ? 'प्रोसेसिंग...' : 'Billing...'}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles size={15} className="text-orange-400" />
+                            <span>{isHindi ? `⚡ सीधा बिल • ₹${grandTotal}` : `⚡ Direct Bill • ₹${grandTotal}`}</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
 
                   <div className="flex items-center justify-between text-[10px] text-slate-400 font-bold px-1">
-                    <span>⌨️ Shortcuts: <kbd className="font-mono bg-slate-100 px-1 py-0.5 rounded border border-slate-200 text-slate-600">Ctrl+K</kbd> KOT | <kbd className="font-mono bg-slate-100 px-1 py-0.5 rounded border border-slate-200 text-slate-600">Ctrl+Enter</kbd> Bill</span>
+                    <span>⌨️ Shortcuts: <kbd className="font-mono bg-slate-100 px-1 py-0.5 rounded border border-slate-200 text-slate-600">Ctrl+K</kbd> KOT | <kbd className="font-mono bg-slate-100 px-1 py-0.5 rounded border border-slate-200 text-slate-600">Ctrl+P</kbd> Bill | <kbd className="font-mono bg-slate-100 px-1 py-0.5 rounded border border-slate-200 text-slate-600">Ctrl+Enter</kbd> Settle</span>
                     <span>{cart.reduce((s, i) => s + i.quantity, 0)} items</span>
                   </div>
                 </div>
               </div>
             </div>
-          )}
+          </div>
+        )}
 
           {/* TAB 2: TABLES & FLOOR VIEW (Petpooja Visual Dine-In & Running Orders Grid) */}
           {activeTab === 'tables' && (
@@ -2346,6 +2664,125 @@ export default function RestaurantPos() {
                 {isHindi ? 'भुगतान प्राप्त हुआ' : 'Payment Received'}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: QUICK SETTLE RUNNING ORDER */}
+      {settleModalOrder && (
+        <div className="fixed inset-0 z-[10000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider text-orange-600 bg-orange-50 px-2.5 py-0.5 rounded-md border border-orange-200">
+                  ⚡ Settle Order & Collect Payment
+                </span>
+                <h3 className="text-base font-black text-slate-900 mt-1">
+                  {settleModalOrder.tableOrRoom} • #{settleModalOrder.orderNumber}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSettleModalOrder(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-full hover:bg-slate-100 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Bill Amount Display */}
+            <div className="bg-slate-50 p-3.5 sm:p-4 rounded-2xl border border-slate-200 flex items-center justify-between">
+              <div>
+                <p className="text-[11px] text-slate-500 font-bold uppercase tracking-wider">Total Bill Amount</p>
+                <p className="text-2xl font-black font-mono text-slate-950 mt-0.5">
+                  ₹{(settleModalOrder.totalAmount || 0).toLocaleString('en-IN')}
+                </p>
+                <p className="text-[10px] text-slate-500">
+                  {(settleModalOrder.items || []).length} items ordered • {settleModalOrder.guestName || 'Guest'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleDirectPrintBill(settleModalOrder)}
+                className="px-3 py-2 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 rounded-xl text-xs font-black flex items-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
+                title="Print customer receipt (1 page)"
+              >
+                <Printer size={14} className="text-orange-500" />
+                <span>Print Bill</span>
+              </button>
+            </div>
+
+            {/* 4 Quick Settlement Buttons */}
+            <div className="space-y-2">
+              <p className="text-[11px] font-black text-slate-700 uppercase tracking-wider">
+                Select Payment Mode:
+              </p>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                {/* CASH */}
+                <button
+                  type="button"
+                  onClick={() => handleDirectQuickSettle(settleModalOrder, 'Cash')}
+                  disabled={isSubmittingOrder}
+                  className="p-3.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-950 border-2 border-emerald-300 hover:border-emerald-500 rounded-2xl font-black text-xs flex flex-col items-center justify-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95 disabled:opacity-50"
+                >
+                  <Wallet size={22} className="text-emerald-700" />
+                  <span className="text-sm">💵 Cash (नकद)</span>
+                  <span className="text-[10px] font-semibold text-emerald-700">Add to Drawer Cash</span>
+                </button>
+
+                {/* UPI */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingOrderPayload(settleModalOrder);
+                    setActiveRunningOrderId(settleModalOrder._id);
+                    setShowUpiModal(true);
+                    setSettleModalOrder(null);
+                  }}
+                  disabled={isSubmittingOrder}
+                  className="p-3.5 bg-blue-50 hover:bg-blue-100 text-blue-950 border-2 border-blue-300 hover:border-blue-500 rounded-2xl font-black text-xs flex flex-col items-center justify-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95 disabled:opacity-50"
+                >
+                  <Smartphone size={22} className="text-blue-700" />
+                  <span className="text-sm">📱 UPI QR Code</span>
+                  <span className="text-[10px] font-semibold text-blue-700">PhonePe / GPay / Paytm</span>
+                </button>
+
+                {/* CARD */}
+                <button
+                  type="button"
+                  onClick={() => handleDirectQuickSettle(settleModalOrder, 'Card')}
+                  disabled={isSubmittingOrder}
+                  className="p-3.5 bg-purple-50 hover:bg-purple-100 text-purple-950 border-2 border-purple-300 hover:border-purple-500 rounded-2xl font-black text-xs flex flex-col items-center justify-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95 disabled:opacity-50"
+                >
+                  <CreditCard size={22} className="text-purple-700" />
+                  <span className="text-sm">💳 Card Swipe</span>
+                  <span className="text-[10px] font-semibold text-purple-700">Credit / Debit Card</span>
+                </button>
+
+                {/* ROOM FOLIO */}
+                <button
+                  type="button"
+                  onClick={() => handleDirectQuickSettle(settleModalOrder, 'Room Folio')}
+                  disabled={isSubmittingOrder || (!settleModalOrder.stay && !settleModalOrder.stayId && !selectedStayId)}
+                  className="p-3.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-950 border-2 border-indigo-300 hover:border-indigo-500 rounded-2xl font-black text-xs flex flex-col items-center justify-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <Building size={22} className="text-indigo-700" />
+                  <span className="text-sm">🏨 Room Folio</span>
+                  <span className="text-[10px] font-semibold text-indigo-700">
+                    {settleModalOrder.stay || settleModalOrder.stayId ? 'Charge to Checkout Bill' : 'In-House Only'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSettleModalOrder(null)}
+              className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-all cursor-pointer"
+            >
+              Cancel
+            </button>
           </div>
         </div>
       )}

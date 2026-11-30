@@ -76,10 +76,11 @@ function executePrint(html, fallbackTitle = 'Print') {
       iframe.style.position = 'fixed';
       iframe.style.right = '0';
       iframe.style.bottom = '0';
-      iframe.style.width = '0';
-      iframe.style.height = '0';
+      iframe.style.width = '1px';
+      iframe.style.height = '1px';
       iframe.style.border = '0';
-      iframe.style.visibility = 'hidden';
+      iframe.style.opacity = '0.01';
+      iframe.style.pointerEvents = 'none';
       document.body.appendChild(iframe);
     }
 
@@ -161,8 +162,8 @@ export function printRestaurantReceipt(order, hostel = null, formatType = '80mm'
   <title>Receipt - ${esc(order.orderNumber)}</title>
   <style>
     @page {
-      size: ${is58 ? '58mm auto' : '80mm auto'};
-      margin: 0;
+      size: auto;
+      margin: 0mm;
     }
     * {
       box-sizing: border-box;
@@ -171,16 +172,44 @@ export function printRestaurantReceipt(order, hostel = null, formatType = '80mm'
       margin: 0;
       padding: 0;
     }
-    body {
+    html, body {
+      margin: 0 !important;
+      padding: 0 !important;
+      width: 100% !important;
+      background: #ffffff !important;
+      color: #000000 !important;
+    }
+    .receipt-wrapper {
       width: ${printableWidth};
       max-width: ${printableWidth};
       margin: 0 auto;
-      padding: ${is58 ? '4px 2px' : '6px 4px'};
+      padding: ${is58 ? '3px 2px' : '6px 4px'};
       font-family: 'Courier New', Courier, monospace, -apple-system, sans-serif;
       font-size: ${fontSizeBase};
       line-height: 1.25;
-      color: #000000;
       background: #ffffff;
+      box-sizing: border-box;
+      page-break-inside: avoid !important;
+      break-inside: avoid !important;
+      page-break-before: avoid !important;
+      page-break-after: avoid !important;
+    }
+    .receipt-wrapper * {
+      page-break-inside: avoid !important;
+      break-inside: avoid !important;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      page-break-inside: avoid !important;
+      break-inside: avoid !important;
+    }
+    thead {
+      display: table-row-group !important;
+    }
+    tr, td, th {
+      page-break-inside: avoid !important;
+      break-inside: avoid !important;
     }
     .text-center { text-align: center; }
     .text-right { text-align: right; }
@@ -316,15 +345,30 @@ export function printRestaurantReceipt(order, hostel = null, formatType = '80mm'
       line-height: 1.35;
     }
     .paper-cut-space {
-      height: 18mm;
+      height: 3mm;
+      margin-bottom: 2mm;
     }
     @media print {
-      body { width: 100%; margin: 0; padding: 2px; }
-      .no-print { display: none; }
+      html, body {
+        width: 100% !important;
+        height: auto !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+      }
+      .receipt-wrapper {
+        width: ${printableWidth} !important;
+        max-width: 100% !important;
+        margin: 0 auto !important;
+        page-break-inside: avoid !important;
+        break-inside: avoid !important;
+      }
+      .no-print { display: none !important; }
     }
   </style>
 </head>
 <body>
+<div class="receipt-wrapper">
   <div class="header">
     <div class="restaurant-name">${esc(hotelName)}</div>
     ${hotelAddress ? `<div class="sub-meta">${esc(hotelAddress)}</div>` : ''}
@@ -477,6 +521,7 @@ export function printRestaurantReceipt(order, hostel = null, formatType = '80mm'
 
   <!-- Extra feed spacing so tear cutter doesn't cut through the text -->
   <div class="paper-cut-space"></div>
+</div>
 </body>
 </html>`;
 
@@ -505,8 +550,8 @@ export function printKitchenKOT(order, hostel = null, formatType = '80mm') {
   <title>KOT - ${esc(order.orderNumber)}</title>
   <style>
     @page {
-      size: ${is58 ? '58mm auto' : '80mm auto'};
-      margin: 0;
+      size: auto;
+      margin: 0mm;
     }
     * {
       box-sizing: border-box;
@@ -515,16 +560,31 @@ export function printKitchenKOT(order, hostel = null, formatType = '80mm') {
       margin: 0;
       padding: 0;
     }
-    body {
+    html, body {
+      margin: 0 !important;
+      padding: 0 !important;
+      width: 100% !important;
+      background: #ffffff !important;
+      color: #000000 !important;
+    }
+    .receipt-wrapper {
       width: ${printableWidth};
       max-width: ${printableWidth};
       margin: 0 auto;
-      padding: ${is58 ? '4px 2px' : '6px 4px'};
+      padding: ${is58 ? '3px 2px' : '6px 4px'};
       font-family: 'Courier New', Courier, monospace, -apple-system, sans-serif;
       font-size: ${is58 ? '11px' : '12px'};
       line-height: 1.25;
-      color: #000;
-      background: #fff;
+      background: #ffffff;
+      box-sizing: border-box;
+      page-break-inside: avoid !important;
+      break-inside: avoid !important;
+      page-break-before: avoid !important;
+      page-break-after: avoid !important;
+    }
+    .receipt-wrapper * {
+      page-break-inside: avoid !important;
+      break-inside: avoid !important;
     }
     .text-center { text-align: center; }
     .text-left { text-align: left; }
@@ -565,6 +625,8 @@ export function printKitchenKOT(order, hostel = null, formatType = '80mm') {
       width: 100%;
       border-collapse: collapse;
       margin: 4px 0;
+      page-break-inside: avoid !important;
+      break-inside: avoid !important;
     }
     .kot-items-table th {
       border-top: 1px dashed #000;
@@ -578,6 +640,8 @@ export function printKitchenKOT(order, hostel = null, formatType = '80mm') {
       padding: 4px 0;
       vertical-align: top;
       border-bottom: 1px dotted #888;
+      page-break-inside: avoid !important;
+      break-inside: avoid !important;
     }
     .qty-badge {
       font-size: ${is58 ? '14px' : '17px'};
@@ -613,11 +677,30 @@ export function printKitchenKOT(order, hostel = null, formatType = '80mm') {
       margin-top: 6px;
     }
     .paper-cut-space {
-      height: 18mm;
+      height: 3mm;
+      margin-bottom: 2mm;
+    }
+    @media print {
+      html, body {
+        width: 100% !important;
+        height: auto !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+      }
+      .receipt-wrapper {
+        width: ${printableWidth} !important;
+        max-width: 100% !important;
+        margin: 0 auto !important;
+        page-break-inside: avoid !important;
+        break-inside: avoid !important;
+      }
+      .no-print { display: none !important; }
     }
   </style>
 </head>
 <body>
+<div class="receipt-wrapper">
   <div class="kot-header-box">
     KITCHEN KOT
   </div>
@@ -670,6 +753,7 @@ export function printKitchenKOT(order, hostel = null, formatType = '80mm') {
   </div>
 
   <div class="paper-cut-space"></div>
+</div>
 </body>
 </html>`;
 
