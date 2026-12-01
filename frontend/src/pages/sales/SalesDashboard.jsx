@@ -23,6 +23,8 @@ import {
   AlertTriangle,
   Send,
   MessageSquare,
+  LocateFixed,
+  MapPin,
   Calendar,
   Flame,
   Target,
@@ -164,6 +166,58 @@ const SalesDashboard = () => {
   const [resetModalData, setResetModalData] = useState(null);
   const [newPasswordVal, setNewPasswordVal] = useState('password123');
   const [resettingPassword, setResettingPassword] = useState(false);
+
+  const [fetchingLocation, setFetchingLocation] = useState(false);
+
+  const handleFetchCurrentLocation = (mode = 'add') => {
+    if (!navigator.geolocation) {
+      alert('Location services are not supported by your browser.');
+      return;
+    }
+    setFetchingLocation(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const { latitude, longitude } = pos.coords;
+        let resolvedCity = '';
+        let resolvedAddress = `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
+        try {
+          const res = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=16&addressdetails=1`,
+            { headers: { 'Accept-Language': 'en' } }
+          );
+          if (res.ok) {
+            const data = await res.json();
+            const addr = data.address || {};
+            resolvedCity = addr.city || addr.town || addr.village || addr.state_district || addr.county || '';
+            if (data.display_name) {
+              resolvedAddress = data.display_name.split(',').slice(0, 4).join(',').trim();
+            }
+          }
+        } catch (_) {
+          // Keep coordinate fallback
+        }
+        if (mode === 'edit') {
+          setEditLeadForm(prev => ({
+            ...prev,
+            city: resolvedCity || prev.city,
+            address: resolvedAddress
+          }));
+        } else {
+          setLeadForm(prev => ({
+            ...prev,
+            city: resolvedCity || prev.city,
+            address: resolvedAddress
+          }));
+        }
+        setFetchingLocation(false);
+      },
+      (err) => {
+        setFetchingLocation(false);
+        alert(`Could not fetch location (${err.message}). Please allow GPS permission and try again.`);
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+    );
+  };
 
   // 🎯 Modal 8: Add Field Lead
   const [isLeadModalOpen, setIsLeadModalOpen] = useState(false);
@@ -1033,7 +1087,7 @@ Please let us know your available time today! 🙏`;
 
               <button
                 onClick={() => setIsLeadModalOpen(true)}
-                className="hidden lg:inline-flex px-3 py-2 bg-white hover:bg-slate-50 text-slate-750 font-bold text-xs rounded-xl border border-slate-200 transition-all shadow-2xs active:scale-95 items-center gap-1.5 cursor-pointer shrink-0"
+                className="inline-flex px-2.5 sm:px-3 py-1.5 sm:py-2 bg-white hover:bg-slate-50 text-slate-800 font-bold text-xs rounded-xl border border-slate-200 transition-all shadow-2xs active:scale-95 items-center gap-1 cursor-pointer shrink-0"
               >
                 <Target size={13} />
                 <span>+ Lead</span>
@@ -1863,18 +1917,37 @@ Please let us know your available time today! 🙏`;
 
                       {/* Contact & Next Follow-up info */}
                       <div className="mt-3 text-xs text-gray-600 space-y-1.5 bg-gray-50 p-3 rounded-xl border border-gray-100">
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="flex items-center gap-1 font-bold text-gray-800">
                             <Phone size={12} className="text-gray-400 shrink-0" /> {lead.phone}
                           </span>
-                          <a
-                            href={`https://wa.me/91${lead.phone.replace(/\D/g, '').slice(-10)}?text=${encodeURIComponent(`Namaste ${lead.contactPerson} ji! Following up regarding software demo for ${lead.hotelName}...`)}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-[11px] font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1"
-                          >
-                            <MessageSquare size={11} /> WhatsApp
-                          </a>
+                          <div className="flex items-center gap-2.5">
+                            <a
+                              href={`tel:${lead.phone}`}
+                              className="text-[11px] font-bold text-slate-700 hover:text-black flex items-center gap-0.5"
+                            >
+                              <Phone size={11} /> Call
+                            </a>
+                            <a
+                              href={`https://wa.me/91${lead.phone.replace(/\D/g, '').slice(-10)}?text=${encodeURIComponent(`Namaste ${lead.contactPerson} ji! Following up regarding software demo for ${lead.hotelName}...`)}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-[11px] font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1"
+                            >
+                              <MessageSquare size={11} /> WhatsApp
+                            </a>
+                            {(lead.address || lead.city) && (
+                              <a
+                                href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(lead.address || lead.city)}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-0.5"
+                                title={lead.address || lead.city}
+                              >
+                                <MapPin size={11} /> Map
+                              </a>
+                            )}
+                          </div>
                         </div>
 
                         {followDate && (
@@ -3176,7 +3249,18 @@ Please let us know your available time today! 🙏`;
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-gray-700 uppercase mb-1">City / Location</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-gray-700 uppercase">City / Location</label>
+                    <button
+                      type="button"
+                      onClick={() => handleFetchCurrentLocation('add')}
+                      disabled={fetchingLocation}
+                      className="text-[10px] font-black text-purple-700 hover:text-purple-900 flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <LocateFixed size={11} className={fetchingLocation ? 'animate-spin' : ''} />
+                      <span>{fetchingLocation ? 'Fetching...' : 'Fetch Current Location'}</span>
+                    </button>
+                  </div>
                   <input
                     type="text"
                     placeholder="e.g. Udaipur"
@@ -3201,7 +3285,40 @@ Please let us know your available time today! 🙏`;
               </div>
 
               <div>
-                <label className="block text-gray-700 uppercase mb-1">Initial Next Follow-up Date</label>
+                <label className="block text-gray-700 uppercase mb-1">Address / GPS Pin</label>
+                <input
+                  type="text"
+                  placeholder="Street / Landmark or auto-fetched GPS location"
+                  value={leadForm.address}
+                  onChange={e => setLeadForm({ ...leadForm, address: e.target.value })}
+                  className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:ring-2 focus:ring-black"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between gap-2 flex-wrap mb-1">
+                  <label className="block text-gray-700 uppercase">Next Follow-up Date</label>
+                  <div className="flex items-center gap-1">
+                    {[
+                      { label: 'Today', days: 0 },
+                      { label: 'Tomorrow', days: 1 },
+                      { label: '+3d', days: 3 },
+                      { label: '+7d', days: 7 }
+                    ].map(preset => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => {
+                          const d = new Date(Date.now() + preset.days * 86400000);
+                          setLeadForm({ ...leadForm, nextFollowUpDate: d.toISOString().split('T')[0] });
+                        }}
+                        className="px-2 py-0.5 text-[10px] font-black bg-purple-50 text-purple-700 hover:bg-purple-100 rounded-md border border-purple-200 cursor-pointer"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <input
                   type="date"
                   value={leadForm.nextFollowUpDate}
@@ -3515,7 +3632,7 @@ Please let us know your available time today! 🙏`;
             </div>
 
             <form onSubmit={handleSaveEditLead} className="p-5 space-y-3 overflow-y-auto flex-1 text-xs">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-gray-700 uppercase mb-1">Hotel / Property Name *</label>
                   <input
@@ -3538,7 +3655,7 @@ Please let us know your available time today! 🙏`;
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-gray-700 uppercase mb-1">Phone Number *</label>
                   <input
@@ -3560,9 +3677,20 @@ Please let us know your available time today! 🙏`;
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-bold text-gray-700 uppercase mb-1">City / Location</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block font-bold text-gray-700 uppercase">City / Location</label>
+                    <button
+                      type="button"
+                      onClick={() => handleFetchCurrentLocation('edit')}
+                      disabled={fetchingLocation}
+                      className="text-[10px] font-black text-purple-700 hover:text-purple-900 flex items-center gap-0.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <LocateFixed size={10} className={fetchingLocation ? 'animate-spin' : ''} />
+                      <span>{fetchingLocation ? 'GPS...' : 'GPS'}</span>
+                    </button>
+                  </div>
                   <input
                     type="text"
                     value={editLeadForm.city}
@@ -3592,7 +3720,7 @@ Please let us know your available time today! 🙏`;
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-gray-700 uppercase mb-1">Pipeline Stage</label>
                   <select
