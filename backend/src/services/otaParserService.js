@@ -147,7 +147,7 @@ function parseMakeMyTrip(text, subject) {
   if (amtMatch) result.totalAmount = cleanAmount(amtMatch[1]);
 
   // Payment Status
-  if (/pay at hotel|collect at hotel|cash on arrival/i.test(text)) {
+  if (/pay\s*(?:at|on)\s*(?:hotel|property|arrival)|collect\s*at\s*hotel|cash\s*on\s*arrival|postpaid|unpaid/i.test(text)) {
     result.paymentStatus = 'Pay at Hotel';
     result.paidAmount = 0;
   } else {
@@ -207,7 +207,7 @@ function parseBookingCom(text, subject) {
   if (/payments by booking\.com|virtual credit card|vcc/i.test(text)) {
     result.paymentStatus = 'Prepaid (Virtual Card)';
     result.paidAmount = result.totalAmount;
-  } else if (/guest will pay at property|pay at hotel/i.test(text)) {
+  } else if (/pay\s*(?:at|on)\s*(?:hotel|property|arrival)|collect\s*at\s*hotel|cash\s*on\s*arrival|postpaid|unpaid/i.test(text)) {
     result.paymentStatus = 'Pay at Hotel';
     result.paidAmount = 0;
   } else {
