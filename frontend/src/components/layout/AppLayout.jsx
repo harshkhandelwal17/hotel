@@ -235,6 +235,35 @@ const AppLayout = ({ children }) => {
     }
   };
 
+  const isHostelExpired = (h) => {
+    if (!h) return false;
+    if (h.isActive === false) return true;
+    if (h.planStatus === 'expired') return true;
+    if (h.planEndDate && new Date(h.planEndDate) < new Date()) return true;
+    return false;
+  };
+
+  const assignedHostelId = typeof user?.assignedHostel === 'object' ? user?.assignedHostel?._id : user?.assignedHostel;
+  const activeHostel = user?.role === 'receptionist'
+    ? (hostels.find(h => h._id === assignedHostelId) || user?.assignedHostel || hostels[0])
+    : (globalProperty !== 'all' ? (hostels.find(h => h._id === globalProperty) || hostels[0]) : (hostels[0] || null));
+
+  const isCurrentPropertyExpired =
+    globalProperty === 'all' && user?.role === 'admin' && hostels.length > 1
+      ? hostels.every(isHostelExpired)
+      : isHostelExpired(activeHostel);
+
+  const isFeatureEnabledForUser = (flagKey) =>
+    user?.role === 'superadmin' ||
+    (user?.role === 'receptionist'
+      ? Boolean(activeHostel?.[flagKey])
+      : (globalProperty !== 'all' ? Boolean(activeHostel?.[flagKey]) : hostels.some(h => h?.[flagKey])));
+
+  const isDailyRegisterEnabledForUser = isFeatureEnabledForUser('dailyRegisterEnabled');
+  const isLaundryEnabledForUser = isFeatureEnabledForUser('laundryEnabled');
+  const isRestaurantPosEnabledForUser = isFeatureEnabledForUser('restaurantPosEnabled');
+  const isOtaSyncEnabledForUser = isFeatureEnabledForUser('otaSyncEnabled');
+
   // Global Keyboard Shortcuts (⌘K / Ctrl+K, single-key navigation & cheatsheet)
   useEffect(() => {
     const handleGlobalKeyDown = (e) => {
@@ -285,7 +314,7 @@ const AppLayout = ({ children }) => {
           e.preventDefault();
           navigate('/payments');
         } else if (k === 'l') {
-          if (user?.role === 'superadmin' || activeHostel?.laundryEnabled) {
+          if (isLaundryEnabledForUser) {
             e.preventDefault();
             navigate('/laundry');
           }
@@ -303,7 +332,7 @@ const AppLayout = ({ children }) => {
 
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [showCommandPalette, showShortcutsModal, navigate, location.pathname, user?.role, activeHostel?.laundryEnabled]);
+  }, [showCommandPalette, showShortcutsModal, navigate, location.pathname, user?.role, isLaundryEnabledForUser]);
 
   const [isAlertMuted, setIsAlertMuted] = useState(soundAlert.getMuteState());
 
@@ -422,24 +451,6 @@ const AppLayout = ({ children }) => {
   };
 
   // 🔒 Plan Expiration Detection
-  const isHostelExpired = (h) => {
-    if (!h) return false;
-    if (h.isActive === false) return true;
-    if (h.planStatus === 'expired') return true;
-    if (h.planEndDate && new Date(h.planEndDate) < new Date()) return true;
-    return false;
-  };
-
-  const assignedHostelId = typeof user?.assignedHostel === 'object' ? user?.assignedHostel?._id : user?.assignedHostel;
-  const activeHostel = user?.role === 'receptionist'
-    ? (hostels.find(h => h._id === assignedHostelId) || user?.assignedHostel || hostels[0])
-    : (globalProperty !== 'all' ? (hostels.find(h => h._id === globalProperty) || hostels[0]) : (hostels[0] || null));
-
-  const isCurrentPropertyExpired =
-    globalProperty === 'all' && user?.role === 'admin' && hostels.length > 1
-      ? hostels.every(isHostelExpired)
-      : isHostelExpired(activeHostel);
-
   const [isAdminMenuOpen, setIsAdminMenuOpen] = useState(false);
   const adminMenuRef = useRef(null);
   const [isServicesMenuOpen, setIsServicesMenuOpen] = useState(false);
@@ -492,22 +503,6 @@ const AppLayout = ({ children }) => {
       { id: 'rooms', name: t('nav.rooms', 'Rooms'), path: '/rooms', icon: LayoutGrid },
       { id: 'history', name: t('nav.history', 'History'), path: '/guests', icon: Users },
     ];
-
-    const isDailyRegisterEnabledForUser = user?.role === 'superadmin' ||
-      (user?.role === 'receptionist' ? Boolean(activeHostel?.dailyRegisterEnabled) :
-        (globalProperty !== 'all' ? Boolean(activeHostel?.dailyRegisterEnabled) : hostels.some(h => h.dailyRegisterEnabled)));
-
-    const isLaundryEnabledForUser = user?.role === 'superadmin' ||
-      (user?.role === 'receptionist' ? Boolean(activeHostel?.laundryEnabled) :
-        (globalProperty !== 'all' ? Boolean(activeHostel?.laundryEnabled) : hostels.some(h => h.laundryEnabled)));
-
-    const isRestaurantPosEnabledForUser = user?.role === 'superadmin' ||
-      (user?.role === 'receptionist' ? Boolean(activeHostel?.restaurantPosEnabled) :
-        (globalProperty !== 'all' ? Boolean(activeHostel?.restaurantPosEnabled) : hostels.some(h => h.restaurantPosEnabled)));
-
-    const isOtaSyncEnabledForUser = user?.role === 'superadmin' ||
-      (user?.role === 'receptionist' ? Boolean(activeHostel?.otaSyncEnabled) :
-        (globalProperty !== 'all' ? Boolean(activeHostel?.otaSyncEnabled) : hostels.some(h => h.otaSyncEnabled)));
 
     if (isRestaurantPosEnabledForUser) {
       serviceNavItems.push({
