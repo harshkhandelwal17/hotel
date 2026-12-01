@@ -112,8 +112,8 @@ const CheckIn = () => {
 
   // WhatsApp Sync State
   const [waSyncEnabled, setWaSyncEnabled] = useState(false);
-  const [waStatus, setWaStatus] = useState('disconnected');
-  const [waPhone, setWaPhone] = useState('');
+  const [waStatus, setWaStatus] = useState(() => apiCache.get(`wa_status_${user?.hostel?._id || user?.hostel || ''}`)?.status || 'disconnected');
+  const [waPhone, setWaPhone] = useState(() => apiCache.get(`wa_status_${user?.hostel?._id || user?.hostel || ''}`)?.phone || '');
   const [waQr, setWaQr] = useState(null);
   const [waModalOpen, setWaModalOpen] = useState(false);
   const [waRecentMedia, setWaRecentMedia] = useState([]);
@@ -563,6 +563,7 @@ const CheckIn = () => {
           }
           setWaStatus(res.data.data.status);
           setWaPhone(res.data.data.phone || '');
+          apiCache.set(`wa_status_${hostelId}`, { status: res.data.data.status, phone: res.data.data.phone || '' });
           setWaPairing(!!res.data.data.pairing);
           if (res.data.data.status === 'connected' || res.data.data.pairing) {
             setWaQr(null);
