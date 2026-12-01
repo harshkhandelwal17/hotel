@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useContext, useMemo } from 'react';
+import { useState, useEffect, useCallback, useContext, useMemo, useRef } from 'react';
 import { useOutletContext, Link, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { format, isPast, isToday } from 'date-fns';
@@ -18,7 +18,8 @@ import {
   CheckCircle2,
   User,
   MessageSquare,
-  Sparkles
+  Sparkles,
+  X
 } from 'lucide-react';
 import { AuthContext } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
@@ -54,8 +55,24 @@ const ReceptionistDashboard = () => {
   const [hostels, setHostels] = useState([]);
   const [now, setNow] = useState(new Date());
   const [guestSearch, setGuestSearch] = useState('');
-  const [activeFilterTab, setActiveFilterTab] = useState('all'); // 'all' | 'overdue' | 'dueToday'
+  const [activeFilterTab, setActiveFilterTab] = useState('all'); // 'all' | 'overdue' | 'dueToday' | 'dueBalance'
+  const searchInputRef = useRef(null);
   const { globalProperty } = useOutletContext() || { globalProperty: 'all' };
+
+  // Quick keyboard shortcut: '/' to focus guest/room search, 'Escape' to clear
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === 'Escape' && document.activeElement === searchInputRef.current) {
+        setGuestSearch('');
+        searchInputRef.current?.blur();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   // Live clock
   useEffect(() => {
@@ -118,12 +135,17 @@ const ReceptionistDashboard = () => {
     return recentStays.filter(s => isToday(new Date(s.expectedCheckOutDate)));
   }, [recentStays]);
 
+  const pendingDuesStays = useMemo(() => {
+    return recentStays.filter(s => (Number(s.totalAmount || 0) - Number(s.paidAmount || 0)) > 0);
+  }, [recentStays]);
+
   // Filtered in-house stays based on search & tab
   const filteredStays = useMemo(() => {
     return recentStays.filter(stay => {
       // Tab filter
       if (activeFilterTab === 'overdue' && !isPast(new Date(stay.expectedCheckOutDate))) return false;
       if (activeFilterTab === 'dueToday' && !isToday(new Date(stay.expectedCheckOutDate))) return false;
+      if (activeFilterTab === 'dueBalance' && (Number(stay.totalAmount || 0) - Number(stay.paidAmount || 0)) <= 0) return false;
 
       // Search query
       if (!guestSearch.trim()) return true;
@@ -566,11 +588,25 @@ const ReceptionistDashboard = () => {
               <button
                 type="button"
                 onClick={() => setActiveFilterTab('dueToday')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                   activeFilterTab === 'dueToday' ? 'bg-white text-gray-950 shadow-2xs font-black' : 'text-gray-500 hover:text-black'
                 }`}
               >
                 {t('common.dueToday', 'Due Today')} ({dueTodayStays.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveFilterTab('dueBalance')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1 ${
+                  activeFilterTab === 'dueBalance' ? 'bg-white text-amber-700 shadow-2xs font-black' : 'text-gray-500 hover:text-amber-700'
+                }`}
+              >
+                <span>{isHindi ? 'बकाया' : 'Dues'}</span>
+                {pendingDuesStays.length > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full text-[9px] bg-amber-100 text-amber-800 font-black">
+                    {pendingDuesStays.length}
+                  </span>
+                )}
               </button>
             </div>
 
@@ -578,12 +614,27 @@ const ReceptionistDashboard = () => {
             <div className="relative">
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
               <input
+                ref={searchInputRef}
                 type="text"
                 placeholder={t('dashboard.searchGuestOrRoom', 'Search guest or room...')}
                 value={guestSearch}
                 onChange={(e) => setGuestSearch(e.target.value)}
-                className="w-full sm:w-48 pl-9 pr-3 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-900 placeholder-gray-400 focus:outline-hidden focus:bg-white focus:border-black transition-all"
+                className="w-full sm:w-52 pl-9 pr-8 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-900 placeholder-gray-400 focus:outline-hidden focus:bg-white focus:border-black transition-all"
               />
+              {guestSearch ? (
+                <button
+                  type="button"
+                  onClick={() => { setGuestSearch(''); searchInputRef.current?.focus(); }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-black cursor-pointer"
+                  title="Clear search"
+                >
+                  <X size={13} />
+                </button>
+              ) : (
+                <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-bold text-gray-400 bg-white border border-gray-200 rounded-md absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none">
+                  /
+                </kbd>
+              )}
             </div>
           </div>
         </div>
