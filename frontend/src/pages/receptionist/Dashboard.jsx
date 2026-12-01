@@ -175,7 +175,7 @@ const ReceptionistDashboard = () => {
         type: 'expired',
         title: 'Software Subscription Expired',
         badge: 'Action Required',
-        description: 'Your hotel software validity has ended. Renew now to avoid interruption in guest check-ins, AI OCR & reports.',
+        description: 'Plan expired. Renew now to resume check-ins and billing.',
         waUrl
       };
     }
@@ -185,7 +185,7 @@ const ReceptionistDashboard = () => {
         type: 'trial',
         title: 'Free 7-Day Live Trial Active',
         badge: `${Math.max(0, daysRemaining)} Days Left`,
-        description: 'Test all features: Fast Aadhaar OCR check-in, WhatsApp folios, Dynamic Room QR & Cashier audits.',
+        description: 'All features active during trial.',
         waUrl
       };
     }
@@ -195,7 +195,7 @@ const ReceptionistDashboard = () => {
         type: 'expiringSoon',
         title: 'Subscription Expiring Soon',
         badge: `${daysRemaining} Days Left`,
-        description: `Your subscription expires on ${endDate ? endDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : 'soon'}. Renew today to ensure continuous desk service.`,
+        description: `Expires on ${endDate ? endDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : 'soon'}. Renew to avoid interruption.`,
         waUrl
       };
     }
