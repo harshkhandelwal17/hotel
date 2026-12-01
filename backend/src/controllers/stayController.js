@@ -141,7 +141,10 @@ exports.createStay = async (req, res, next) => {
     let totalAmount = Number(req.body.totalAmount) || 0;
     totalAmount = Math.max(0, totalAmount);
     const advance = Number(initialPaymentAmount) || 0;
-    if (advance > totalAmount) {
+    if (advance < 0 || !Number.isFinite(advance)) {
+      throw new Error('Advance payment cannot be negative');
+    }
+    if (advance > totalAmount + 0.01) {
       throw new Error('Advance payment cannot be more than the total amount');
     }
 
@@ -319,7 +322,7 @@ const checkGroupNeedsRebalance = (items) => {
 const autoRebalanceGroupStays = async (groupId) => {
   if (!groupId) return;
   try {
-    const groupStays = await Stay.find({ groupId }).lean();
+    const groupStays = await Stay.find({ groupId, status: { $ne: 'Cancelled' } }).lean();
     if (!groupStays || groupStays.length <= 1) return;
 
     if (!checkGroupNeedsRebalance(groupStays)) return;
@@ -993,7 +996,11 @@ exports.shiftRoom = async (req, res, next) => {
 
     stay.room = newRoom._id;
     if (priceAdjustment) {
-      stay.totalAmount = Math.max(0, stay.totalAmount + priceAdjustment);
+      const nextTotal = Math.max(0, stay.totalAmount + priceAdjustment);
+      if (nextTotal + 0.01 < (Number(stay.paidAmount) || 0)) {
+        throw new Error('Cannot apply price adjustment: Paid amount would exceed remaining bill total');
+      }
+      stay.totalAmount = nextTotal;
     }
 
     const shiftNote = `[${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}] Shifted from Room ${oldRoomNumber} to ${newRoom.roomNumber}. Reason: ${reason || 'N/A'}. Price Adjustment: ₹${priceAdjustment}.`;
@@ -1002,7 +1009,7 @@ exports.shiftRoom = async (req, res, next) => {
     await stay.save();
 
     const conflicts = await Stay.find(
-      roomOverlapFilter(newRoomId, new Date(), stay.expectedCheckOutDate, stay._id)
+      roomOverlapFilter(newRoomId, shiftRangeStart, stay.expectedCheckOutDate, stay._id)
     );
     if (conflicts.length > 0) {
       stay.room = previousRoomId;
@@ -1085,15 +1092,16 @@ exports.cancelAndRefundStay = async (req, res, next) => {
       await Room.findByIdAndUpdate(stay.room, { $set: { housekeepingStatus: 'dirty' } }).catch(() => {});
     }
 
-    // 3. Create Official Refund Expense if refundAmount > 0 and not a non-cash Khata credit void
+    // 3. Create Official Refund Expense if refundAmount > 0 and not a non-cash Khata/Wallet credit
     let refundExpense = null;
-    if (refundAmount > 0 && pMethod !== 'Khata') {
+    const roomDoc = await Room.findById(stay.room).select('roomNumber');
+    const guestDocForRefund = await Guest.findById(stay.guest).select('fullName');
+    const rNum = roomDoc?.roomNumber || 'Room';
+    const gName = guestDocForRefund?.fullName || 'Guest';
+
+    if (refundAmount > 0 && pMethod !== 'Khata' && pMethod !== 'Wallet') {
       try {
         const Expense = require('../models/Expense');
-        const roomDoc = await Room.findById(stay.room).select('roomNumber');
-        const guestDoc = await Guest.findById(stay.guest).select('fullName');
-        const rNum = roomDoc?.roomNumber || 'Room';
-        const gName = guestDoc?.fullName || 'Guest';
 
         refundExpense = await Expense.create({
           hostel: stay.hostel,
@@ -1143,32 +1151,33 @@ exports.cancelAndRefundStay = async (req, res, next) => {
         } catch (regErr) {
           console.warn('[cancelAndRefundStay] DailyRegister direct sync warning:', regErr.message);
         }
-        // 5. If refund is to Wallet or Khata, credit guest ledger balance
-        if (stay.guest && refundAmount > 0 && (pMethod === 'Wallet' || pMethod === 'Khata')) {
-          try {
-            const GuestLedger = require('../models/GuestLedger');
-            const guestDoc = await Guest.findById(stay.guest);
-            if (guestDoc) {
-              guestDoc.ledgerBalance = Math.round(((Number(guestDoc.ledgerBalance) || 0) + refundAmount) * 100) / 100;
-              await guestDoc.save();
-              await GuestLedger.create({
-                guest: guestDoc._id,
-                hostel: stay.hostel,
-                stay: stay._id,
-                entryType: 'REFUND',
-                amount: refundAmount,
-                balanceAfter: guestDoc.ledgerBalance,
-                paymentMethod: pMethod,
-                description: `Cancellation refund: ₹${refundAmount} (${pMethod}) for Room ${rNum}`,
-                createdBy: req.user._id
-              });
-            }
-          } catch (lErr) {
-            console.warn('[cancelAndRefundStay] Ledger credit error:', lErr.message);
-          }
-        }
       } catch (expErr) {
         console.error('[cancelAndRefundStay] Expense creation error:', expErr);
+      }
+    }
+
+    // 5. If refund is to Wallet or Khata, credit guest ledger balance
+    if (stay.guest && refundAmount > 0 && (pMethod === 'Wallet' || pMethod === 'Khata')) {
+      try {
+        const GuestLedger = require('../models/GuestLedger');
+        const guestDoc = await Guest.findById(stay.guest);
+        if (guestDoc) {
+          guestDoc.ledgerBalance = Math.round(((Number(guestDoc.ledgerBalance) || 0) + refundAmount) * 100) / 100;
+          await guestDoc.save();
+          await GuestLedger.create({
+            guest: guestDoc._id,
+            hostel: stay.hostel,
+            stay: stay._id,
+            entryType: 'REFUND',
+            amount: refundAmount,
+            balanceAfter: guestDoc.ledgerBalance,
+            paymentMethod: pMethod,
+            description: `Cancellation refund: ₹${refundAmount} (${pMethod}) for Room ${rNum}`,
+            createdBy: req.user._id
+          });
+        }
+      } catch (lErr) {
+        console.warn('[cancelAndRefundStay] Ledger credit error:', lErr.message);
       }
     }
 
@@ -1516,12 +1525,17 @@ exports.updateStay = async (req, res, next) => {
       }
     }
 
-    // Recalculate and sync stay.paidAmount from actual payments
+    // Recalculate and sync stay.paidAmount from actual payments (preserve prepaid OTA paidAmount when no Payment docs exist)
     const payTotal = await Payment.aggregate([
       { $match: { stay: stay._id } },
       { $group: { _id: null, total: { $sum: '$amount' } } }
     ]);
-    stay.paidAmount = payTotal.length > 0 ? payTotal[0].total : 0;
+    if (payTotal.length > 0 || (Array.isArray(editedPayments) && editedPayments.length > 0) || (newPayment && Number(newPayment.amount) > 0)) {
+      stay.paidAmount = payTotal.length > 0 ? payTotal[0].total : 0;
+    }
+    if (stay.paidAmount > stay.totalAmount + 0.01) {
+      throw new Error(`Paid amount (₹${stay.paidAmount}) cannot exceed stay total (₹${stay.totalAmount})`);
+    }
     await stay.save();
 
     // Return fresh populated stay
@@ -1791,6 +1805,9 @@ exports.createGroupStay = async (req, res, next) => {
       return Math.max(0, Number(roomItem.rate ?? roomItem.price ?? rDoc?.price24h) || 0);
     });
     const groupGrandTotal = roomRates.reduce((sum, r) => sum + r, 0);
+    if (advance > groupGrandTotal + 0.01) {
+      throw new Error('Advance payment cannot exceed total group tariff');
+    }
 
     // If total tariff > 0, but any room is 0 (unconfigured price or skewed allocation),
     // rebalance rates equally so no room receives 0 tariff
@@ -1871,7 +1888,7 @@ exports.createGroupStay = async (req, res, next) => {
         actualCheckOutDate: parsedActualOut,
         status: isPastCheckout ? 'Checked Out' : 'Active',
         durationOption: durationOption || '24h',
-        totalAmount: roomRate,
+        totalAmount: (gstApplied && gstType === 'exclusive') ? (roomRate + taxAmount) : roomRate,
         paidAmount: stayPaid,
         // Group linkage
         groupId,
@@ -2099,7 +2116,7 @@ exports.groupCheckout = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'All rooms in this group are already checked out' });
     }
 
-    const leaderStay = stays.find(s => s.isGroupLeader) || stays[0];
+    const leaderStay = activeStays.find(s => s.isGroupLeader) || activeStays[0];
     const payAmt = Number(checkoutPayment) || 0;
     if (payAmt < 0 || !Number.isFinite(payAmt)) {
       return res.status(400).json({ success: false, message: 'Invalid settlement payment amount' });

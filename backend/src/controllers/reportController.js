@@ -226,8 +226,7 @@ exports.getDashboardStats = async (req, res, next) => {
     // Non-duplicated Direct Restaurant Sales today (excludes Room Folio so Room + Food aren't double-counted)
     const todayDirectFoodSales = todayFoodCash + todayFoodUpi + todayFoodCard;
     const combinedTodaySales = todayTotalCollected + todayDirectFoodSales;
-    const pureRoomCollectedToday = Math.max(0, todayTotalCollected - todayFoodRoomFolio);
-    const roomPercent = combinedTodaySales > 0 ? Math.round((pureRoomCollectedToday / combinedTodaySales) * 100) : 100;
+    const roomPercent = combinedTodaySales > 0 ? Math.round((todayTotalCollected / combinedTodaySales) * 100) : 100;
     const restaurantPercent = combinedTodaySales > 0 ? (100 - roomPercent) : 0;
 
     res.status(200).json({
@@ -296,22 +295,20 @@ exports.getGstReport = async (req, res, next) => {
 
     const query = { ...filter, status: { $ne: 'Cancelled' } };
 
-    // Date range filter based on checkInDate or createdAt
+    // Date range filter (IST +05:30 safe)
     if (startDate || endDate) {
       query.checkInDate = {};
       if (startDate) {
-        const s = new Date(startDate);
-        if (!isNaN(s.getTime())) {
-          s.setHours(0, 0, 0, 0);
-          query.checkInDate.$gte = s;
-        }
+        const s = /^\d{4}-\d{2}-\d{2}$/.test(String(startDate))
+          ? new Date(`${startDate}T00:00:00.000+05:30`)
+          : new Date(startDate);
+        if (!isNaN(s.getTime())) query.checkInDate.$gte = s;
       }
       if (endDate) {
-        const e = new Date(endDate);
-        if (!isNaN(e.getTime())) {
-          e.setHours(23, 59, 59, 999);
-          query.checkInDate.$lte = e;
-        }
+        const e = /^\d{4}-\d{2}-\d{2}$/.test(String(endDate))
+          ? new Date(`${endDate}T23:59:59.999+05:30`)
+          : new Date(endDate);
+        if (!isNaN(e.getTime())) query.checkInDate.$lte = e;
       }
       if (Object.keys(query.checkInDate).length === 0) {
         delete query.checkInDate;
@@ -364,7 +361,9 @@ exports.getGstReport = async (req, res, next) => {
       if (clientType === 'b2b' && !isB2B) continue;
       if (clientType === 'b2c' && isB2B) continue;
 
-      const rateVal = Number(stay.gstRate || (stay.gstApplied ? 12 : 0));
+      const rateVal = (stay.gstRate !== undefined && stay.gstRate !== null)
+        ? Number(stay.gstRate)
+        : (stay.gstApplied ? 12 : 0);
       if (rate && Number(rate) !== rateVal) continue;
 
       // Exclude Restaurant POS food charges from room GST ledger (restaurant POS bills carry their own GST)
@@ -439,7 +438,8 @@ exports.getGstReport = async (req, res, next) => {
 
       const prefix = hostel.invoicePrefix || 'INV';
       const stayDate = stay.createdAt ? new Date(stay.createdAt) : new Date();
-      const dateStr = stayDate.toISOString().slice(0, 10).replace(/-/g, '');
+      const istStayDate = new Date(stayDate.getTime() + (5.5 * 60 * 60 * 1000));
+      const dateStr = istStayDate.toISOString().slice(0, 10).replace(/-/g, '');
       const roomStr = stay.room?.roomNumber || 'RM';
       const idStr = stay._id.toString().slice(-4).toUpperCase();
       const invoiceNumber = `${prefix}-${dateStr}-${roomStr}-${idStr}`;
@@ -542,23 +542,21 @@ exports.getRestaurantReport = async (req, res, next) => {
     }
 
     const { startDate, endDate, paymentMethod, orderType } = req.query;
-    const query = { ...filter, paymentStatus: { $ne: 'Cancelled' } };
+    const query = { ...filter, paymentStatus: { $in: ['Paid', 'Charged to Room'] } };
 
     if (startDate || endDate) {
       query.createdAt = {};
       if (startDate) {
-        const s = new Date(startDate);
-        if (!isNaN(s.getTime())) {
-          s.setHours(0, 0, 0, 0);
-          query.createdAt.$gte = s;
-        }
+        const s = /^\d{4}-\d{2}-\d{2}$/.test(String(startDate))
+          ? new Date(`${startDate}T00:00:00.000+05:30`)
+          : new Date(startDate);
+        if (!isNaN(s.getTime())) query.createdAt.$gte = s;
       }
       if (endDate) {
-        const e = new Date(endDate);
-        if (!isNaN(e.getTime())) {
-          e.setHours(23, 59, 59, 999);
-          query.createdAt.$lte = e;
-        }
+        const e = /^\d{4}-\d{2}-\d{2}$/.test(String(endDate))
+          ? new Date(`${endDate}T23:59:59.999+05:30`)
+          : new Date(endDate);
+        if (!isNaN(e.getTime())) query.createdAt.$lte = e;
       }
       if (Object.keys(query.createdAt).length === 0) delete query.createdAt;
     }
@@ -593,10 +591,10 @@ exports.getRestaurantReport = async (req, res, next) => {
       totalTax += Number(o.taxAmount) || 0;
 
       const m = (o.paymentMethod || 'Cash').toLowerCase();
-      if (m === 'cash') cashSales += amt;
+      if (o.paymentStatus === 'Charged to Room' || m === 'room folio') roomFolioSales += amt;
+      else if (m === 'cash') cashSales += amt;
       else if (m === 'upi') upiSales += amt;
       else if (m === 'card') cardSales += amt;
-      else if (m === 'room folio' || o.paymentStatus === 'Charged to Room') roomFolioSales += amt;
 
       (o.items || []).forEach(it => {
         const cat = it.category || it.menuItem?.category || 'General';

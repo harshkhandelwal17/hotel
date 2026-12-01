@@ -2,6 +2,7 @@ const DailyRegister = require('../models/DailyRegister');
 const Payment = require('../models/Payment');
 const Stay = require('../models/Stay');
 const Expense = require('../models/Expense');
+const RestaurantOrder = require('../models/RestaurantOrder');
 const Hostel = require('../models/Hostel');
 const { assertHostelAccess } = require('../utils/hostelAccess');
 const mongoose = require('mongoose');
@@ -549,32 +550,63 @@ exports.syncFromSystem = async (req, res, next) => {
       })
       .populate('guest', 'fullName mobileNumber');
 
-    // Prune stale synced_payment and synced_expense entries whose source doc was deleted
-    const dayPaymentIds = new Set(payments.map(p => p._id.toString()));
-    const dayExpenseIds = new Set();
-
-    // Fetch Expenses first so we can both prune & add cleanly
+    // Fetch Expenses and Paid Cash Restaurant POS orders for the same IST date
     const expenses = await Expense.find({
       hostel: targetHostel,
       expenseDate: { $gte: dayStart, $lte: dayEnd }
     });
-    expenses.forEach(e => dayExpenseIds.add(e._id.toString()));
+    const hostelDoc = await Hostel.findById(targetHostel).select('restaurantPosEnabled').lean();
+    const posCashOrders = hostelDoc?.restaurantPosEnabled
+      ? await RestaurantOrder.find({
+          hostel: targetHostel,
+          paymentStatus: 'Paid',
+          paymentMethod: 'Cash',
+          createdAt: { $gte: dayStart, $lte: dayEnd }
+        })
+      : [];
 
+    const paymentMap = new Map(payments.map(p => [p._id.toString(), p]));
+    const expenseMap = new Map(expenses.map(e => [e._id.toString(), e]));
+    const posOrderMap = new Map(posCashOrders.map(o => [o.orderNumber, o]));
+
+    const validPaymentMode = (m) =>
+      ['Cash', 'UPI', 'Card', 'Bank Transfer', 'Wallet', 'Other'].includes(m) ? m : 'Other';
+    const validExpenseCat = (c) =>
+      [
+        'Food & Groceries', 'Cleaning & Housekeeping', 'Maintenance & Repairs',
+        'Electricity & Utility', 'Staff Salary / Advance', 'Water Supply',
+        'Internet & Software', 'Laundry Expense', 'Guest Refund',
+        'Owner Drawing / Transfer', 'Miscellaneous', 'Other', 'General'
+      ].includes(c) ? c : 'General';
+
+    // Prune deleted/voided synced entries & update existing synced entries if amounts/modes changed
     register.entries = register.entries.filter(e => {
-      if (e.source === 'synced_payment' && e.relatedPayment && !dayPaymentIds.has(e.relatedPayment.toString())) {
-        return false;
+      if (e.source === 'synced_payment' && e.relatedPayment) {
+        const p = paymentMap.get(e.relatedPayment.toString());
+        if (!p) return false;
+        const m = (p.paymentMethod || 'Cash').toLowerCase();
+        if (m === 'khata' || m === 'wallet' || m === 'mixed') return false;
+        e.cashAmount = m === 'cash' ? (p.amount || 0) : 0;
+        e.cardAmount = m === 'card' ? (p.amount || 0) : 0;
+        e.onlineAmount = (m !== 'cash' && m !== 'card') ? (p.amount || 0) : 0;
       }
-      if (e.source === 'synced_expense' && e.relatedExpense && !dayExpenseIds.has(e.relatedExpense.toString())) {
-        return false;
+      if ((e.source === 'synced_expense' || e.source === 'cancellation_refund') && e.relatedExpense) {
+        const exp = expenseMap.get(e.relatedExpense.toString());
+        if (!exp) return false;
+        e.expenseAmount = exp.amount || 0;
+        e.expenseCategory = validExpenseCat(exp.category);
+        e.paymentMode = validPaymentMode(exp.paymentMethod || 'Cash');
+      }
+      if (e.source === 'restaurant_pos' && e.bid) {
+        const ord = posOrderMap.get(e.bid);
+        if (!ord) return false;
+        e.foodCashAmount = ord.totalAmount || 0;
       }
       return true;
     });
 
-    // Track which payments are already synced
     const existingPaymentIds = new Set(
-      register.entries
-        .filter(e => e.relatedPayment)
-        .map(e => e.relatedPayment.toString())
+      register.entries.filter(e => e.relatedPayment).map(e => e.relatedPayment.toString())
     );
 
     let nextSrNo = register.entries.length > 0
@@ -623,15 +655,11 @@ exports.syncFromSystem = async (req, res, next) => {
     }
 
     const existingExpenseIds = new Set(
-      register.entries
-        .filter(e => e.relatedExpense)
-        .map(e => e.relatedExpense.toString())
+      register.entries.filter(e => e.relatedExpense).map(e => e.relatedExpense.toString())
     );
 
     for (const exp of expenses) {
       if (existingExpenseIds.has(exp._id.toString())) continue;
-
-      const pMode = exp.paymentMethod || 'Cash';
 
       register.entries.push({
         srNo: nextSrNo++,
@@ -644,11 +672,37 @@ exports.syncFromSystem = async (req, res, next) => {
         foodCashAmount: 0,
         expenseTitle: exp.title || 'Expense',
         expenseAmount: exp.amount || 0,
-        expenseCategory: exp.category || 'General',
-        paymentMode: pMode,
+        expenseCategory: validExpenseCat(exp.category),
+        paymentMode: validPaymentMode(exp.paymentMethod || 'Cash'),
         notes: exp.notes || '',
         source: 'synced_expense',
         relatedExpense: exp._id
+      });
+
+      addedCount++;
+    }
+
+    const existingPosBids = new Set(
+      register.entries.filter(e => e.source === 'restaurant_pos' && e.bid).map(e => e.bid)
+    );
+
+    for (const ord of posCashOrders) {
+      if (!ord.orderNumber || existingPosBids.has(ord.orderNumber) || !(ord.totalAmount > 0)) continue;
+
+      register.entries.push({
+        srNo: nextSrNo++,
+        roomNo: (ord.tableOrRoom || 'CAFE').trim(),
+        bid: ord.orderNumber,
+        guestName: `${(ord.guestName || 'Walk-in Guest').trim()} (Food)`,
+        cashAmount: 0,
+        cardAmount: 0,
+        onlineAmount: 0,
+        foodCashAmount: ord.totalAmount || 0,
+        expenseTitle: '',
+        expenseAmount: 0,
+        paymentMode: 'Cash',
+        notes: `POS Bill: ${(ord.items || []).map(i => `${i.name} x${i.quantity}`).slice(0, 3).join(', ')}`,
+        source: 'restaurant_pos'
       });
 
       addedCount++;

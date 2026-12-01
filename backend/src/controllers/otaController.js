@@ -277,9 +277,9 @@ exports.handleInboundEmailWebhook = async (req, res, next) => {
 
     // Require authentication via unique per-property inboundEmailKey in recipient OR secretToken
     let config = null;
-    const keyMatch = recipient.match(/ota[-_]([a-zA-Z0-9]+)/i);
+    const keyMatch = recipient.match(/ota[-_]([a-zA-Z0-9_]+)/i);
     if (keyMatch) {
-      const normalizedKey = keyMatch[0].toLowerCase().replace(/^ota-/, '');
+      const normalizedKey = keyMatch[1].toLowerCase();
       config = await OtaConfig.findOne({
         $or: [{ inboundEmailKey: normalizedKey }, { inboundEmailKey: keyMatch[0].toLowerCase() }]
       });
@@ -616,6 +616,7 @@ const syncHostelExternalIcal = async (config) => {
   const syncErrors = [];
 
   for (const ch of channelsToSync) {
+    let channelCreatedCount = 0;
     try {
       await assertSafeExternalUrl(ch.externalIcalUrl, { allowHttp: true });
       const controller = new AbortController();
@@ -756,12 +757,13 @@ const syncHostelExternalIcal = async (config) => {
         });
 
         createdCount++;
+        channelCreatedCount++;
       }
 
       config.logs.unshift({
         source: ch.name,
         action: 'ical_polled',
-        message: `Synced ${events.length} events (${createdCount} new bookings created) from ${ch.name}`,
+        message: `Synced ${events.length} events (${channelCreatedCount} new bookings created) from ${ch.name}`,
         status: 'success'
       });
     } catch (syncErr) {

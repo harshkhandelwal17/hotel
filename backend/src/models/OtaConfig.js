@@ -109,14 +109,13 @@ const otaConfigSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 // Ensure secretToken and inboundEmailKey are created if missing
-otaConfigSchema.pre('save', function (next) {
+otaConfigSchema.pre('save', function () {
   if (!this.secretToken) {
     this.secretToken = crypto.randomBytes(16).toString('hex');
   }
   if (!this.inboundEmailKey) {
     this.inboundEmailKey = 'ota_' + crypto.randomBytes(6).toString('hex');
   }
-  next();
 });
 
 module.exports = mongoose.model('OtaConfig', otaConfigSchema);

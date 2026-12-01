@@ -98,8 +98,9 @@ const cleanupUnusedMedia = async ({ olderThanHours = 24, forceAllUnused = false,
       deletedDbCount++;
     }
 
-    // 4. Clean up any orphaned files in Cloudflare R2 older than 48 hours
-    if (s3Client && process.env.R2_BUCKET_NAME) {
+    // 4. Clean up truly orphaned files in Cloudflare R2 (only on global sweep so single-hostel disconnect never affects other hostels)
+    if (!hostelId && s3Client && process.env.R2_BUCKET_NAME) {
+      const r2RetentionMs = Math.max(olderThanHours, 48) * 60 * 60 * 1000;
       let continuationToken = null;
 
       do {
@@ -118,26 +119,26 @@ const cleanupUnusedMedia = async ({ olderThanHours = 24, forceAllUnused = false,
           for (const item of listRes.Contents) {
             const r2Key = item.Key;
 
-            // If protected, skip
+            // If protected by Guest or used WhatsAppMedia, skip
             if (protectedKeys.has(r2Key)) {
               continue;
             }
 
-            // Check if there is an active new WhatsAppMedia within 24h grace period
-            const activeRecent = await WhatsAppMedia.findOne({
-              imageUrl: { $regex: r2Key },
-              createdAt: { $gte: new Date(Date.now() - 24 * 60 * 60 * 1000) }
-            });
-            if (activeRecent) {
+            // Protect ANY still-active WhatsAppMedia inbox item (already pruned in Step 3 if expired)
+            const escapedKey = r2Key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const activeMedia = await WhatsAppMedia.findOne({
+              imageUrl: { $regex: escapedKey }
+            }).select('_id').lean();
+            if (activeMedia) {
               continue;
             }
 
-            // If file was modified less than 24h ago, protect it!
-            if (item.LastModified && (Date.now() - new Date(item.LastModified).getTime()) < 24 * 60 * 60 * 1000) {
+            // Respect retention grace period before purging unreferenced R2 objects
+            if (item.LastModified && (Date.now() - new Date(item.LastModified).getTime()) < r2RetentionMs) {
               continue;
             }
 
-            // Not protected and older than 24h -> Safe to delete from R2
+            // Truly orphaned and past retention -> Safe to delete from R2
             try {
               await s3Client.send(new DeleteObjectCommand({
                 Bucket: process.env.R2_BUCKET_NAME,

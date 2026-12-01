@@ -59,16 +59,19 @@ const registerEntrySchema = new mongoose.Schema({
       'Electricity & Utility',
       'Staff Salary / Advance',
       'Water Supply',
+      'Internet & Software',
       'Laundry Expense',
+      'Guest Refund',
       'Owner Drawing / Transfer',
       'Miscellaneous',
+      'Other',
       'General'
     ],
     default: 'General'
   },
   paymentMode: {
     type: String,
-    enum: ['Cash', 'UPI', 'Card', 'Bank Transfer', 'Other'],
+    enum: ['Cash', 'UPI', 'Card', 'Bank Transfer', 'Wallet', 'Other'],
     default: 'Cash'
   },
   notes: {
