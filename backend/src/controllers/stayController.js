@@ -727,11 +727,6 @@ exports.checkout = async (req, res, next) => {
       throw new Error('Stay is already checked out or cancelled');
     }
 
-    // Mark room dirty for housekeeping turnaround after checkout
-    if (stay.room) {
-      await Room.findByIdAndUpdate(stay.room, { $set: { housekeepingStatus: 'dirty' } }).catch(() => {});
-    }
-
     if (checkoutPayment > 0) {
       if (Array.isArray(splitPayments) && splitPayments.length > 0) {
         for (const sp of splitPayments) {
@@ -2158,12 +2153,6 @@ exports.groupCheckout = async (req, res, next) => {
         success: false,
         message: 'Group checkout conflict: some rooms were already checked out. Please refresh.'
       });
-    }
-
-    // Mark all checked-out rooms dirty for housekeeping turnaround
-    const roomIdsToDirty = activeStays.map(s => s.room).filter(Boolean);
-    if (roomIdsToDirty.length > 0) {
-      await Room.updateMany({ _id: { $in: roomIdsToDirty } }, { $set: { housekeepingStatus: 'dirty' } }).catch(() => {});
     }
 
     // 2. Record checkout settlement payment AFTER atomic status flip succeeds
