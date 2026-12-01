@@ -395,6 +395,10 @@ const SalesDashboard = () => {
   const handleSavePlan = async (planData) => {
     if (!selectedPlanHotel) return;
     if (planData?._action === 'refresh_only') {
+      if (planData.updatedHostel) {
+        setSelectedPlanHotel(planData.updatedHostel);
+        setHostels(prev => prev.map(h => h._id === planData.updatedHostel._id ? { ...h, ...planData.updatedHostel } : h));
+      }
       await fetchData();
       return;
     }

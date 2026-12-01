@@ -495,6 +495,10 @@ const SuperAdminDashboard = () => {
   const handleSavePlan = async (planData) => {
     if (!selectedPlanHostel) return;
     if (planData?._action === 'refresh_only') {
+      if (planData.updatedHostel) {
+        setSelectedPlanHostel(planData.updatedHostel);
+        setHostels(prev => prev.map(h => h._id === planData.updatedHostel._id ? { ...h, ...planData.updatedHostel } : h));
+      }
       await fetchData();
       return;
     }

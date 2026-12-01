@@ -1077,7 +1077,92 @@ exports.updateSalesPropertyPlan = async (req, res, next) => {
 };
 
 /**
- * 🗑️ Void / Delete an Accidental Subscription History Record for Sales Property
+ * 🔄 Helper to void/delete a subscription history record from a sales property
+ * and roll back active plan fields (plan, price, dates, status) logically.
+ */
+function rollbackSalesPropertySubscriptionHistory(hostel, historyId) {
+  let history = Array.isArray(hostel.subscriptionHistory) ? [...hostel.subscriptionHistory] : [];
+  const hIdStr = String(historyId).trim();
+
+  let deletedIndex = -1;
+
+  // 1. Direct MongoDB _id match
+  deletedIndex = history.findIndex(item => item._id && item._id.toString() === hIdStr);
+
+  // 2. Synthetic legacy / initial ID matching
+  if (deletedIndex === -1) {
+    if (hIdStr.includes('initial') || hIdStr.includes('legacy') || hIdStr === 'init-1') {
+      deletedIndex = history.findIndex(item => item.actionType === 'initial');
+      if (deletedIndex === -1 && history.length > 0) {
+        deletedIndex = 0;
+      }
+    } else {
+      const match = hIdStr.match(/(?:-tx-|-)(\d+)$/);
+      if (match && match[1] !== undefined) {
+        const idx = parseInt(match[1], 10);
+        if (idx >= 0 && idx < history.length) {
+          deletedIndex = idx;
+        }
+      }
+    }
+  }
+
+  if (deletedIndex !== -1) {
+    history.splice(deletedIndex, 1);
+    hostel.subscriptionHistory = history;
+  } else {
+    if (hIdStr.includes('initial') || hIdStr.includes('legacy') || hIdStr === 'init-1') {
+      hostel.subscriptionHistory = [];
+    } else {
+      return false;
+    }
+  }
+
+  // 3. Roll back active plan based on remaining records in history
+  if (hostel.subscriptionHistory && hostel.subscriptionHistory.length > 0) {
+    const sorted = [...hostel.subscriptionHistory].sort((a, b) => {
+      const timeA = new Date(a.createdAt || a.startDate || 0).getTime();
+      const timeB = new Date(b.createdAt || b.startDate || 0).getTime();
+      return timeA - timeB;
+    });
+    const latest = sorted[sorted.length - 1];
+
+    hostel.plan = latest.plan || 'monthly';
+    hostel.billingCycle = latest.billingCycle || 'monthly';
+    hostel.planPrice = Number(latest.planPrice !== undefined ? latest.planPrice : latest.finalAmount) || 0;
+    hostel.discountAmount = Number(latest.discountAmount) || 0;
+    hostel.extraCharges = Number(latest.extraCharges) || 0;
+    hostel.planStartDate = latest.startDate ? new Date(latest.startDate) : (hostel.planStartDate || new Date());
+    hostel.planEndDate = latest.endDate ? new Date(latest.endDate) : hostel.planEndDate;
+    hostel.planNotes = latest.notes || '';
+
+    const now = new Date();
+    if (hostel.plan === 'demo') {
+      hostel.planStatus = 'trial';
+    } else if (hostel.planEndDate && new Date(hostel.planEndDate) < now) {
+      hostel.planStatus = 'expired';
+    } else {
+      hostel.planStatus = 'active';
+    }
+  } else {
+    const now = new Date();
+    hostel.plan = 'demo';
+    hostel.planStatus = 'trial';
+    hostel.billingCycle = 'trial';
+    hostel.planPrice = 0;
+    hostel.discountAmount = 0;
+    hostel.extraCharges = 0;
+    hostel.planStartDate = hostel.createdAt || now;
+    hostel.planEndDate = new Date(new Date(hostel.planStartDate).getTime() + 7 * 24 * 60 * 60 * 1000);
+    hostel.planNotes = 'Reset to 7-Day Demo after subscription history record was voided/deleted';
+  }
+
+  hostel.markModified('subscriptionHistory');
+  return true;
+}
+
+/**
+ * 🗑️ Void / Delete an Accidental Subscription History Record for Sales Property and Roll Back Plan
  */
 exports.deleteSalesPropertySubscriptionHistory = async (req, res, next) => {
   try {
@@ -1089,14 +1174,19 @@ exports.deleteSalesPropertySubscriptionHistory = async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'Not authorized to manage this property' });
     }
 
-    hostel.subscriptionHistory = (hostel.subscriptionHistory || []).filter(
-      item => item._id && item._id.toString() !== historyId
-    );
+    const success = rollbackSalesPropertySubscriptionHistory(hostel, historyId);
+    if (!success) {
+      return res.status(404).json({
+        success: false,
+        message: 'Subscription history record not found or already deleted'
+      });
+    }
+
     await hostel.save();
 
     res.status(200).json({
       success: true,
-      message: 'Subscription transaction record voided / deleted successfully',
+      message: `✅ Subscription transaction record voided / deleted successfully. Property "${hostel.name}" plan rolled back and portfolio revenue recalculated.`,
       data: hostel
     });
   } catch (err) {
@@ -1213,9 +1303,12 @@ exports.getSalesSubscriptionTransactions = async (req, res, next) => {
       if (history.length > 0) {
         history.forEach((tx, idx) => {
           transactions.push({
-            _id: tx._id || `${h._id}-tx-${idx}`,
+            _id: tx._id ? tx._id.toString() : `${h._id}-tx-${idx}`,
+            hostelId: h._id,
             hotelId: h._id,
+            hostelName: h.name,
             hotelName: h.name,
+            city: h.city || '',
             hotelCity: h.city || '',
             ownerName: h.owner?.name || 'N/A',
             ownerPhone: h.owner?.phone || h.contactNumber || '',
@@ -1239,8 +1332,11 @@ exports.getSalesSubscriptionTransactions = async (req, res, next) => {
       } else if (h.planPrice > 0 && h.plan !== 'demo') {
         transactions.push({
           _id: `legacy-${h._id}`,
+          hostelId: h._id,
           hotelId: h._id,
+          hostelName: h.name,
           hotelName: h.name,
+          city: h.city || '',
           hotelCity: h.city || '',
           ownerName: h.owner?.name || 'N/A',
           ownerPhone: h.owner?.phone || h.contactNumber || '',

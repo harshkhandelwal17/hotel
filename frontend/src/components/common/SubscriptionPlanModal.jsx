@@ -148,7 +148,7 @@ export default function SubscriptionPlanModal({
       setLocalHistory(Array.isArray(hotel.subscriptionHistory) ? [...hotel.subscriptionHistory] : []);
       setActiveTab('renew');
     }
-  }, [hotel?._id]);
+  }, [hotel?._id, hotel?.plan, hotel?.planPrice, hotel?.planStatus, hotel?.subscriptionHistory?.length]);
 
   // Lock body scroll
   useEffect(() => {
@@ -273,7 +273,7 @@ export default function SubscriptionPlanModal({
   // DELETE / VOID MISTAKEN TRANSACTION IN HISTORY
   const handleDeleteHistory = async (historyId) => {
     if (!historyId) return;
-    if (!window.confirm('⚠️ Are you sure you want to delete / void this mistaken transaction record?\n\nThis will remove it from history and recalculate total revenue.')) {
+    if (!window.confirm('⚠️ Are you sure you want to delete / void this subscription transaction?\n\nThis will remove the transaction, roll back the hotel plan, and recalculate total revenue.')) {
       return;
     }
 
@@ -284,11 +284,28 @@ export default function SubscriptionPlanModal({
         ? `${API}/api/sales/properties/${hotel._id}/subscription-history/${historyId}`
         : `${API}/api/superadmin/hostels/${hotel._id}/subscription-history/${historyId}`;
 
-      await axios.delete(endpoint);
-      setLocalHistory(prev => prev.filter(item => item._id && item._id.toString() !== historyId.toString()));
-      alert('✅ Transaction record deleted / voided successfully. Revenue has been recalculated.');
+      const res = await axios.delete(endpoint);
+      const updatedHostel = res.data?.data;
+      if (updatedHostel) {
+        setLocalHistory(Array.isArray(updatedHostel.subscriptionHistory) ? [...updatedHostel.subscriptionHistory] : []);
+        setRenewalAmount(updatedHostel.planPrice !== undefined ? updatedHostel.planPrice : 1000);
+        setNewPlanTier(updatedHostel.plan === 'demo' ? 'monthly' : (updatedHostel.plan || 'monthly'));
+        setEditForm({
+          plan: updatedHostel.plan || 'monthly',
+          planStatus: updatedHostel.planStatus || 'active',
+          planStartDate: updatedHostel.planStartDate ? new Date(updatedHostel.planStartDate).toISOString().split('T')[0] : now.toISOString().split('T')[0],
+          planEndDate: updatedHostel.planEndDate ? new Date(updatedHostel.planEndDate).toISOString().split('T')[0] : now.toISOString().split('T')[0],
+          planPrice: updatedHostel.planPrice || 0,
+          maxRooms: updatedHostel.maxRooms || 20,
+          billingCycle: updatedHostel.billingCycle || 'monthly',
+          planNotes: updatedHostel.planNotes || ''
+        });
+      } else {
+        setLocalHistory(prev => prev.filter(item => item._id && item._id.toString() !== historyId.toString()));
+      }
+      alert('✅ Transaction record deleted / voided successfully. Plan state and revenue have been rolled back.');
       if (onSavePlan) {
-        onSavePlan({ _action: 'refresh_only' });
+        onSavePlan({ _action: 'refresh_only', updatedHostel });
       }
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to delete transaction record');
@@ -302,23 +319,27 @@ export default function SubscriptionPlanModal({
     if (localHistory && localHistory.length > 0) {
       return [...localHistory].reverse();
     }
-    return [
-      {
-        _id: 'init-1',
-        plan: hotel.plan || 'demo',
-        billingCycle: hotel.billingCycle || 'trial',
-        finalAmount: hotel.planPrice || 0,
-        paymentMethod: hotel.plan === 'demo' ? 'Free Trial' : 'Initial Provision',
-        paymentReference: 'Onboarding System',
-        startDate: hotel.planStartDate || hotel.createdAt,
-        endDate: hotel.planEndDate,
-        durationDays: 30,
-        actionType: 'initial',
-        notes: hotel.planNotes || 'Initial hotel creation',
-        recordedByName: hotel.onboardedBy?.name || 'Super Admin',
-        createdAt: hotel.createdAt || now
-      }
-    ];
+    // Only synthesize initial record if hotel actually has a paid plan > 0 and is not demo
+    if (hotel.planPrice > 0 && hotel.plan !== 'demo') {
+      return [
+        {
+          _id: `${hotel._id}-initial`,
+          plan: hotel.plan || 'monthly',
+          billingCycle: hotel.billingCycle || 'monthly',
+          finalAmount: hotel.planPrice || 0,
+          paymentMethod: 'Initial Provision',
+          paymentReference: 'Onboarding System',
+          startDate: hotel.planStartDate || hotel.createdAt,
+          endDate: hotel.planEndDate,
+          durationDays: 30,
+          actionType: 'initial',
+          notes: hotel.planNotes || 'Initial hotel onboarding plan',
+          recordedByName: hotel.onboardedBy?.name || 'Super Admin',
+          createdAt: hotel.planStartDate || hotel.createdAt || now
+        }
+      ];
+    }
+    return [];
   }, [localHistory, hotel]);
 
   const totalCollectedFromHotel = useMemo(() => {
@@ -1031,79 +1052,87 @@ export default function SubscriptionPlanModal({
               </div>
             </div>
 
-            <div className="space-y-2.5">
-              {historyList.map((entry, idx) => {
-                const sDate = entry.startDate ? new Date(entry.startDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'N/A';
-                const eDate = entry.endDate ? new Date(entry.endDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'N/A';
-                const cDate = entry.createdAt ? new Date(entry.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'N/A';
-                const isRealMongoId = entry._id && !entry._id.toString().startsWith('init-') && !entry._id.toString().startsWith('legacy-');
+            {historyList.length === 0 ? (
+              <div className="text-center py-12 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                <Receipt size={32} className="mx-auto mb-2 text-slate-300" />
+                <p className="font-bold text-slate-700 text-xs">No billing transactions recorded</p>
+                <p className="text-[11px] text-slate-400 mt-0.5">Property is currently on Free Demo / Trial (₹0)</p>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {historyList.map((entry, idx) => {
+                  const sDate = entry.startDate ? new Date(entry.startDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'N/A';
+                  const eDate = entry.endDate ? new Date(entry.endDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'N/A';
+                  const cDate = entry.createdAt ? new Date(entry.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'N/A';
+                  const canDelete = Boolean(entry._id);
 
-                return (
-                  <div key={entry._id || idx} className="p-3.5 bg-slate-50 border border-slate-200/90 rounded-2xl hover:border-slate-300 transition-all space-y-2">
-                    <div className="flex items-start justify-between gap-2 flex-wrap">
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md ${
-                            entry.plan === 'demo'
-                              ? 'bg-amber-100 text-amber-800'
-                              : entry.plan === 'yearly' || entry.plan === 'annual'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-indigo-100 text-indigo-800'
-                          }`}>
-                            {entry.plan === 'demo' ? '7-Day Free Trial' : entry.plan === 'yearly' || entry.plan === 'annual' ? 'Annual Plan' : 'Monthly Plan'}
-                          </span>
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 bg-white border border-slate-200 px-1.5 py-0.2 rounded">
-                            {entry.actionType === 'adjustment' ? 'Configuration Fix' : entry.actionType || 'Renewal'}
-                          </span>
+                  return (
+                    <div key={entry._id || idx} className="p-3.5 bg-slate-50 border border-slate-200/90 rounded-2xl hover:border-slate-300 transition-all space-y-2">
+                      <div className="flex items-start justify-between gap-2 flex-wrap">
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md ${
+                              entry.plan === 'demo'
+                                ? 'bg-amber-100 text-amber-800'
+                                : entry.plan === 'yearly' || entry.plan === 'annual'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-indigo-100 text-indigo-800'
+                            }`}>
+                              {entry.plan === 'demo' ? '7-Day Free Trial' : entry.plan === 'yearly' || entry.plan === 'annual' ? 'Annual Plan' : 'Monthly Plan'}
+                            </span>
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 bg-white border border-slate-200 px-1.5 py-0.2 rounded">
+                              {entry.actionType === 'adjustment' ? 'Configuration Fix' : entry.actionType || 'Renewal'}
+                            </span>
+                          </div>
+                          <p className="text-xs font-bold text-slate-900 mt-1">
+                            📅 {sDate} ➔ {eDate} <span className="text-slate-400 font-normal">({entry.durationDays || 30} days)</span>
+                          </p>
                         </div>
-                        <p className="text-xs font-bold text-slate-900 mt-1">
-                          📅 {sDate} ➔ {eDate} <span className="text-slate-400 font-normal">({entry.durationDays || 30} days)</span>
-                        </p>
+
+                        <div className="text-right">
+                          <div className="text-sm font-black text-emerald-700 font-mono">
+                            ₹{(entry.finalAmount !== undefined ? entry.finalAmount : (entry.planPrice || 0)).toLocaleString('en-IN')}
+                          </div>
+                          <div className="text-[10px] font-bold text-slate-500 flex items-center justify-end gap-1">
+                            <CreditCard size={11} />
+                            <span>{entry.paymentMethod || 'UPI'}</span>
+                          </div>
+                        </div>
                       </div>
 
-                      <div className="text-right">
-                        <div className="text-sm font-black text-emerald-700 font-mono">
-                          ₹{(entry.finalAmount !== undefined ? entry.finalAmount : (entry.planPrice || 0)).toLocaleString('en-IN')}
+                      <div className="pt-2 border-t border-slate-200/60 flex items-center justify-between text-[11px] text-slate-500 gap-2 flex-wrap">
+                        <div>
+                          {entry.paymentReference && (
+                            <span className="font-mono text-slate-700 font-medium">Ref: {entry.paymentReference} • </span>
+                          )}
+                          <span>Recorded by <strong className="text-slate-800">{entry.recordedByName || 'Staff'}</strong> on {cDate}</span>
                         </div>
-                        <div className="text-[10px] font-bold text-slate-500 flex items-center justify-end gap-1">
-                          <CreditCard size={11} />
-                          <span>{entry.paymentMethod || 'UPI'}</span>
+
+                        <div className="flex items-center gap-2">
+                          {entry.notes && (
+                            <span className="text-[10px] text-slate-600 italic bg-white px-2 py-0.5 rounded border border-slate-200/80">
+                              "{entry.notes}"
+                            </span>
+                          )}
+
+                          {canDelete && (
+                            <button
+                              type="button"
+                              disabled={deletingHistoryId === entry._id}
+                              onClick={() => handleDeleteHistory(entry._id)}
+                              className="p-1 text-rose-500 hover:text-white hover:bg-rose-600 rounded-md transition-colors cursor-pointer border border-rose-200"
+                              title="Void / Delete entry from ledger"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
-
-                    <div className="pt-2 border-t border-slate-200/60 flex items-center justify-between text-[11px] text-slate-500 gap-2 flex-wrap">
-                      <div>
-                        {entry.paymentReference && (
-                          <span className="font-mono text-slate-700 font-medium">Ref: {entry.paymentReference} • </span>
-                        )}
-                        <span>Recorded by <strong className="text-slate-800">{entry.recordedByName || 'Staff'}</strong> on {cDate}</span>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        {entry.notes && (
-                          <span className="text-[10px] text-slate-600 italic bg-white px-2 py-0.5 rounded border border-slate-200/80">
-                            "{entry.notes}"
-                          </span>
-                        )}
-
-                        {isRealMongoId && (
-                          <button
-                            type="button"
-                            disabled={deletingHistoryId === entry._id}
-                            onClick={() => handleDeleteHistory(entry._id)}
-                            className="p-1 text-rose-500 hover:text-white hover:bg-rose-600 rounded-md transition-colors cursor-pointer border border-rose-200"
-                            title="Void / Delete mistaken entry from ledger"
-                          >
-                            <Trash2 size={12} />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 

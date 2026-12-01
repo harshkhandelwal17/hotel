@@ -632,7 +632,97 @@ exports.updateHostelPlan = async (req, res, next) => {
 };
 
 /**
- * 🗑️ Void / Delete an Accidental Subscription History Transaction Record
+ * 🔄 Helper to void/delete a subscription history record from a hostel
+ * and roll back active plan fields (plan, price, dates, status) logically.
+ */
+function rollbackHostelSubscriptionHistory(hostel, historyId) {
+  let history = Array.isArray(hostel.subscriptionHistory) ? [...hostel.subscriptionHistory] : [];
+  const hIdStr = String(historyId).trim();
+
+  let deletedIndex = -1;
+
+  // 1. Direct MongoDB _id match
+  deletedIndex = history.findIndex(item => item._id && item._id.toString() === hIdStr);
+
+  // 2. Synthetic legacy / initial ID matching
+  if (deletedIndex === -1) {
+    if (hIdStr.includes('initial') || hIdStr.includes('legacy') || hIdStr === 'init-1') {
+      // Find initial entry if present
+      deletedIndex = history.findIndex(item => item.actionType === 'initial');
+      if (deletedIndex === -1 && history.length > 0) {
+        deletedIndex = 0; // Earliest entry
+      }
+    } else {
+      // Check index suffix like -tx-2 or -2
+      const match = hIdStr.match(/(?:-tx-|-)(\d+)$/);
+      if (match && match[1] !== undefined) {
+        const idx = parseInt(match[1], 10);
+        if (idx >= 0 && idx < history.length) {
+          deletedIndex = idx;
+        }
+      }
+    }
+  }
+
+  if (deletedIndex !== -1) {
+    history.splice(deletedIndex, 1);
+    hostel.subscriptionHistory = history;
+  } else {
+    // If not in history array, but the ID represents an initial or legacy plan
+    if (hIdStr.includes('initial') || hIdStr.includes('legacy') || hIdStr === 'init-1') {
+      hostel.subscriptionHistory = [];
+    } else {
+      return false; // Not found
+    }
+  }
+
+  // 3. Roll back active plan based on remaining records in history
+  if (hostel.subscriptionHistory && hostel.subscriptionHistory.length > 0) {
+    // Sort chronologically by createdAt / startDate to find the latest valid active subscription
+    const sorted = [...hostel.subscriptionHistory].sort((a, b) => {
+      const timeA = new Date(a.createdAt || a.startDate || 0).getTime();
+      const timeB = new Date(b.createdAt || b.startDate || 0).getTime();
+      return timeA - timeB;
+    });
+    const latest = sorted[sorted.length - 1];
+
+    hostel.plan = latest.plan || 'monthly';
+    hostel.billingCycle = latest.billingCycle || 'monthly';
+    hostel.planPrice = Number(latest.planPrice !== undefined ? latest.planPrice : latest.finalAmount) || 0;
+    hostel.discountAmount = Number(latest.discountAmount) || 0;
+    hostel.extraCharges = Number(latest.extraCharges) || 0;
+    hostel.planStartDate = latest.startDate ? new Date(latest.startDate) : (hostel.planStartDate || new Date());
+    hostel.planEndDate = latest.endDate ? new Date(latest.endDate) : hostel.planEndDate;
+    hostel.planNotes = latest.notes || '';
+
+    const now = new Date();
+    if (hostel.plan === 'demo') {
+      hostel.planStatus = 'trial';
+    } else if (hostel.planEndDate && new Date(hostel.planEndDate) < now) {
+      hostel.planStatus = 'expired';
+    } else {
+      hostel.planStatus = 'active';
+    }
+  } else {
+    // 🆓 No remaining subscription records -> reset to Free Demo / Trial with ₹0 planPrice
+    const now = new Date();
+    hostel.plan = 'demo';
+    hostel.planStatus = 'trial';
+    hostel.billingCycle = 'trial';
+    hostel.planPrice = 0;
+    hostel.discountAmount = 0;
+    hostel.extraCharges = 0;
+    hostel.planStartDate = hostel.createdAt || now;
+    hostel.planEndDate = new Date(new Date(hostel.planStartDate).getTime() + 7 * 24 * 60 * 60 * 1000);
+    hostel.planNotes = 'Reset to 7-Day Demo after subscription history record was voided/deleted';
+  }
+
+  hostel.markModified('subscriptionHistory');
+  return true;
+}
+
+/**
+ * 🗑️ Void / Delete an Accidental Subscription History Transaction Record and Roll Back Plan
  */
 exports.deleteHostelSubscriptionHistory = async (req, res, next) => {
   try {
@@ -640,14 +730,19 @@ exports.deleteHostelSubscriptionHistory = async (req, res, next) => {
     const hostel = await Hostel.findById(id);
     if (!hostel) return res.status(404).json({ success: false, message: 'Property not found' });
 
-    hostel.subscriptionHistory = (hostel.subscriptionHistory || []).filter(
-      item => item._id && item._id.toString() !== historyId
-    );
+    const success = rollbackHostelSubscriptionHistory(hostel, historyId);
+    if (!success) {
+      return res.status(404).json({
+        success: false,
+        message: 'Subscription history record not found or already deleted'
+      });
+    }
+
     await hostel.save();
 
     res.status(200).json({
       success: true,
-      message: 'Subscription transaction record voided / deleted successfully',
+      message: `✅ Subscription transaction record voided / deleted successfully. Property "${hostel.name}" plan has been rolled back and platform revenue updated.`,
       data: hostel
     });
   } catch (error) {

@@ -41,8 +41,10 @@ const SubscriptionsView = ({
 
   // Void / Delete mistaken transaction directly from the ledger
   const handleDeleteLedgerTransaction = async (tx) => {
-    if (!tx || !tx.hostelId || !tx._id) return;
-    if (!window.confirm(`⚠️ Are you sure you want to void / delete this subscription entry for "${tx.hostelName}"?\nAmount: ₹${(tx.finalAmount || tx.planPrice || 0).toLocaleString('en-IN')}\n\nThis will remove the transaction from the revenue ledger and recalculate total collections.`)) {
+    const targetHostelId = tx?.hostelId || tx?.hotelId;
+    const targetHostelName = tx?.hostelName || tx?.hotelName || 'Property';
+    if (!tx || !targetHostelId || !tx._id) return;
+    if (!window.confirm(`⚠️ Are you sure you want to void / delete this subscription entry for "${targetHostelName}"?\nAmount: ₹${(tx.finalAmount || tx.planPrice || 0).toLocaleString('en-IN')}\n\nThis will remove the transaction from the revenue ledger, roll back the property's plan state, and recalculate total platform collections.`)) {
       return;
     }
 
@@ -50,11 +52,11 @@ const SubscriptionsView = ({
       setDeletingTxId(tx._id);
       const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
       const endpoint = currentUserRole === 'sales'
-        ? `${API}/api/sales/properties/${tx.hostelId}/subscription-history/${tx._id}`
-        : `${API}/api/superadmin/hostels/${tx.hostelId}/subscription-history/${tx._id}`;
+        ? `${API}/api/sales/properties/${targetHostelId}/subscription-history/${tx._id}`
+        : `${API}/api/superadmin/hostels/${targetHostelId}/subscription-history/${tx._id}`;
 
       await axios.delete(endpoint);
-      alert('✅ Transaction record voided / deleted successfully. Ledger has been updated.');
+      alert('✅ Transaction record voided / deleted successfully. Property plan rolled back and ledger updated.');
       if (onRefresh) onRefresh();
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to delete transaction record');
@@ -815,8 +817,10 @@ const SubscriptionsView = ({
                     const txDate = tx.createdAt ? new Date(tx.createdAt) : null;
                     const sDate = tx.startDate ? new Date(tx.startDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'N/A';
                     const eDate = tx.endDate ? new Date(tx.endDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'N/A';
-                    const targetHotel = (allHostels?.length > 0 ? allHostels : hostels).find(h => h._id?.toString() === tx.hostelId?.toString());
-                    const isRealMongoId = tx._id && !tx._id.toString().startsWith('legacy-') && !tx._id.toString().includes('-initial');
+                    const resolvedHostelId = tx.hostelId || tx.hotelId;
+                    const resolvedHostelName = tx.hostelName || tx.hotelName;
+                    const targetHotel = (allHostels?.length > 0 ? allHostels : hostels).find(h => h._id?.toString() === resolvedHostelId?.toString());
+                    const canDelete = Boolean(tx._id && resolvedHostelId);
 
                     return (
                       <tr key={tx._id || idx} className="hover:bg-slate-50/70 transition-colors">
@@ -844,7 +848,7 @@ const SubscriptionsView = ({
                               🏨
                             </div>
                             <div className="min-w-0">
-                              <p className="font-black text-slate-900 text-xs truncate max-w-[180px]">{tx.hostelName}</p>
+                              <p className="font-black text-slate-900 text-xs truncate max-w-[180px]">{resolvedHostelName}</p>
                               <div className="flex items-center gap-1.5 text-[11px] text-slate-500 font-medium">
                                 <span>{tx.ownerName}</span>
                                 {tx.ownerPhone && (
@@ -966,7 +970,7 @@ const SubscriptionsView = ({
                               </button>
                             )}
 
-                            {isRealMongoId && (
+                            {canDelete && (
                               <button
                                 type="button"
                                 disabled={deletingTxId === tx._id}
