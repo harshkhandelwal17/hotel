@@ -5,6 +5,7 @@ const {
   downloadMediaMessage,
   downloadContentFromMessage,
   fetchLatestWaWebVersion,
+  DEFAULT_CONNECTION_CONFIG,
   Browsers,
   makeCacheableSignalKeyStore
 } = require('@whiskeysockets/baileys');
@@ -20,51 +21,101 @@ const { saveMediaBuffer } = require('../utils/mediaStorage');
 const { maintainHostelMediaBuffer } = require('./mediaCleanupService');
 
 // In-memory active sockets, pending QR codes, connecting locks, pairing state, and explicit disconnects
-const sessions = new Map();           // hostelId -> socket
-const qrCodes = new Map();            // hostelId -> base64 qr image string
-const connectingPromises = new Map(); // hostelId -> Promise<result>
-const pairingStates = new Map();      // hostelId -> boolean (true when QR scanned and authenticating)
-const connectionLocks = new Map();    // hostelId -> { inFlight: boolean, startedAt: number }
-const connectionStates = new Map();   // hostelId -> 'connecting' | 'connected' | 'restarting_515' | 'disconnected'
+const sessions = new Map();             // hostelId -> socket
+const qrCodes = new Map();              // hostelId -> base64 qr image string
+const connectingPromises = new Map();   // hostelId -> Promise<result>
+const pairingStates = new Map();        // hostelId -> boolean (true when QR scanned / pairing in progress)
+const connectionLocks = new Map();      // hostelId -> { inFlight: boolean, startedAt: number }
+const connectionStates = new Map();     // hostelId -> 'connecting' | 'connected' | 'restarting_515' | 'disconnected'
+const reconnectTimers = new Map();      // hostelId -> Timeout
+const reconnectAttempts = new Map();    // hostelId -> number
+const replacedHistory = new Map();      // hostelId -> { count: number, firstAt: number }
 const explicitlyDisconnected = new Set(); // hostelId -> explicitly disconnected flag
+
+// Cache WA Web version for 6 hours so reconnects don't stall or flap versions mid-session
+let cachedWaVersion = {
+  version: DEFAULT_CONNECTION_CONFIG?.version || [2, 3000, 1043857760],
+  fetchedAt: 0
+};
+const WA_VERSION_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
 const SESSIONS_DIR = path.join(__dirname, '../../sessions');
 if (!fs.existsSync(SESSIONS_DIR)) {
   fs.mkdirSync(SESSIONS_DIR, { recursive: true });
 }
 
+const getAuthPath = (hostelId) => path.join(SESSIONS_DIR, `hostel_${hostelId}`);
+
+const hasValidCredsFile = (hostelId) => {
+  const credsPath = path.join(getAuthPath(hostelId), 'creds.json');
+  try {
+    return fs.existsSync(credsPath) && fs.statSync(credsPath).size > 50;
+  } catch (_) {
+    return false;
+  }
+};
+
+const clearReconnectTimer = (hostelId) => {
+  const existing = reconnectTimers.get(hostelId);
+  if (existing) {
+    clearTimeout(existing);
+    reconnectTimers.delete(hostelId);
+  }
+};
+
+const isWsConnectingOrOpen = (ws) => {
+  if (!ws) return false;
+  return Boolean(
+    ws.isOpen === true ||
+    ws.isConnecting === true ||
+    ws.readyState === 0 ||
+    ws.readyState === 1 ||
+    ws.socket?.readyState === 0 ||
+    ws.socket?.readyState === 1
+  );
+};
+
 /**
  * Checks whether a Baileys socket is genuinely authenticated and active.
- * CRITICAL RULE: A session can ONLY be connected if sock.user exists and WebSocket is OPEN!
- * An unauthenticated socket is NEVER connected!
+ * Supports both Baileys v7 WebSocketClient getters (ws.isOpen / ws.socket.readyState)
+ * and raw ws readyState.
  */
 const isSocketAlive = (sock) => {
   if (!sock || !sock.user) return false;
   try {
     const ws = sock.ws;
     if (!ws) return false;
-    return ws.isOpen === true || ws.readyState === 1;
+    return Boolean(ws.isOpen === true || ws.readyState === 1 || ws.socket?.readyState === 1);
   } catch (_) {
     return false;
   }
 };
 
 /**
- * Checks whether an unauthenticated socket is currently starting up (created within 45s).
- * Used ONLY to prevent killing sockets while QR or pairing is being prepared.
+ * Checks whether an unauthenticated socket is currently handshaking/waiting for QR or pairing.
+ * Used to avoid killing healthy startup/pairing sockets in Baileys v7.
  */
 const isSocketHandshaking = (sock) => {
-  if (!sock) return false;
-  if (!sock.user && sock._createdAt && (Date.now() - sock._createdAt < 45000)) {
-    try {
-      const ws = sock.ws;
-      if (!ws) return false;
-      return ws.readyState === 0 || ws.readyState === 1 || ws.isOpen === true;
-    } catch (_) {
-      return false;
-    }
+  if (!sock || sock.user) return false;
+  try {
+    if (!isWsConnectingOrOpen(sock.ws)) return false;
+    return !sock._createdAt || (Date.now() - sock._createdAt < 120000);
+  } catch (_) {
+    return false;
   }
-  return false;
+};
+
+const detachAndCloseSocket = (sock) => {
+  if (!sock) return;
+  try {
+    sock.ev?.removeAllListeners('connection.update');
+    sock.ev?.removeAllListeners('messages.upsert');
+    sock.ev?.removeAllListeners('messaging-history.set');
+    sock.ev?.removeAllListeners('creds.update');
+  } catch (_) {}
+  try {
+    sock.end();
+  } catch (_) {}
 };
 
 /**
@@ -315,6 +366,69 @@ const processIncomingMessage = async (sock, hostelId, msg, hostel) => {
   }
 };
 
+const hasSavedRegisteredSession = (hostelId) => {
+  const credsPath = path.join(getAuthPath(hostelId), 'creds.json');
+  try {
+    if (!fs.existsSync(credsPath) || fs.statSync(credsPath).size <= 50) return false;
+    const creds = JSON.parse(fs.readFileSync(credsPath, 'utf8'));
+    return Boolean(creds?.registered || creds?.me?.id);
+  } catch (_) {
+    return false;
+  }
+};
+
+const getWaWebVersion = async () => {
+  const fallback = DEFAULT_CONNECTION_CONFIG?.version || [2, 3000, 1043857760];
+  if (cachedWaVersion.fetchedAt && (Date.now() - cachedWaVersion.fetchedAt < WA_VERSION_CACHE_TTL_MS)) {
+    return cachedWaVersion.version;
+  }
+  try {
+    const waVersion = await Promise.race([
+      fetchLatestWaWebVersion(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000))
+    ]);
+    if (waVersion?.version) {
+      cachedWaVersion = { version: waVersion.version, fetchedAt: Date.now() };
+      console.log(`[WhatsApp] Cached WhatsApp Web version: ${waVersion.version.join('.')}`);
+      return waVersion.version;
+    }
+  } catch (_) {
+    // Keep stable fallback version on timeout
+  }
+  cachedWaVersion = { version: fallback, fetchedAt: Date.now() };
+  return fallback;
+};
+
+const scheduleReconnect = (hostelId, delayMs, { is515 = false } = {}) => {
+  clearReconnectTimer(hostelId);
+  const timer = setTimeout(async () => {
+    reconnectTimers.delete(hostelId);
+    if (explicitlyDisconnected.has(hostelId)) return;
+    if (connectingPromises.has(hostelId)) return;
+
+    const existingSock = sessions.get(hostelId);
+    if (existingSock && (isSocketAlive(existingSock) || isSocketHandshaking(existingSock))) {
+      return;
+    }
+
+    if (!is515 && !hasSavedRegisteredSession(hostelId)) {
+      return;
+    }
+
+    try {
+      connectionLocks.delete(hostelId);
+      await startHostelWhatsApp(hostelId, { isReconnect: true });
+    } catch (err) {
+      console.warn(`[WhatsApp] Reconnect attempt failed for Hostel ${hostelId}:`, err.message);
+    } finally {
+      if (is515 && connectionStates.get(hostelId) === 'restarting_515' && !reconnectTimers.has(hostelId)) {
+        connectionStates.delete(hostelId);
+      }
+    }
+  }, delayMs);
+  reconnectTimers.set(hostelId, timer);
+};
+
 /**
  * Initialize or get WhatsApp session for a specific hostel
  */
@@ -324,17 +438,22 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
   }
 
   const isPairingRequest = Boolean(options.isPairingRequest);
+  const isReconnect = Boolean(options.isReconnect);
   const forceReset = Boolean(options.forceReset);
 
   if (forceReset) {
     console.log(`[WhatsApp] Force reset requested for Hostel ${hostelId}. Clearing previous locks and sockets...`);
+    clearReconnectTimer(hostelId);
     connectingPromises.delete(hostelId);
     connectionLocks.delete(hostelId);
+    connectionStates.delete(hostelId);
+    reconnectAttempts.delete(hostelId);
+    replacedHistory.delete(hostelId);
     qrCodes.delete(hostelId);
     pairingStates.delete(hostelId);
     const oldSock = sessions.get(hostelId);
-    if (oldSock && !oldSock.user) {
-      try { oldSock.end(); } catch (_) {}
+    if (oldSock && !isSocketAlive(oldSock)) {
+      detachAndCloseSocket(oldSock);
       sessions.delete(hostelId);
     }
   }
@@ -360,8 +479,15 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
   connectionLocks.set(hostelId, { inFlight: true, startedAt: Date.now() });
 
   explicitlyDisconnected.delete(hostelId);
+  if (!isReconnect) {
+    // Manual connect/pair resets 440/backoff counters
+    clearReconnectTimer(hostelId);
+    reconnectAttempts.delete(hostelId);
+    replacedHistory.delete(hostelId);
+  }
 
-  const connectPromise = (async () => {
+  let connectPromise;
+  connectPromise = (async () => {
     try {
       // Ensure WhatsApp Sync is enabled by Super Admin for this property
       const hostel = await Hostel.findById(hostelId);
@@ -370,7 +496,7 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
         throw new Error('WhatsApp Sync module is disabled for this property. Please contact Super Admin to activate it.');
       }
 
-      // If already connected, return existing active status
+      // If already connected or actively handshaking, reuse existing socket instead of spawning duplicate
       if (sessions.has(hostelId)) {
         const existingSock = sessions.get(hostelId);
         if (existingSock?.user && isSocketAlive(existingSock)) {
@@ -381,17 +507,7 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
             pairing: false
           };
         }
-        // If socket was created within last 45s, it is actively handshaking - return connecting
-        if (isSocketHandshaking(existingSock)) {
-          return {
-            status: 'connecting',
-            phone: '',
-            qr: qrCodes.get(hostelId) || null,
-            pairing: !!pairingStates.get(hostelId)
-          };
-        }
-        // If socket is currently active and waiting for QR or in pairing handshake, DO NOT KILL IT!
-        if (qrCodes.has(hostelId) || pairingStates.get(hostelId)) {
+        if (isSocketHandshaking(existingSock) || qrCodes.has(hostelId) || pairingStates.get(hostelId)) {
           return {
             status: 'connecting',
             phone: hostel.whatsappPhone || '',
@@ -399,13 +515,15 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
             pairing: !!pairingStates.get(hostelId)
           };
         }
-        // Clean dead socket only if disconnected
-        try { existingSock.end(); } catch (_) {}
-        sessions.delete(hostelId);
+        // Detach and clean dead socket BEFORE creating replacement socket
+        detachAndCloseSocket(existingSock);
+        if (sessions.get(hostelId) === existingSock) {
+          sessions.delete(hostelId);
+        }
       }
 
-      const authPath = path.join(SESSIONS_DIR, `hostel_${hostelId}`);
-      
+      const authPath = getAuthPath(hostelId);
+
       // Guard against corrupted or 0-byte creds.json with multi-attempt verification
       const credsPath = path.join(authPath, 'creds.json');
       if (fs.existsSync(credsPath)) {
@@ -430,19 +548,7 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
       }
 
       const { state, saveCreds } = await useMultiFileAuthState(authPath);
-      let version = [2, 3000, 1049994111];
-      try {
-        const waVersion = await Promise.race([
-          fetchLatestWaWebVersion(),
-          new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000))
-        ]);
-        if (waVersion?.version) {
-          version = waVersion.version;
-          console.log(`[WhatsApp] Using latest WhatsApp Web version: ${version.join('.')}`);
-        }
-      } catch (_) {
-        console.log(`[WhatsApp] Using stable WhatsApp Web version: ${version.join('.')}`);
-      }
+      const version = await getWaWebVersion();
       const logger = pino({ level: 'warn' });
 
       console.log(`[WhatsApp] Initializing Baileys socket for Hostel ${hostelId} (v${version.join('.')})...`);
@@ -457,7 +563,7 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
         printQRInTerminal: false,
         browser: Browsers.macOS('Chrome'), // Standard WhatsApp Web companion fingerprint
         syncFullHistory: false,
-        markOnlineOnConnect: true,
+        markOnlineOnConnect: false,
         generateHighQualityLinkPreview: false,
         connectTimeoutMs: 60000,
         defaultQueryTimeoutMs: 60000,
@@ -471,13 +577,21 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
 
       sock._createdAt = Date.now();
       sessions.set(hostelId, sock);
+      connectionStates.set(hostelId, 'connecting');
+
+      const isCurrentSocket = () => sessions.get(hostelId) === sock;
+      let credsSaveChain = Promise.resolve();
 
       sock.ev.on('creds.update', async (update) => {
-        await saveCreds();
+        // Serialize saveCreds calls so concurrent updates never write torn JSON
+        credsSaveChain = credsSaveChain.then(() => saveCreds()).catch(() => {});
+        await credsSaveChain;
+        if (!isCurrentSocket()) return;
+
         // Only mark pairing progress when user identity (update.me) is actually received from phone
         if (update?.me) {
           const phone = update.me.id?.split(':')[0]?.split('@')[0] || '';
-          const isAlreadyConnected = !!(sock.user || sessions.get(hostelId)?.user);
+          const isAlreadyConnected = !!(sock.user || isSocketAlive(sock));
           if (!isAlreadyConnected) {
             console.log(`[WhatsApp] 📲 Handshake credentials received for Hostel ${hostelId} (+${phone}), pairing in progress...`);
             pairingStates.set(hostelId, true);
@@ -496,6 +610,7 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
       });
 
       sock.ev.on('connection.update', async (update) => {
+        if (!isCurrentSocket()) return;
         const { connection, lastDisconnect, qr, isNewLogin } = update;
 
         if (isNewLogin) {
@@ -508,6 +623,7 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
         if (qr && !isPairingRequest) {
           try {
             const qrDataUrl = await QRCode.toDataURL(qr, { margin: 2, scale: 7 });
+            if (!isCurrentSocket()) return;
             qrCodes.set(hostelId, qrDataUrl);
             pairingStates.delete(hostelId);
             await Hostel.findByIdAndUpdate(hostelId, { whatsappStatus: 'connecting' }).catch(() => {});
@@ -520,6 +636,9 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
         if (connection === 'open') {
           const rawUser = sock.user?.id || '';
           const phone = rawUser.split(':')[0].split('@')[0];
+          clearReconnectTimer(hostelId);
+          reconnectAttempts.delete(hostelId);
+          replacedHistory.delete(hostelId);
           qrCodes.delete(hostelId);
           pairingStates.delete(hostelId);
           connectionStates.set(hostelId, 'connected');
@@ -529,27 +648,32 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
             whatsappStatus: 'connected',
             whatsappPhone: phone,
             whatsappLastActive: new Date()
-          });
+          }).catch(() => {});
 
           console.log(`[WhatsApp] ✅ Hostel ${hostelId} successfully connected as +${phone}`);
         }
 
         if (connection === 'close') {
           const statusCode = lastDisconnect?.error?.output?.statusCode;
-          const isLoggedOut = statusCode === DisconnectReason.loggedOut;
-          const isForbidden = statusCode === DisconnectReason.forbidden;
+          const isLoggedOut =
+            statusCode === DisconnectReason.loggedOut ||
+            statusCode === DisconnectReason.forbidden ||
+            statusCode === DisconnectReason.multideviceMismatch;
           const isRestart = statusCode === DisconnectReason.restartRequired; // 515
           const isReplaced = statusCode === DisconnectReason.connectionReplaced; // 440
 
           console.log(`[WhatsApp] Hostel ${hostelId} connection closed. Code: ${statusCode}, Restart: ${isRestart}, LoggedOut: ${isLoggedOut}`);
 
+          // Only remove THIS socket if it is still the active entry (never delete a newer replacement socket!)
+          sessions.delete(hostelId);
+          connectionLocks.delete(hostelId);
+
           // If explicitly disconnected by user, do not attempt to reconnect or restart!
           if (explicitlyDisconnected.has(hostelId)) {
             console.log(`[WhatsApp] Hostel ${hostelId} was explicitly disconnected. Skipping reconnect.`);
-            sessions.delete(hostelId);
+            clearReconnectTimer(hostelId);
             qrCodes.delete(hostelId);
             pairingStates.delete(hostelId);
-            connectionLocks.delete(hostelId);
             connectionStates.set(hostelId, 'disconnected');
             return;
           }
@@ -560,35 +684,24 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
             qrCodes.delete(hostelId);
             pairingStates.set(hostelId, true);
             connectionStates.set(hostelId, 'restarting_515');
-
-            // Strip old socket listeners to prevent duplicate event handling
+            // Wait for any pending creds save before spinning up the next socket
+            await credsSaveChain.catch(() => {});
             try {
               sock.ev.removeAllListeners('connection.update');
-              sock.ev.removeAllListeners('creds.update');
               sock.ev.removeAllListeners('messages.upsert');
+              sock.ev.removeAllListeners('messaging-history.set');
               sock.end();
             } catch (_) {}
-            sessions.delete(hostelId);
-
-            setTimeout(async () => {
-              if (explicitlyDisconnected.has(hostelId)) return;
-              try {
-                connectionLocks.delete(hostelId);
-                await startHostelWhatsApp(hostelId);
-              } catch (err) {
-                console.error(`[WhatsApp] Reconnection after 515 failed:`, err.message);
-              } finally {
-                connectionStates.delete(hostelId);
-              }
-            }, 1200);
+            await Hostel.findByIdAndUpdate(hostelId, { whatsappStatus: 'connecting' }).catch(() => {});
+            scheduleReconnect(hostelId, 1200, { is515: true });
             return;
           }
 
-          sessions.delete(hostelId);
-          connectionLocks.delete(hostelId);
-
-          if (isLoggedOut || isForbidden) {
-            console.log(`[WhatsApp] 🚨 Hostel ${hostelId} was logged out from companion device.`);
+          if (isLoggedOut) {
+            console.log(`[WhatsApp] 🚨 Hostel ${hostelId} was logged out/unlinked from companion device (code: ${statusCode}).`);
+            clearReconnectTimer(hostelId);
+            reconnectAttempts.delete(hostelId);
+            replacedHistory.delete(hostelId);
             qrCodes.delete(hostelId);
             pairingStates.delete(hostelId);
             connectionStates.set(hostelId, 'disconnected');
@@ -600,31 +713,58 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
               whatsappStatus: 'disconnected',
               whatsappPhone: ''
             }).catch(() => {});
-          } else if (isReplaced) {
-            console.log(`[WhatsApp] Hostel ${hostelId} connection replaced by another instance.`);
+            return;
+          }
+
+          if (isReplaced) {
             qrCodes.delete(hostelId);
             pairingStates.delete(hostelId);
+            const now = Date.now();
+            const prev = replacedHistory.get(hostelId);
+            const recentCount = prev && (now - prev.firstAt < 45000) ? prev.count + 1 : 1;
+            replacedHistory.set(hostelId, {
+              count: recentCount,
+              firstAt: recentCount === 1 ? now : prev.firstAt
+            });
+
+            if (recentCount >= 2) {
+              console.warn(`[WhatsApp] ⚠️ Hostel ${hostelId} received repeated 440 Connection Replaced (${recentCount}x). Another server/session holds this WhatsApp login. Stopping auto-reconnect loop.`);
+              clearReconnectTimer(hostelId);
+              connectionStates.set(hostelId, 'disconnected');
+              await Hostel.findByIdAndUpdate(hostelId, { whatsappStatus: 'disconnected' }).catch(() => {});
+              return;
+            }
+
+            console.log(`[WhatsApp] Hostel ${hostelId} connection replaced (440). Retrying once cleanly in 5s...`);
+            connectionStates.set(hostelId, 'connecting');
+            await Hostel.findByIdAndUpdate(hostelId, { whatsappStatus: 'connecting' }).catch(() => {});
+            scheduleReconnect(hostelId, 5000);
+            return;
+          }
+
+          // Transient network/timeout drop: exponential backoff ONLY if session is genuinely registered
+          qrCodes.delete(hostelId);
+          if (hasSavedRegisteredSession(hostelId)) {
+            const nextAttempt = (reconnectAttempts.get(hostelId) || 0) + 1;
+            reconnectAttempts.set(hostelId, nextAttempt);
+            const delayMs = Math.min(2500 * Math.pow(2, nextAttempt - 1), 30000);
+            console.log(`[WhatsApp] Hostel ${hostelId} socket closed (code: ${statusCode}). Auto-reconnecting attempt #${nextAttempt} in ${delayMs}ms...`);
+            connectionStates.set(hostelId, 'connecting');
+            await Hostel.findByIdAndUpdate(hostelId, { whatsappStatus: 'connecting' }).catch(() => {});
+            scheduleReconnect(hostelId, delayMs);
           } else {
-            // Transient network drop or handshake retry: ALWAYS attempt auto-reconnect
-            console.log(`[WhatsApp] Hostel ${hostelId} socket closed (code: ${statusCode}). Auto-reconnecting in 2.5s...`);
-            setTimeout(async () => {
-              if (explicitlyDisconnected.has(hostelId)) return;
-              const hasCreds = fs.existsSync(path.join(authPath, 'creds.json'));
-              if (hasCreds && !sessions.has(hostelId)) {
-                startHostelWhatsApp(hostelId).catch((err) => {
-                  console.warn(`[WhatsApp] Reconnection retry warning:`, err.message);
-                });
-              }
-            }, 2500);
+            // Unlinked QR session timed out cleanly before user scanned
+            pairingStates.delete(hostelId);
+            connectionStates.set(hostelId, 'disconnected');
+            await Hostel.findByIdAndUpdate(hostelId, { whatsappStatus: 'disconnected' }).catch(() => {});
           }
         }
       });
 
       // Listen for incoming messages and capture guest photos concurrently
       sock.ev.on('messages.upsert', async ({ messages, type }) => {
-        if (!messages || messages.length === 0) return;
+        if (!isCurrentSocket() || !messages || messages.length === 0) return;
         console.log(`[WhatsApp] 📥 messages.upsert received ${messages.length} message(s), type: ${type}`);
-        // Concurrently process album / batch photos so none are delayed by slow downloads
         await Promise.allSettled(
           messages.map(msg =>
             processIncomingMessage(sock, hostelId, msg, hostel).catch(err => {
@@ -636,15 +776,14 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
 
       // Listen for recent message history sync on socket reconnection (only recent 2 hours, max 15 items)
       sock.ev.on('messaging-history.set', async ({ messages }) => {
-        if (messages && messages.length > 0) {
-          console.log(`[WhatsApp] 📜 messaging-history.set received ${messages.length} message(s)`);
-          const twoHoursAgo = Math.floor(Date.now() / 1000) - (2 * 60 * 60);
-          const recentMediaMsgs = (messages || [])
-            .filter(m => m.messageTimestamp && m.messageTimestamp >= twoHoursAgo)
-            .slice(-15);
-          for (const msg of recentMediaMsgs) {
-            await processIncomingMessage(sock, hostelId, msg, hostel).catch(() => {});
-          }
+        if (!isCurrentSocket() || !messages || messages.length === 0) return;
+        console.log(`[WhatsApp] 📜 messaging-history.set received ${messages.length} message(s)`);
+        const twoHoursAgo = Math.floor(Date.now() / 1000) - (2 * 60 * 60);
+        const recentMediaMsgs = (messages || [])
+          .filter(m => m.messageTimestamp && m.messageTimestamp >= twoHoursAgo)
+          .slice(-15);
+        for (const msg of recentMediaMsgs) {
+          await processIncomingMessage(sock, hostelId, msg, hostel).catch(() => {});
         }
       });
 
@@ -670,13 +809,15 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
 
       const isAuth = !!(sock.user && isSocketAlive(sock));
       return {
-        status: isAuth ? 'connected' : (qrCodes.has(hostelId) || pairingStates.get(hostelId) || isSocketHandshaking(sock) ? 'connecting' : 'disconnected'),
+        status: isAuth ? 'connected' : (qrCodes.has(hostelId) || pairingStates.get(hostelId) || isSocketHandshaking(sock) || reconnectTimers.has(hostelId) ? 'connecting' : 'disconnected'),
         qr: isAuth ? null : (qrCodes.get(hostelId) || null),
         pairing: !!pairingStates.get(hostelId),
         phone: isAuth ? (sock.user.id.split(':')[0].split('@')[0] || hostel.whatsappPhone || '') : ''
       };
     } finally {
-      connectingPromises.delete(hostelId);
+      if (connectingPromises.get(hostelId) === connectPromise) {
+        connectingPromises.delete(hostelId);
+      }
       connectionLocks.delete(hostelId);
     }
   })();
@@ -696,8 +837,24 @@ const getHostelWhatsAppStatus = async (hostelId) => {
   const hostel = await Hostel.findById(hostelId);
   if (!hostel) return { status: 'disconnected', whatsappSyncEnabled: false, aiOcrEnabled: false, pairing: false };
 
-  // If user explicitly disconnected or marked disconnected in database or sync is disabled:
-  if (hostel.whatsappStatus === 'disconnected' || explicitlyDisconnected.has(hostelId) || !hostel.whatsappSyncEnabled) {
+  let activeSock = sessions.get(hostelId);
+  const hasCreds = hasSavedRegisteredSession(hostelId);
+  const isPairing = !!pairingStates.get(hostelId);
+  const isConnectingState = Boolean(
+    connectionStates.get(hostelId) === 'restarting_515' ||
+    connectingPromises.has(hostelId) ||
+    reconnectTimers.has(hostelId) ||
+    isPairing ||
+    qrCodes.has(hostelId) ||
+    isSocketHandshaking(activeSock)
+  );
+
+  // If user explicitly disconnected or sync is disabled (or DB is disconnected with no active/saved session):
+  if (
+    explicitlyDisconnected.has(hostelId) ||
+    !hostel.whatsappSyncEnabled ||
+    (hostel.whatsappStatus === 'disconnected' && !activeSock && !isConnectingState && !hasCreds)
+  ) {
     return {
       whatsappSyncEnabled: !!hostel.whatsappSyncEnabled,
       aiOcrEnabled: !!hostel.aiOcrEnabled,
@@ -713,8 +870,8 @@ const getHostelWhatsAppStatus = async (hostelId) => {
     };
   }
 
-  // If currently in post-515 restart or active pairing handshake, return connecting safely
-  if (connectionStates.get(hostelId) === 'restarting_515' || pairingStates.get(hostelId)) {
+  // If currently in post-515 restart, scheduled reconnect, or pairing handshake, return connecting without spawning duplicate socket
+  if (connectionStates.get(hostelId) === 'restarting_515' || reconnectTimers.has(hostelId) || isPairing) {
     return {
       whatsappSyncEnabled: !!hostel.whatsappSyncEnabled,
       aiOcrEnabled: !!hostel.aiOcrEnabled,
@@ -724,58 +881,70 @@ const getHostelWhatsAppStatus = async (hostelId) => {
       hostelContact: hostel.contactNumber,
       hostelEmail: hostel.email,
       status: 'connecting',
-      pairing: true,
+      pairing: Boolean(isPairing || connectionStates.get(hostelId) === 'restarting_515'),
       phone: hostel.whatsappPhone || '',
       qr: null
     };
   }
 
-  let activeSock = sessions.get(hostelId);
-  const authPath = path.join(SESSIONS_DIR, `hostel_${hostelId}`);
-  const credsPath = path.join(authPath, 'creds.json');
-  let hasCreds = false;
-  try {
-    hasCreds = fs.existsSync(credsPath) && fs.statSync(credsPath).size > 100;
-  } catch (_) {}
-  const isPairing = !!pairingStates.get(hostelId);
-
-  // Auto-resume socket if saved credentials exist, in-memory socket is not active, and no lock
-  if (!activeSock && hasCreds && hostel.whatsappSyncEnabled && !explicitlyDisconnected.has(hostelId) && !connectionLocks.has(hostelId)) {
+  // Auto-resume socket ONLY when genuinely no socket, registered creds exist, DB didn't mark disconnected, and no in-flight work
+  if (
+    !activeSock &&
+    hasCreds &&
+    hostel.whatsappSyncEnabled &&
+    hostel.whatsappStatus !== 'disconnected' &&
+    !explicitlyDisconnected.has(hostelId) &&
+    !connectionLocks.has(hostelId) &&
+    !connectingPromises.has(hostelId) &&
+    !reconnectTimers.has(hostelId)
+  ) {
     console.log(`[WhatsApp] Auto-resuming saved WhatsApp session for Hostel ${hostelId}...`);
-    try {
-      startHostelWhatsApp(hostelId).catch((err) => {
-        console.warn(`[WhatsApp] Auto-resume warning for Hostel ${hostelId}:`, err.message);
-      });
-      activeSock = sessions.get(hostelId);
-    } catch (err) {
-      console.warn(`[WhatsApp] Auto-resume synchronous warning for Hostel ${hostelId}:`, err.message);
-    }
+    startHostelWhatsApp(hostelId, { isReconnect: true }).catch((err) => {
+      console.warn(`[WhatsApp] Auto-resume warning for Hostel ${hostelId}:`, err.message);
+    });
+    activeSock = sessions.get(hostelId);
   }
 
   // ACCURATE LIVE CHECK: Socket must exist, user identity must exist, and WebSocket must be OPEN
   const isConnected = isSocketAlive(activeSock);
 
-  // If socket is in sessions map but is DEAD/ZOMBIE (websocket closed and NOT newly created within 45s):
-  if (activeSock && !isConnected && !isSocketHandshaking(activeSock)) {
-    console.warn(`[WhatsApp] Dead/Zombie socket detected for Hostel ${hostelId}. Cycling connection...`);
-    try { activeSock.end(); } catch (_) {}
-    sessions.delete(hostelId);
-    if (hasCreds && !explicitlyDisconnected.has(hostelId)) {
-      startHostelWhatsApp(hostelId).catch(() => {});
+  // Only recycle a genuinely dead/closed socket (NEVER during handshaking, QR display, pairing, or active reconnect)
+  const wsIsActuallyDead = activeSock && !isConnected && !isSocketHandshaking(activeSock) &&
+    !qrCodes.has(hostelId) && !pairingStates.get(hostelId) &&
+    !connectingPromises.has(hostelId) && !reconnectTimers.has(hostelId) &&
+    connectionStates.get(hostelId) !== 'restarting_515';
+
+  if (wsIsActuallyDead) {
+    console.warn(`[WhatsApp] Dead/Zombie socket detected for Hostel ${hostelId}. Scheduling clean reconnect...`);
+    detachAndCloseSocket(activeSock);
+    if (sessions.get(hostelId) === activeSock) {
+      sessions.delete(hostelId);
+    }
+    if (hasCreds && hostel.whatsappStatus !== 'disconnected' && !explicitlyDisconnected.has(hostelId)) {
+      scheduleReconnect(hostelId, 1500);
     }
   }
+
+  const stillConnecting = Boolean(
+    isPairing ||
+    isSocketHandshaking(sessions.get(hostelId)) ||
+    qrCodes.has(hostelId) ||
+    connectingPromises.has(hostelId) ||
+    reconnectTimers.has(hostelId) ||
+    connectionStates.get(hostelId) === 'restarting_515'
+  );
 
   let status = 'disconnected';
   if (isConnected) {
     status = 'connected';
-  } else if (isPairing || isSocketHandshaking(activeSock) || qrCodes.has(hostelId) || connectingPromises.has(hostelId)) {
+  } else if (stillConnecting) {
     status = 'connecting';
   }
 
-  // If in database it was marked connected, but live socket is NOT connected, sync DB:
-  if (!isConnected && hostel.whatsappStatus === 'connected') {
+  // Keep DB synced to 'connecting' during transient recovery, never poison to 'disconnected' mid-reconnect
+  if (!isConnected && hostel.whatsappStatus === 'connected' && status === 'connecting') {
     await Hostel.findByIdAndUpdate(hostelId, {
-      whatsappStatus: status
+      whatsappStatus: 'connecting'
     }).catch(() => {});
   }
 
@@ -802,8 +971,11 @@ const disconnectHostelWhatsApp = async (hostelId) => {
     return { status: 'disconnected' };
   }
 
-  // 1. Mark explicitly disconnected so no background reconnection occurs
+  // 1. Mark explicitly disconnected and cancel all timers so no background reconnection occurs
   explicitlyDisconnected.add(hostelId);
+  clearReconnectTimer(hostelId);
+  reconnectAttempts.delete(hostelId);
+  replacedHistory.delete(hostelId);
   connectingPromises.delete(hostelId);
   connectionLocks.delete(hostelId);
   connectionStates.set(hostelId, 'disconnected');
@@ -817,6 +989,7 @@ const disconnectHostelWhatsApp = async (hostelId) => {
       sock.ev.removeAllListeners('connection.update');
       sock.ev.removeAllListeners('creds.update');
       sock.ev.removeAllListeners('messages.upsert');
+      sock.ev.removeAllListeners('messaging-history.set');
     } catch (_) {}
 
     try {
@@ -831,12 +1004,14 @@ const disconnectHostelWhatsApp = async (hostelId) => {
       sock.end();
     } catch (_) {}
 
-    sessions.delete(hostelId);
+    if (sessions.get(hostelId) === sock) {
+      sessions.delete(hostelId);
+    }
   }
   qrCodes.delete(hostelId);
 
   // 3. Delete session directory on disk with retry
-  const authPath = path.join(SESSIONS_DIR, `hostel_${hostelId}`);
+  const authPath = getAuthPath(hostelId);
   for (let i = 0; i < 3; i++) {
     try {
       if (fs.existsSync(authPath)) {
@@ -871,6 +1046,7 @@ const disconnectHostelWhatsApp = async (hostelId) => {
 const requestHostelPairingCode = async (hostelId, phoneNumber) => {
   if (!phoneNumber) throw new Error('Phone number is required');
   explicitlyDisconnected.delete(hostelId);
+  clearReconnectTimer(hostelId);
   const hCheck = await Hostel.findById(hostelId);
   if (!hCheck || !hCheck.whatsappSyncEnabled) {
     throw new Error('WhatsApp Sync module is disabled for this property. Please contact Super Admin to activate it.');
@@ -894,14 +1070,15 @@ const requestHostelPairingCode = async (hostelId, phoneNumber) => {
   qrCodes.delete(hostelId);
   pairingStates.set(hostelId, true);
 
-  const authPath = path.join(SESSIONS_DIR, `hostel_${hostelId}`);
-  const hasSavedCreds = fs.existsSync(path.join(authPath, 'creds.json'));
+  const hasRegisteredCreds = hasSavedRegisteredSession(hostelId);
 
-  // Only reset unauthenticated socket if no saved credentials exist
-  if (existingSock && !existingSock.user && !hasSavedCreds) {
+  // Reset unauthenticated/unregistered socket cleanly for fresh pairing code request
+  if (existingSock && !existingSock.user && !hasRegisteredCreds) {
     console.log(`[WhatsApp] Resetting unauthenticated socket for fresh pairing on Hostel ${hostelId}`);
-    try { existingSock.end(); } catch (_) {}
-    sessions.delete(hostelId);
+    detachAndCloseSocket(existingSock);
+    if (sessions.get(hostelId) === existingSock) {
+      sessions.delete(hostelId);
+    }
   }
 
   // Start or resume socket in pairing mode (skips waiting for QR)
@@ -914,9 +1091,9 @@ const requestHostelPairingCode = async (hostelId, phoneNumber) => {
     return { alreadyConnected: true, phone };
   }
 
-  // Wait for WebSocket connection to open (readyState 1, max 6s)
-  for (let i = 0; i < 30; i++) {
-    if (sock.ws?.isOpen || sock.ws?.readyState === 1) break;
+  // Wait for WebSocket connection to open (max 8s)
+  for (let i = 0; i < 40; i++) {
+    if (sock.ws?.isOpen || sock.ws?.socket?.readyState === 1 || sock.ws?.readyState === 1) break;
     await new Promise((r) => setTimeout(r, 200));
   }
 
@@ -929,7 +1106,7 @@ const requestHostelPairingCode = async (hostelId, phoneNumber) => {
     } catch (err) {
       lastErr = err;
       console.warn(`[WhatsApp] Pairing code attempt ${attempt} warning for ${cleanPhone}:`, err.message);
-      if (attempt < 2) await new Promise((r) => setTimeout(r, 500));
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 600));
     }
   }
 
@@ -946,79 +1123,66 @@ const requestHostelPairingCode = async (hostelId, phoneNumber) => {
 /**
  * Active Background Health Watchdog:
  * Runs periodically to verify Baileys WebSocket sockets are genuinely alive.
- * Reconnects dropped sockets and detects device logouts.
+ * Never interrupts active QR, pairing, or 515 restart handshakes.
  */
 let watchdogHandle = null;
 
 const checkSocketHealthAndHeartbeat = async (hostelId) => {
   if (explicitlyDisconnected.has(hostelId)) return;
+  if (
+    connectingPromises.has(hostelId) ||
+    reconnectTimers.has(hostelId) ||
+    connectionLocks.has(hostelId) ||
+    connectionStates.get(hostelId) === 'restarting_515' ||
+    qrCodes.has(hostelId) ||
+    pairingStates.get(hostelId)
+  ) {
+    return;
+  }
 
-  const authPath = path.join(SESSIONS_DIR, `hostel_${hostelId}`);
-  const credsPath = path.join(authPath, 'creds.json');
-  let hasCreds = false;
-  try {
-    hasCreds = fs.existsSync(credsPath) && fs.statSync(credsPath).size > 50;
-  } catch (_) {}
+  const hostel = await Hostel.findById(hostelId).select('whatsappSyncEnabled whatsappStatus').lean();
+  if (!hostel || !hostel.whatsappSyncEnabled) return;
 
+  const hasCreds = hasSavedRegisteredSession(hostelId);
   const sock = sessions.get(hostelId);
 
-  // If credentials exist but no active socket in memory: auto-resume
+  // If registered credentials exist and session isn't marked disconnected, auto-resume if socket missing
   if (!sock) {
-    if (hasCreds) {
+    if (hasCreds && hostel.whatsappStatus !== 'disconnected') {
       console.log(`[WhatsApp Watchdog] 🔄 Auto-reconnecting saved session for Hostel ${hostelId}...`);
-      startHostelWhatsApp(hostelId).catch((err) => {
+      startHostelWhatsApp(hostelId, { isReconnect: true }).catch((err) => {
         console.warn(`[WhatsApp Watchdog] Auto-resume warning for Hostel ${hostelId}:`, err.message);
       });
     }
     return;
   }
 
-  // If socket is in memory, check if genuinely alive
-  const alive = isSocketAlive(sock);
-  if (!alive) {
-    console.warn(`[WhatsApp Watchdog] ⚠️ Dead/stale socket found for Hostel ${hostelId}. Cycling connection...`);
-    try { sock.end(); } catch (_) {}
-    sessions.delete(hostelId);
-    if (hasCreds) {
-      startHostelWhatsApp(hostelId).catch((err) => {
-        console.warn(`[WhatsApp Watchdog] Reconnection warning for Hostel ${hostelId}:`, err.message);
-      });
-    }
+  // Healthy active socket or actively handshaking socket -> leave untouched
+  if (isSocketAlive(sock) || isSocketHandshaking(sock)) {
     return;
   }
 
-  // Active presence ping to verify connection isn't in a zombie state
-  try {
-    if (sock.sendPresenceUpdate) {
-      await sock.sendPresenceUpdate('available');
-    }
-  } catch (pingErr) {
-    const msg = (pingErr.message || '').toLowerCase();
-    if (msg.includes('logged out') || msg.includes('401') || msg.includes('forbidden') || msg.includes('403')) {
-      console.log(`[WhatsApp Watchdog] 🚨 Session revoked on companion phone for Hostel ${hostelId}. Purging credentials.`);
-      sessions.delete(hostelId);
-      qrCodes.delete(hostelId);
-      pairingStates.delete(hostelId);
-      try { fs.rmSync(authPath, { recursive: true, force: true }); } catch (_) {}
-      await Hostel.findByIdAndUpdate(hostelId, {
-        whatsappStatus: 'disconnected',
-        whatsappPhone: ''
-      }).catch(() => {});
-    }
+  // Dead/zombie socket: detach safely and schedule reconnect if session is still registered
+  console.warn(`[WhatsApp Watchdog] ⚠️ Dead/stale socket found for Hostel ${hostelId}. Recycling connection...`);
+  detachAndCloseSocket(sock);
+  if (sessions.get(hostelId) === sock) {
+    sessions.delete(hostelId);
+  }
+  if (hasCreds && hostel.whatsappStatus !== 'disconnected') {
+    scheduleReconnect(hostelId, 2000);
   }
 };
 
 const startWhatsAppWatchdog = () => {
   if (watchdogHandle) return;
-  // Repeat every 25 seconds
   watchdogHandle = setInterval(async () => {
     try {
-      const activeHostels = await Hostel.find({ whatsappSyncEnabled: true }).select('_id');
+      const activeHostels = await Hostel.find({ whatsappSyncEnabled: true }).select('_id').lean();
       for (const h of activeHostels) {
         await checkSocketHealthAndHeartbeat(h._id.toString()).catch(() => {});
       }
     } catch (_) {}
-  }, 25000);
+  }, 30000);
 };
 
 /**
@@ -1027,22 +1191,16 @@ const startWhatsAppWatchdog = () => {
 const initAllSavedWhatsAppSessions = async () => {
   try {
     const activeHostels = await Hostel.find({
-      whatsappSyncEnabled: true
-    }).select('_id name');
+      whatsappSyncEnabled: true,
+      whatsappStatus: { $ne: 'disconnected' }
+    }).select('_id name').lean();
 
     for (const h of activeHostels) {
-      const authPath = path.join(SESSIONS_DIR, `hostel_${h._id}`);
-      const credsPath = path.join(authPath, 'creds.json');
-      if (fs.existsSync(credsPath)) {
-        try {
-          const stats = fs.statSync(credsPath);
-          if (stats.size > 50) {
-            console.log(`[WhatsApp] 🔌 Boot auto-resuming WhatsApp session for ${h.name} (${h._id})...`);
-            startHostelWhatsApp(h._id.toString()).catch((err) => {
-              console.warn(`[WhatsApp] Failed to boot-resume session for ${h.name}:`, err.message);
-            });
-          }
-        } catch (_) {}
+      if (hasSavedRegisteredSession(h._id.toString())) {
+        console.log(`[WhatsApp] 🔌 Boot auto-resuming WhatsApp session for ${h.name} (${h._id})...`);
+        startHostelWhatsApp(h._id.toString(), { isReconnect: true }).catch((err) => {
+          console.warn(`[WhatsApp] Failed to boot-resume session for ${h.name}:`, err.message);
+        });
       }
     }
 

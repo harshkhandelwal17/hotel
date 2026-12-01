@@ -568,6 +568,8 @@ const CheckIn = () => {
             setWaQr(null);
           } else if (res.data.data.qr) {
             setWaQr(res.data.data.qr);
+          } else if (res.data.data.status === 'disconnected') {
+            setWaQr(null);
           }
         }
       } catch (_) {}
