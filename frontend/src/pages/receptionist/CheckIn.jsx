@@ -112,8 +112,18 @@ const CheckIn = () => {
 
   // WhatsApp Sync State
   const [waSyncEnabled, setWaSyncEnabled] = useState(false);
-  const [waStatus, setWaStatus] = useState(() => apiCache.get(`wa_status_${user?.hostel?._id || user?.hostel || ''}`)?.status || 'disconnected');
-  const [waPhone, setWaPhone] = useState(() => apiCache.get(`wa_status_${user?.hostel?._id || user?.hostel || ''}`)?.phone || '');
+  const [waStatus, setWaStatus] = useState(() => {
+    try {
+      const u = JSON.parse(localStorage.getItem('user') || '{}');
+      return apiCache.get(`wa_status_${u?.hostel?._id || u?.hostel || ''}`)?.status || 'disconnected';
+    } catch { return 'disconnected'; }
+  });
+  const [waPhone, setWaPhone] = useState(() => {
+    try {
+      const u = JSON.parse(localStorage.getItem('user') || '{}');
+      return apiCache.get(`wa_status_${u?.hostel?._id || u?.hostel || ''}`)?.phone || '';
+    } catch { return ''; }
+  });
   const [waQr, setWaQr] = useState(null);
   const [waModalOpen, setWaModalOpen] = useState(false);
   const [waRecentMedia, setWaRecentMedia] = useState([]);
