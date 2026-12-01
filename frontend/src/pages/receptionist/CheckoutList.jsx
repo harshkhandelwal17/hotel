@@ -780,7 +780,7 @@ const CheckoutList = () => {
 
       {/* Floating Success Toast when a checkout finishes - One-click Print Bill & WhatsApp without blocking the UI */}
       {checkoutSuccessToast && (
-        <div className="fixed bottom-6 right-4 sm:right-6 z-[9999] bg-slate-900 text-white p-4 sm:p-5 rounded-2xl shadow-2xl border border-slate-700 max-w-sm sm:max-w-md w-[92%] sm:w-auto animate-in slide-in-from-bottom-5 duration-300">
+        <div className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-[9999] bg-slate-900 text-white p-4 sm:p-5 rounded-2xl shadow-2xl border border-slate-700 max-w-sm sm:max-w-md w-[92%] sm:w-auto animate-in slide-in-from-bottom-5 duration-300">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
@@ -841,7 +841,7 @@ const CheckoutList = () => {
 
       {/* Floating Action Banner when rooms are checked for merge */}
       {selectedStayIdsForMerge.length > 0 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white px-5 py-3 rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-4 animate-in slide-in-from-bottom-3 duration-200 max-w-sm sm:max-w-md w-[92%] sm:w-auto justify-between">
+        <div className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white px-5 py-3 rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-4 animate-in slide-in-from-bottom-3 duration-200 max-w-sm sm:max-w-md w-[92%] sm:w-auto justify-between">
           <div className="flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
             <span className="text-xs font-bold">

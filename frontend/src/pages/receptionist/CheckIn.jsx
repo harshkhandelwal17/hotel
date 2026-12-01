@@ -4124,16 +4124,6 @@ const CheckIn = () => {
                           : 'border-gray-100 focus:border-black text-gray-900'
                       }`}
                     />
-                    {roomSearchQuery && (
-                      <button
-                        type="button"
-                        onClick={() => setRoomSearchQuery('')}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-black cursor-pointer"
-                        title="Clear room search"
-                      >
-                        <X size={14} />
-                      </button>
-                    )}
                   </div>
 
                   {/* NAME */}

@@ -580,6 +580,12 @@ const RoomsView = () => {
                   {isAvailable && (
                     <>
                       <div className="space-y-2">
+                        {Number(room.price24h) > 0 && (
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="text-slate-400 font-bold">{isHindi ? 'किराया (24h):' : 'Tariff (24h):'}</span>
+                            <span className="font-black text-slate-900 text-xs">₹{Number(room.price24h).toLocaleString('en-IN')}</span>
+                          </div>
+                        )}
                         {/* Housekeeping Toggle Pill */}
                         <div className="flex items-center justify-between gap-1 text-[10.5px]">
                           <span className="text-slate-400 font-bold">{isHindi ? 'सफाई स्थिति:' : 'Housekeeping:'}</span>
