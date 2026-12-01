@@ -2273,7 +2273,11 @@ const CheckIn = () => {
 
         <div className="flex items-center gap-3 mt-3">
 
-          <div className="flex-1 flex flex-col gap-1.5">
+          <button
+            type="button"
+            onClick={() => step === 2 && setStep(1)}
+            className={`flex-1 flex flex-col gap-1.5 text-left ${step === 2 ? 'cursor-pointer hover:opacity-80' : 'cursor-default'}`}
+          >
             <div
               className={`h-2 rounded-full transition-all ${
                 step >= 1
@@ -2291,7 +2295,7 @@ const CheckIn = () => {
             >
               {isHindi ? '1. कमरा व स्टे' : '1. Room & Stay'}
             </span>
-          </div>
+          </button>
 
           <div className="flex-1 flex flex-col gap-1.5">
             <div
@@ -2830,7 +2834,7 @@ const CheckIn = () => {
                     <input
                       type="text"
                       placeholder="Search room..."
-                      className="pl-9 pr-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:border-black font-bold text-sm w-full sm:w-56"
+                      className="pl-9 pr-8 py-2 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:border-black font-bold text-sm w-full sm:w-56"
                       value={roomSearchQuery}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -2854,6 +2858,16 @@ const CheckIn = () => {
                         }
                       }}
                     />
+                    {roomSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setRoomSearchQuery('')}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-black cursor-pointer"
+                        title="Clear room search"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -4110,6 +4124,16 @@ const CheckIn = () => {
                           : 'border-gray-100 focus:border-black text-gray-900'
                       }`}
                     />
+                    {roomSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setRoomSearchQuery('')}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-black cursor-pointer"
+                        title="Clear room search"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
                   </div>
 
                   {/* NAME */}
@@ -4135,6 +4159,16 @@ const CheckIn = () => {
                       }
                       className="w-full px-5 py-4 bg-gray-50 border-2 border-gray-100 rounded-2xl focus:border-black focus:ring-0 outline-none font-black text-lg text-gray-900 transition-colors"
                     />
+                    {roomSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setRoomSearchQuery('')}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-black cursor-pointer"
+                        title="Clear room search"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
                   </div>
 
                   {/* ID & DEMOGRAPHICS: ID TYPE, ID NUMBER (WITH VERHOEFF CHECK), GENDER & DOB */}
