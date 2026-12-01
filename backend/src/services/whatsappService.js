@@ -870,6 +870,23 @@ const getHostelWhatsAppStatus = async (hostelId) => {
     };
   }
 
+  // Fast-path: if live socket is already open & authenticated, return connected immediately
+  if (activeSock?.user && isSocketAlive(activeSock) && !explicitlyDisconnected.has(hostelId) && hostel.whatsappSyncEnabled) {
+    return {
+      whatsappSyncEnabled: !!hostel.whatsappSyncEnabled,
+      aiOcrEnabled: !!hostel.aiOcrEnabled,
+      digitalAadhaarEnabled: !!hostel.digitalAadhaarEnabled,
+      hostelName: hostel.name,
+      hostelAddress: hostel.address,
+      hostelContact: hostel.contactNumber,
+      hostelEmail: hostel.email,
+      status: 'connected',
+      pairing: false,
+      phone: activeSock.user.id.split(':')[0].split('@')[0] || hostel.whatsappPhone || '',
+      qr: null
+    };
+  }
+
   // If currently in post-515 restart, scheduled reconnect, or pairing handshake, return connecting without spawning duplicate socket
   if (connectionStates.get(hostelId) === 'restarting_515' || reconnectTimers.has(hostelId) || isPairing) {
     return {
