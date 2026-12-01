@@ -55,11 +55,33 @@ export function loadImage(source) {
         const img = await tryLoad(source);
         return resolve(img);
       } catch (_) {
-        // 2. Fallback to backend image proxy (/api/upload/proxy) for Cloudflare R2 URLs
+        // 2. Fallback to authenticated backend image proxy (/api/upload/proxy) for Cloudflare R2 URLs
         try {
-          const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+          const apiBase = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
           const proxyUrl = `${apiBase}/api/upload/proxy?url=${encodeURIComponent(source)}`;
-          const img = await tryLoad(proxyUrl);
+          const token = localStorage.getItem('token');
+          const proxyRes = await fetch(proxyUrl, {
+            mode: 'cors',
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+            signal: AbortSignal.timeout(8000)
+          });
+          if (!proxyRes.ok) {
+            throw new Error(`Proxy HTTP ${proxyRes.status}`);
+          }
+          const blob = await proxyRes.blob();
+          const objectUrl = URL.createObjectURL(blob);
+          const img = await new Promise((res, rej) => {
+            const image = new Image();
+            image.onload = () => {
+              URL.revokeObjectURL(objectUrl);
+              res(image);
+            };
+            image.onerror = (e) => {
+              URL.revokeObjectURL(objectUrl);
+              rej(e);
+            };
+            image.src = objectUrl;
+          });
           return resolve(img);
         } catch (err2) {
           return reject(new Error('Failed to load image: ' + err2.message));

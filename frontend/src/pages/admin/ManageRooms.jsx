@@ -222,7 +222,7 @@ const ManageRooms = () => {
               </button>
               <button
                 type="button"
-                onClick={openAddModal}
+                onClick={openModal}
                 className="px-4 py-2.5 bg-white border border-gray-200 hover:border-gray-400 text-gray-800 font-bold text-xs rounded-xl transition-all cursor-pointer"
               >
                 + Add Custom Room

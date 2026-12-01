@@ -48,8 +48,19 @@ const getTargetHostelId = async (req) => {
 
   if (!hostelId) return null;
 
-  await assertHostelAccess(req.user, hostelId);
+  await assertHostelAccess(req.user, hostelId, false);
   return hostelId;
+};
+
+const ensureWhatsAppEnabled = async (hostelId, req) => {
+  await assertHostelAccess(req.user, hostelId, true);
+  if (req.user.role === 'superadmin') return;
+  const h = await Hostel.findById(hostelId).select('whatsappSyncEnabled');
+  if (!h || !h.whatsappSyncEnabled) {
+    const err = new Error('WhatsApp Sync module is disabled for this property. Only Super Admin can activate it.');
+    err.statusCode = 403;
+    throw err;
+  }
 };
 
 exports.getStatus = async (req, res, next) => {
@@ -76,6 +87,8 @@ exports.connect = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Hostel context required' });
     }
 
+    await ensureWhatsAppEnabled(hostelId, req);
+
     const forceReset = Boolean(req.body?.forceReset);
     const result = await startHostelWhatsApp(hostelId, { forceReset });
     res.status(200).json({ success: true, data: result });
@@ -93,6 +106,8 @@ exports.requestPairingCode = async (req, res, next) => {
     if (!hostelId) {
       return res.status(400).json({ success: false, message: 'Hostel context required' });
     }
+
+    await ensureWhatsAppEnabled(hostelId, req);
 
     const { phoneNumber } = req.body;
     if (!phoneNumber) {

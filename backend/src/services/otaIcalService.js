@@ -1,3 +1,5 @@
+const crypto = require('crypto');
+
 /**
  * RFC 5545 iCalendar (.ics) Generator & Parser for OTAs
  * Compatible with MakeMyTrip IngoMMT, Booking.com, Agoda, Airbnb, Google Calendar
@@ -39,7 +41,8 @@ function generateIcalFeed(hostel, stays = [], roomCategory = null) {
     // Only include non-cancelled reservations
     if (stay.status === 'Cancelled') return;
 
-    if (roomCategory && stay.room?.category && stay.room.category !== roomCategory) {
+    const roomCategoryVal = stay.room?.roomType || stay.room?.category;
+    if (roomCategory && roomCategoryVal && roomCategoryVal !== roomCategory) {
       return;
     }
 
@@ -74,7 +77,9 @@ function generateIcalFeed(hostel, stays = [], roomCategory = null) {
 function parseIcalFeed(icsString) {
   if (!icsString) return [];
   const events = [];
-  const eventBlocks = icsString.split(/BEGIN:VEVENT/i).slice(1);
+  // Unfold RFC 5545 folded lines (CRLF/LF followed by space or tab)
+  const unfolded = String(icsString).replace(/\r?\n[ \t]/g, '');
+  const eventBlocks = unfolded.split(/BEGIN:VEVENT/i).slice(1);
 
   eventBlocks.forEach(block => {
     const uidMatch = block.match(/UID:(.+)/i);
@@ -96,11 +101,20 @@ function parseIcalFeed(icsString) {
     };
 
     if (startMatch && endMatch) {
+      const startDate = parseIcalDate(startMatch[1]);
+      const endDate = parseIcalDate(endMatch[1]);
+      const summary = summaryMatch ? summaryMatch[1].trim() : 'OTA Booking';
+      const fallbackHash = crypto
+        .createHash('sha1')
+        .update(`${startMatch[1]}|${endMatch[1]}|${summary}`)
+        .digest('hex')
+        .slice(0, 16);
+
       events.push({
-        uid: uidMatch ? uidMatch[1].trim() : `ext-${Date.now()}`,
-        startDate: parseIcalDate(startMatch[1]),
-        endDate: parseIcalDate(endMatch[1]),
-        summary: summaryMatch ? summaryMatch[1].trim() : 'OTA Booking',
+        uid: uidMatch ? uidMatch[1].trim() : `ext-${fallbackHash}`,
+        startDate,
+        endDate,
+        summary,
         description: descMatch ? descMatch[1].trim() : ''
       });
     }

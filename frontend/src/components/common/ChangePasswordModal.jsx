@@ -57,6 +57,11 @@ const ChangePasswordModal = ({ isOpen, onClose, user }) => {
         newPassword
       });
 
+      if (res.data?.token) {
+        localStorage.setItem('token', res.data.token);
+        axios.defaults.headers.common['Authorization'] = `Bearer ${res.data.token}`;
+      }
+
       setSuccess(res.data?.message || (isHindi ? 'पासवर्ड सफलतापूर्वक बदल गया है!' : 'Password changed successfully!'));
       setTimeout(() => {
         onClose();

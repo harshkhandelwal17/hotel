@@ -28,17 +28,16 @@ function cleanText(text) {
 function parseDate(dateStr) {
   if (!dateStr) return null;
   const cleaned = dateStr.replace(/^[a-z]+,?\s*/i, '').trim(); // Remove day name like "Friday, "
-  
-  // Try native parse
-  const d = new Date(cleaned);
-  if (!isNaN(d.getTime())) return d;
 
-  // Try DD/MM/YYYY or DD-MM-YYYY
+  // Try DD/MM/YYYY or DD-MM-YYYY FIRST (Indian date format; prevents JS new Date reading DD/MM as MM/DD)
   const dmyMatch = cleaned.match(/(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/);
   if (dmyMatch) {
-    const [, day, month, year] = dmyMatch;
+    const [, dayStr, monthStr, yearStr] = dmyMatch;
+    const day = parseInt(dayStr, 10);
+    const month = parseInt(monthStr, 10);
+    const year = parseInt(yearStr, 10);
     const parsed = new Date(year, month - 1, day);
-    if (!isNaN(parsed.getTime())) return parsed;
+    if (!isNaN(parsed.getTime()) && month >= 1 && month <= 12) return parsed;
   }
 
   // Try DD MMM YYYY (e.g. 28 Nov 2026 or 28 November 2026)
@@ -54,6 +53,10 @@ function parseDate(dateStr) {
       return new Date(year, mIndex, parseInt(day, 10));
     }
   }
+
+  // Fallback to native parse (handles ISO YYYY-MM-DD etc.)
+  const d = new Date(cleaned);
+  if (!isNaN(d.getTime())) return d;
 
   return null;
 }
@@ -260,7 +263,13 @@ function parseGenericOta(text, subject, channel) {
   // Find amount
   const amtMatch = text.match(/(?:Total|Amount|Price|Paid)[:\s]*(?:INR|Rs\.?|₹)?\s*([0-9,.]+)/i);
   if (amtMatch) result.totalAmount = cleanAmount(amtMatch[1]);
-  result.paidAmount = result.totalAmount;
+  const isPayAtHotel = /pay\s*at\s*hotel|postpaid|unpaid|pay\s*on\s*arrival/i.test(text);
+  if (isPayAtHotel) {
+    result.paymentStatus = 'Pay at Hotel';
+    result.paidAmount = 0;
+  } else {
+    result.paidAmount = result.totalAmount;
+  }
 
   return result;
 }

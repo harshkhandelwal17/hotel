@@ -1,6 +1,7 @@
 const path = require('path');
 const fs = require('fs');
 const Hostel = require('../models/Hostel');
+const { assertSafeExternalUrl } = require('../utils/urlSecurity');
 
 // In-memory cache for instant OCR response (Key: imageUrl + ':' + side)
 const ocrCache = new Map();
@@ -30,21 +31,7 @@ exports.scanIdCard = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Image URL is required for scanning' });
     }
 
-    // 1. Check in-memory cache for instant response (0.01s)
-    cleanExpiredCache();
-    const cacheKey = `${imageUrl}:${side}:${idProofType}`;
-    if (ocrCache.has(cacheKey)) {
-      const cached = ocrCache.get(cacheKey);
-      console.log(`[OCR] ⚡ Served from cache in ${Date.now() - scanStartTime}ms for ${side} ID`);
-      return res.status(200).json({
-        success: true,
-        side,
-        data: cached.data,
-        cached: true
-      });
-    }
-
-    // 2. Resolve Hostel + ownership check
+    // 1. Resolve Hostel + ownership + active subscription check FIRST (before reading cache or image)
     const { assertHostelAccess, userId } = require('../utils/hostelAccess');
     let cleanHostelId = null;
     if (hostelId) {
@@ -70,13 +57,13 @@ exports.scanIdCard = async (req, res, next) => {
 
     if (targetHostelId && req.user.role !== 'superadmin') {
       try {
-        await assertHostelAccess(req.user, targetHostelId);
+        await assertHostelAccess(req.user, targetHostelId, true);
       } catch (accessErr) {
         return res.status(403).json({ success: false, message: accessErr.message });
       }
     }
 
-    // 3. Check if property has AI OCR enabled (Superadmin bypasses)
+    // 2. Check if property has AI OCR enabled (Superadmin bypasses)
     if (req.user.role !== 'superadmin' && targetHostelId) {
       const hostel = await Hostel.findById(targetHostelId);
       if (!hostel) {
@@ -91,6 +78,20 @@ exports.scanIdCard = async (req, res, next) => {
           aiOcrEnabled: false
         });
       }
+    }
+
+    // 3. Check in-memory cache for instant response (only after auth/module checks pass)
+    cleanExpiredCache();
+    const cacheKey = `${imageUrl}:${side}:${idProofType}`;
+    if (ocrCache.has(cacheKey)) {
+      const cached = ocrCache.get(cacheKey);
+      console.log(`[OCR] ⚡ Served from cache in ${Date.now() - scanStartTime}ms for ${side} ID`);
+      return res.status(200).json({
+        success: true,
+        side,
+        data: cached.data,
+        cached: true
+      });
     }
 
     // 4. Verify AI API Keys (Gemini or Groq)
@@ -123,18 +124,22 @@ exports.scanIdCard = async (req, res, next) => {
       // 🚀 SPEED OPTIMIZATION: Check if this file exists on local VPS disk first!
       // All WhatsApp photos and local uploads are written to uploads/ folder.
       // Reading from disk takes 1ms vs downloading from Cloudflare R2 (1000ms+).
-      const filename = path.basename(imageUrl.split('?')[0]);
-      const localPath = path.join(__dirname, '../../uploads', filename);
+      const cleanPath = imageUrl.split('?')[0];
+      const filename = path.basename(cleanPath);
+      const uploadsDir = path.resolve(__dirname, '../../uploads');
+      const localPath = path.resolve(uploadsDir, filename);
+      const isSafeLocal = localPath.startsWith(uploadsDir + path.sep) && /^[a-zA-Z0-9._-]+$/.test(filename);
 
-      if (fs.existsSync(localPath)) {
+      if (isSafeLocal && fs.existsSync(localPath)) {
         const buffer = await fs.promises.readFile(localPath);
         base64Image = buffer.toString('base64');
         mimeType = filename.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
       } else if (imageUrl.startsWith('/uploads/') || imageUrl.startsWith('uploads/')) {
         return res.status(404).json({ success: false, message: 'Local image file not found on server' });
       } else {
-        // Remote fetch with 8s timeout
-        const imgRes = await fetch(imageUrl, { signal: AbortSignal.timeout(8000) });
+        // SSRF protection before fetching remote image URL
+        await assertSafeExternalUrl(imageUrl, { allowHttp: false });
+        const imgRes = await fetch(imageUrl, { signal: AbortSignal.timeout(8000), redirect: 'error' });
         if (!imgRes.ok) {
           return res.status(400).json({ success: false, message: 'Could not fetch uploaded ID image for AI analysis' });
         }
@@ -348,7 +353,7 @@ Return ONLY valid JSON.`;
       return res.status(502).json({
         success: false,
         message: 'AI OCR service busy or quota limit reached. Please fill fields manually or try again in a moment.',
-        details: lastErrorText
+        ...(process.env.NODE_ENV !== 'production' ? { details: lastErrorText } : {})
       });
     }
 

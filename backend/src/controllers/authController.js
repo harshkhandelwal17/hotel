@@ -99,11 +99,15 @@ exports.updatePassword = async (req, res, next) => {
     }
 
     user.password = newPassword;
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
     await user.save();
+
+    const freshToken = generateToken(user);
 
     res.status(200).json({
       success: true,
-      message: 'Your password has been changed successfully!'
+      message: 'Your password has been changed successfully! Other sessions have been logged out.',
+      token: freshToken
     });
   } catch (error) {
     next(error);

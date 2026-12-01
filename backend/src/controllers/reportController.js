@@ -25,22 +25,27 @@ function toAggregationFilter(filter) {
   return aggFilter;
 }
 
+function getISTBounds() {
+  const now = new Date();
+  const utc = now.getTime() + (now.getTimezoneOffset() * 60000);
+  const istNow = new Date(utc + (3600000 * 5.5));
+  const y = istNow.getUTCFullYear();
+  const m = String(istNow.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(istNow.getUTCDate()).padStart(2, '0');
+  const todayStr = `${y}-${m}-${d}`;
+  const today = new Date(`${todayStr}T00:00:00.000+05:30`);
+  const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
+  const weekStart = new Date(today.getTime() - 6 * 24 * 60 * 60 * 1000);
+  const monthStart = new Date(`${y}-${m}-01T00:00:00.000+05:30`);
+  return { today, tomorrow, weekStart, monthStart };
+}
+
 exports.getDashboardStats = async (req, res, next) => {
   try {
     const filter = await getHostelFilter(req.user, req.query.hostel);
     const aggFilter = toAggregationFilter(filter);
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-
-    // Week: last 7 days start
-    const weekStart = new Date(today);
-    weekStart.setDate(weekStart.getDate() - 6);
-
-    // Month: 1st of current month
-    const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
+    const { today, tomorrow, weekStart, monthStart } = getISTBounds();
 
     const [
       activeStays,
@@ -57,8 +62,8 @@ exports.getDashboardStats = async (req, res, next) => {
       Stay.countDocuments({ ...filter, status: { $in: ['Active', 'Checkout Due', 'Overdue'] } }),
       Room.countDocuments({ ...filter, status: { $ne: 'Inactive' } }),
       Room.countDocuments({ ...filter, status: 'Maintenance' }),
-      Stay.countDocuments({ ...filter, checkInDate: { $gte: today, $lt: tomorrow } }),
-      Stay.countDocuments({ ...filter, expectedCheckOutDate: { $gte: today, $lt: tomorrow }, status: { $ne: 'Checked Out' } }),
+      Stay.countDocuments({ ...filter, status: { $ne: 'Cancelled' }, checkInDate: { $gte: today, $lt: tomorrow } }),
+      Stay.countDocuments({ ...filter, expectedCheckOutDate: { $gte: today, $lt: tomorrow }, status: { $nin: ['Checked Out', 'Cancelled'] } }),
       Stay.aggregate([
         { $match: { ...aggFilter, status: { $in: ['Active', 'Checkout Due', 'Overdue'] } } },
         { $project: { pending: { $subtract: [{ $ifNull: ["$totalAmount", 0] }, { $ifNull: ["$paidAmount", 0] }] } } },
@@ -66,7 +71,7 @@ exports.getDashboardStats = async (req, res, next) => {
         { $group: { _id: null, totalPending: { $sum: "$pending" } } }
       ]),
       Payment.aggregate([
-        { $match: { ...aggFilter, paymentDate: { $gte: today, $lt: tomorrow } } },
+        { $match: { ...aggFilter, paymentDate: { $gte: today, $lt: tomorrow }, paymentMethod: { $nin: ['Khata', 'Wallet'] } } },
         { $group: { _id: "$paymentMethod", total: { $sum: "$amount" }, count: { $sum: 1 } } }
       ]),
       Expense.aggregate([
@@ -74,11 +79,11 @@ exports.getDashboardStats = async (req, res, next) => {
         { $group: { _id: "$paymentMethod", total: { $sum: "$amount" }, count: { $sum: 1 } } }
       ]),
       Payment.aggregate([
-        { $match: { ...aggFilter, paymentDate: { $gte: weekStart, $lt: tomorrow } } },
+        { $match: { ...aggFilter, paymentDate: { $gte: weekStart, $lt: tomorrow }, paymentMethod: { $nin: ['Khata', 'Wallet'] } } },
         { $group: { _id: null, total: { $sum: "$amount" } } }
       ]),
       Payment.aggregate([
-        { $match: { ...aggFilter, paymentDate: { $gte: monthStart, $lt: tomorrow } } },
+        { $match: { ...aggFilter, paymentDate: { $gte: monthStart, $lt: tomorrow }, paymentMethod: { $nin: ['Khata', 'Wallet'] } } },
         { $group: { _id: null, total: { $sum: "$amount" } } }
       ])
     ]);
@@ -131,13 +136,13 @@ exports.getDashboardStats = async (req, res, next) => {
     let monthFoodSales = 0;
 
     if (isRestaurantEnabled) {
-      const [todayFoodOrders, weekFoodOrders, monthFoodOrders] = await Promise.all([
+      const [todayFoodOrders, weekDirectFoodOrders, monthDirectFoodOrders, weekAllFoodOrders, monthAllFoodOrders] = await Promise.all([
         RestaurantOrder.aggregate([
           { 
             $match: { 
               ...aggFilter, 
               createdAt: { $gte: today, $lt: tomorrow },
-              paymentStatus: { $ne: 'Cancelled' }
+              paymentStatus: { $in: ['Paid', 'Charged to Room'] }
             } 
           },
           {
@@ -148,12 +153,13 @@ exports.getDashboardStats = async (req, res, next) => {
             }
           }
         ]),
+        // Direct Paid POS only (excludes Room Folio which is already settled via Stay Payment)
         RestaurantOrder.aggregate([
           { 
             $match: { 
               ...aggFilter, 
               createdAt: { $gte: weekStart, $lt: tomorrow },
-              paymentStatus: { $ne: 'Cancelled' }
+              paymentStatus: 'Paid'
             } 
           },
           { $group: { _id: null, total: { $sum: "$totalAmount" } } }
@@ -163,7 +169,28 @@ exports.getDashboardStats = async (req, res, next) => {
             $match: { 
               ...aggFilter, 
               createdAt: { $gte: monthStart, $lt: tomorrow },
-              paymentStatus: { $ne: 'Cancelled' }
+              paymentStatus: 'Paid'
+            } 
+          },
+          { $group: { _id: null, total: { $sum: "$totalAmount" } } }
+        ]),
+        // Total restaurant sales (including Room Folio) for pure Restaurant card metrics
+        RestaurantOrder.aggregate([
+          { 
+            $match: { 
+              ...aggFilter, 
+              createdAt: { $gte: weekStart, $lt: tomorrow },
+              paymentStatus: { $in: ['Paid', 'Charged to Room'] }
+            } 
+          },
+          { $group: { _id: null, total: { $sum: "$totalAmount" } } }
+        ]),
+        RestaurantOrder.aggregate([
+          { 
+            $match: { 
+              ...aggFilter, 
+              createdAt: { $gte: monthStart, $lt: tomorrow },
+              paymentStatus: { $in: ['Paid', 'Charged to Room'] }
             } 
           },
           { $group: { _id: null, total: { $sum: "$totalAmount" } } }
@@ -181,8 +208,10 @@ exports.getDashboardStats = async (req, res, next) => {
         else if (m === 'room folio') todayFoodRoomFolio += amt;
       });
 
-      weekFoodSales = weekFoodOrders?.[0]?.total || 0;
-      monthFoodSales = monthFoodOrders?.[0]?.total || 0;
+      weekFoodSales = weekAllFoodOrders?.[0]?.total || 0;
+      monthFoodSales = monthAllFoodOrders?.[0]?.total || 0;
+      var weekDirectFoodSales = weekDirectFoodOrders?.[0]?.total || 0;
+      var monthDirectFoodSales = monthDirectFoodOrders?.[0]?.total || 0;
     }
 
     // Direct Cash In Drawer = Room Cash + Food Cash (collected in cash at restaurant) - Cash Expenses
@@ -194,9 +223,11 @@ exports.getDashboardStats = async (req, res, next) => {
     const occupiedRooms = activeStays;
     const availableRooms = Math.max(0, totalRooms - occupiedRooms - maintenanceRooms);
 
-    // Total Combined Revenue & Revenue Mix Model
-    const combinedTodaySales = todayTotalCollected + todayFoodSales;
-    const roomPercent = combinedTodaySales > 0 ? Math.round((todayTotalCollected / combinedTodaySales) * 100) : 100;
+    // Non-duplicated Direct Restaurant Sales today (excludes Room Folio so Room + Food aren't double-counted)
+    const todayDirectFoodSales = todayFoodCash + todayFoodUpi + todayFoodCard;
+    const combinedTodaySales = todayTotalCollected + todayDirectFoodSales;
+    const pureRoomCollectedToday = Math.max(0, todayTotalCollected - todayFoodRoomFolio);
+    const roomPercent = combinedTodaySales > 0 ? Math.round((pureRoomCollectedToday / combinedTodaySales) * 100) : 100;
     const restaurantPercent = combinedTodaySales > 0 ? (100 - roomPercent) : 0;
 
     res.status(200).json({
@@ -236,13 +267,13 @@ exports.getDashboardStats = async (req, res, next) => {
         // 📊 3. COMBINED TOTAL REVENUE & CASH DRAWER RECONCILIATION
         todayCashCollected: todayCashCollected + todayFoodCash,
         todayUpiCollected: todayUpiCollected + todayFoodUpi,
-        todayTotalCollected: todayTotalCollected + (todayFoodCash + todayFoodUpi + todayFoodCard),
+        todayTotalCollected: combinedTodaySales,
         todayCashExpense,
         todayUpiExpense,
         todayTotalExpense,
         todayNetCashInDrawer: directCashInDrawer,
-        weekRevenue: weekRevenue + weekFoodSales,
-        monthRevenue: monthRevenue + monthFoodSales,
+        weekRevenue: weekRevenue + (typeof weekDirectFoodSales === 'number' ? weekDirectFoodSales : 0),
+        monthRevenue: monthRevenue + (typeof monthDirectFoodSales === 'number' ? monthDirectFoodSales : 0),
 
         // ⚖️ 4. REVENUE MIX MODEL (Hotel Rooms % vs Restaurant Food %)
         revenueMix: {
@@ -336,19 +367,22 @@ exports.getGstReport = async (req, res, next) => {
       const rateVal = Number(stay.gstRate || (stay.gstApplied ? 12 : 0));
       if (rate && Number(rate) !== rateVal) continue;
 
-      const totalBilled = Number(stay.totalAmount) || 0;
+      // Exclude Restaurant POS food charges from room GST ledger (restaurant POS bills carry their own GST)
+      const foodPosChargesTotal = (stay.charges || [])
+        .filter(c => c.category === 'Food' && typeof c.description === 'string' && c.description.startsWith('Restaurant ('))
+        .reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
+      const totalBilled = Math.max(0, (Number(stay.totalAmount) || 0) - foodPosChargesTotal);
       const taxInclusive = stay.gstType !== 'exclusive';
 
       let taxableAmount = totalBilled;
       let totalGstAmt = Number(stay.taxAmount) || 0;
 
-      if (rateVal > 0) {
-        if (taxInclusive) {
+      if (rateVal > 0 && totalBilled > 0) {
+        if (totalGstAmt > 0 && totalGstAmt < totalBilled) {
+          taxableAmount = Math.round((totalBilled - totalGstAmt) * 100) / 100;
+        } else {
           taxableAmount = Math.round((totalBilled / (1 + rateVal / 100)) * 100) / 100;
           totalGstAmt = Math.round((totalBilled - taxableAmount) * 100) / 100;
-        } else {
-          taxableAmount = totalBilled;
-          totalGstAmt = Math.round((taxableAmount * (rateVal / 100)) * 100) / 100;
         }
       }
 
@@ -540,6 +574,7 @@ exports.getRestaurantReport = async (req, res, next) => {
       .populate('stay', 'room occupants guest checkInDate')
       .populate('billedBy', 'name role')
       .populate('hostel', 'name gstin')
+      .populate('items.menuItem', 'category')
       .sort({ createdAt: -1 });
 
     let totalSales = 0;
@@ -564,7 +599,7 @@ exports.getRestaurantReport = async (req, res, next) => {
       else if (m === 'room folio' || o.paymentStatus === 'Charged to Room') roomFolioSales += amt;
 
       (o.items || []).forEach(it => {
-        const cat = it.category || 'General';
+        const cat = it.category || it.menuItem?.category || 'General';
         categorySales[cat] = (categorySales[cat] || 0) + (it.total || (it.price * it.quantity));
       });
     });

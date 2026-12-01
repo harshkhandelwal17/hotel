@@ -12,7 +12,7 @@ router.route('/')
 
 router.route('/:id')
   .get(getHostel)
-  .put(authorize('admin', 'superadmin'), updateHostel)
+  .put(authorize('receptionist', 'admin', 'superadmin'), updateHostel)
   .delete(authorize('superadmin'), deleteHostel);
 
 module.exports = router;

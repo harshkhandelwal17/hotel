@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useContext } from 'react';
 import axios from 'axios';
+import { navigateSafe } from '../../utils/navigation';
 import { 
   Building, 
   Crown, 
@@ -554,7 +555,12 @@ const SalesDashboard = () => {
         localStorage.setItem('adminGlobalProperty', 'all');
       }
 
-      window.location.href = '/dashboard';
+      if (window.location.protocol === 'file:') {
+        window.location.hash = '#/dashboard';
+        window.location.reload();
+      } else {
+        window.location.href = '/dashboard';
+      }
     } catch (err) {
       alert(err.response?.data?.message || err.message || 'Failed to login as user');
     } finally {
@@ -930,9 +936,9 @@ Please let us know your available time today! 🙏`;
       localStorage.removeItem('superAdminToken');
       localStorage.removeItem('impersonateReturnUrl');
       localStorage.removeItem('user');
-      window.location.href = returnUrl;
+      navigateSafe(returnUrl);
     } else {
-      window.location.href = '/superadmin';
+      navigateSafe('/superadmin');
     }
   };
 
@@ -1049,7 +1055,7 @@ Please let us know your available time today! 🙏`;
                 </div>
                 <button
                   type="button"
-                  onClick={() => logout ? logout() : (localStorage.clear(), window.location.href = '/login')}
+                  onClick={() => logout ? logout() : (localStorage.clear(), navigateSafe('/login'))}
                   className="flex items-center gap-1 px-2.5 py-1.5 text-rose-600 hover:text-white bg-rose-50 hover:bg-rose-600 border border-rose-200 hover:border-rose-600 rounded-xl font-black text-xs transition-all shadow-2xs active:scale-95 cursor-pointer shrink-0"
                   title="Sign out of Sales Portal"
                 >
@@ -1552,37 +1558,37 @@ Please let us know your available time today! 🙏`;
                             <button
                               onClick={() => handleToggleFeature(hotel._id, 'aiOcr')}
                               className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition-all flex items-center gap-1 border shrink-0 ${
-                                hotel.aiOcrEnabled !== false 
+                                hotel.aiOcrEnabled 
                                   ? 'bg-purple-50 text-purple-700 border-purple-200' 
                                   : 'bg-white text-gray-400 border-gray-200'
                               }`}
                             >
                               <span>AI OCR</span>
-                              <span className="text-[10px]">{hotel.aiOcrEnabled !== false ? '✅' : '✕'}</span>
+                              <span className="text-[10px]">{hotel.aiOcrEnabled ? '✅' : '✕'}</span>
                             </button>
 
                             <button
                               onClick={() => handleToggleFeature(hotel._id, 'whatsappSync')}
                               className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition-all flex items-center gap-1 border shrink-0 ${
-                                hotel.whatsappSyncEnabled !== false 
+                                hotel.whatsappSyncEnabled 
                                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
                                   : 'bg-white text-gray-400 border-gray-200'
                               }`}
                             >
                               <span>WhatsApp Bills</span>
-                              <span className="text-[10px]">{hotel.whatsappSyncEnabled !== false ? '✅' : '✕'}</span>
+                              <span className="text-[10px]">{hotel.whatsappSyncEnabled ? '✅' : '✕'}</span>
                             </button>
 
                             <button
                               onClick={() => handleToggleFeature(hotel._id, 'laundry')}
                               className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition-all flex items-center gap-1 border shrink-0 ${
-                                hotel.laundryEnabled !== false 
+                                hotel.laundryEnabled 
                                   ? 'bg-blue-50 text-blue-700 border-blue-200' 
                                   : 'bg-white text-gray-400 border-gray-200'
                               }`}
                             >
                               <span>Laundry Board</span>
-                              <span className="text-[10px]">{hotel.laundryEnabled !== false ? '✅' : '✕'}</span>
+                              <span className="text-[10px]">{hotel.laundryEnabled ? '✅' : '✕'}</span>
                             </button>
 
                             <button
@@ -3707,7 +3713,7 @@ Please let us know your available time today! 🙏`;
 
           <button
             type="button"
-            onClick={() => logout ? logout() : (localStorage.clear(), window.location.href = '/login')}
+            onClick={() => logout ? logout() : (localStorage.clear(), navigateSafe('/login'))}
             className="flex flex-col items-center justify-center w-14 h-full text-rose-600 hover:text-rose-700 transition-colors cursor-pointer"
             title="Logout"
           >

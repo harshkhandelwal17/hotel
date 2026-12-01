@@ -36,11 +36,11 @@ const DEFAULT_MENU_SEEDS = [
   { itemCode: '701', name: 'Gulab Jamun (2 Pcs)', category: 'Desserts', price: 40, isVeg: true }
 ];
 
-// Helper to resolve clean hostel ID
+// Helper to resolve clean hostel ID (never falls back to random hostel for non-superadmin)
 async function resolveHostelId(inputHostel, reqUser) {
-  if (inputHostel && mongoose.Types.ObjectId.isValid(inputHostel)) return inputHostel;
+  if (inputHostel && mongoose.Types.ObjectId.isValid(inputHostel)) return inputHostel.toString();
   if (typeof inputHostel === 'object' && inputHostel?._id) return inputHostel._id.toString();
-  
+
   if (reqUser?.assignedHostel) {
     const h = reqUser.assignedHostel;
     return typeof h === 'object' ? h._id.toString() : h.toString();
@@ -49,8 +49,11 @@ async function resolveHostelId(inputHostel, reqUser) {
     const owned = await Hostel.findOne({ owner: reqUser.id }).select('_id');
     if (owned) return owned._id.toString();
   }
-  const anyH = await Hostel.findOne().select('_id');
-  return anyH ? anyH._id.toString() : null;
+  if (reqUser?.role === 'superadmin') {
+    const anyH = await Hostel.findOne().select('_id');
+    return anyH ? anyH._id.toString() : null;
+  }
+  return null;
 }
 
 // Helper to verify if Super Admin has enabled Restaurant & Food POS for this hostel
@@ -58,6 +61,24 @@ async function checkHostelRestaurantPermission(targetHostelId, reqUser) {
   if (reqUser?.role === 'superadmin') return true;
   const h = await Hostel.findById(targetHostelId).select('restaurantPosEnabled');
   return !!(h && h.restaurantPosEnabled);
+}
+
+// Shared guard: check ownership + (optional) active subscription + POS module toggle
+async function authorizeRestaurantAccess(targetHostelId, reqUser, requireActive = false) {
+  await assertHostelAccess(reqUser, targetHostelId, requireActive);
+  const allowed = await checkHostelRestaurantPermission(targetHostelId, reqUser);
+  if (!allowed) {
+    const err = new Error('Restaurant & POS module is disabled for this property. Only Super Admin can activate it.');
+    err.statusCode = 403;
+    throw err;
+  }
+}
+
+// Helper to convert any Date to YYYY-MM-DD in IST
+function toISTDateStr(d) {
+  const dt = new Date(d || Date.now());
+  const utc = dt.getTime() + (dt.getTimezoneOffset() * 60000);
+  return new Date(utc + (3600000 * 5.5)).toISOString().split('T')[0];
 }
 
 // @desc    Get all menu items (auto-seeds defaults if empty)
@@ -70,13 +91,7 @@ exports.getMenuItems = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Property ID is required' });
     }
 
-    const isAllowed = await checkHostelRestaurantPermission(hostelId, req.user);
-    if (!isAllowed) {
-      return res.status(403).json({
-        success: false,
-        message: 'Restaurant & POS module is disabled for this property. Only Super Admin can activate it.'
-      });
-    }
+    await authorizeRestaurantAccess(hostelId, req.user, false);
 
     let items = await MenuItem.find({ hostel: hostelId }).sort({ category: 1, sortOrder: 1, name: 1 });
 
@@ -160,7 +175,7 @@ exports.updateMenuItem = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Menu item not found' });
     }
 
-    await assertHostelAccess(req.user, item.hostel, true);
+    await authorizeRestaurantAccess(item.hostel, req.user, true);
 
     const { name, itemCode, category, price, isVeg, isAvailable, description, sortOrder } = req.body;
     if (name !== undefined) item.name = name.trim();
@@ -169,10 +184,6 @@ exports.updateMenuItem = async (req, res, next) => {
     if (price !== undefined) item.price = Math.max(0, Number(price) || 0);
     if (isVeg !== undefined) item.isVeg = Boolean(isVeg);
     if (isAvailable !== undefined) item.isAvailable = Boolean(isAvailable);
-    if (description !== undefined) item.description = description.trim();
-    if (sortOrder !== undefined) item.sortOrder = Number(sortOrder) || 0;
-
-    await item.save();
     if (description !== undefined) item.description = description.trim();
     if (sortOrder !== undefined) item.sortOrder = Number(sortOrder) || 0;
 
@@ -194,7 +205,7 @@ exports.deleteMenuItem = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Menu item not found' });
     }
 
-    await assertHostelAccess(req.user, item.hostel, true);
+    await authorizeRestaurantAccess(item.hostel, req.user, true);
     await item.deleteOne();
 
     res.status(200).json({ success: true, message: 'Item deleted successfully' });
@@ -213,13 +224,7 @@ exports.getOrders = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Property ID is required' });
     }
 
-    const isAllowed = await checkHostelRestaurantPermission(hostelId, req.user);
-    if (!isAllowed) {
-      return res.status(403).json({
-        success: false,
-        message: 'Restaurant & POS module is disabled for this property. Only Super Admin can activate it.'
-      });
-    }
+    await authorizeRestaurantAccess(hostelId, req.user, false);
 
     const filter = { hostel: hostelId };
 
@@ -277,23 +282,51 @@ exports.createOrder = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Property ID is required' });
     }
 
-    const isAllowed = await checkHostelRestaurantPermission(hostelId, req.user);
-    if (!isAllowed) {
-      return res.status(403).json({
-        success: false,
-        message: 'Restaurant & POS module is disabled for this property. Only Super Admin can activate it.'
-      });
-    }
-
-    await assertHostelAccess(req.user, hostelId, true);
+    await authorizeRestaurantAccess(hostelId, req.user, true);
 
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ success: false, message: 'At least one item is required in the order' });
     }
 
-    const finalTotal = Math.max(0, Number(totalAmount) || 0);
+    // Validate linked Stay belongs to THIS hostel & is open before charging or associating
+    let validStayDoc = null;
+    if (stayId && mongoose.Types.ObjectId.isValid(stayId)) {
+      validStayDoc = await Stay.findOne({ _id: stayId, hostel: hostelId });
+      if (!validStayDoc) {
+        return res.status(404).json({ success: false, message: 'Target stay not found in this property' });
+      }
+      if (['Checked Out', 'Cancelled'].includes(validStayDoc.status)) {
+        return res.status(400).json({ success: false, message: `Cannot link food order to a ${validStayDoc.status} stay` });
+      }
+    }
+
+    const normalizedItems = items.map(i => {
+      const price = Math.max(0, Number(i.price) || 0);
+      const quantity = Math.max(1, Number(i.quantity) || 1);
+      return {
+        menuItem: i.menuItem || null,
+        name: i.name,
+        price,
+        quantity,
+        total: Math.round(price * quantity * 100) / 100,
+        notes: (i.notes || '').trim()
+      };
+    });
+
+    const computedSubtotal = normalizedItems.reduce((sum, it) => sum + it.total, 0);
+    const cleanDiscount = Math.max(0, Number(discount) || 0);
+    const cleanTaxPercent = Math.max(0, Number(taxPercent) || 0);
+    const taxableAmt = Math.max(0, computedSubtotal - cleanDiscount);
+    const rawTax = cleanTaxPercent > 0
+      ? Math.round((taxableAmt * (cleanTaxPercent / 100)) * 100) / 100
+      : Math.max(0, Number(taxAmount) || 0);
+    const finalTotal = Math.round(taxableAmt + rawTax);
     const pStatus = paymentStatus || (paymentMethod === 'Room Folio' ? 'Charged to Room' : 'Paid');
     const pMethod = paymentMethod || 'Cash';
+
+    if (pStatus === 'Charged to Room' && !validStayDoc) {
+      return res.status(400).json({ success: false, message: 'Valid active room stay is required for Room Folio charge' });
+    }
 
     // Corporate B2B & Tax Calculations
     const isB2B = Boolean(req.body.isB2B);
@@ -302,7 +335,6 @@ exports.createOrder = async (req, res, next) => {
     const billingAddress = (req.body.billingAddress || '').trim();
     const hsnSacCode = (req.body.hsnSacCode || '996331').trim();
 
-    const rawTax = Math.max(0, Number(taxAmount) || 0);
     let cgst = Math.max(0, Number(req.body.cgst) || 0);
     let sgst = Math.max(0, Number(req.body.sgst) || 0);
     let igst = Math.max(0, Number(req.body.igst) || 0);
@@ -324,20 +356,13 @@ exports.createOrder = async (req, res, next) => {
       hostel: hostelId,
       orderType: orderType || 'Room Service',
       tableOrRoom: (tableOrRoom || '').trim(),
-      stay: stayId && mongoose.Types.ObjectId.isValid(stayId) ? stayId : null,
+      stay: validStayDoc ? validStayDoc._id : null,
       guestName: (guestName || (companyName ? companyName : 'Walk-in Guest')).trim(),
       guestPhone: (guestPhone || '').trim(),
-      items: items.map(i => ({
-        menuItem: i.menuItem || null,
-        name: i.name,
-        price: Number(i.price) || 0,
-        quantity: Math.max(1, Number(i.quantity) || 1),
-        total: Math.max(0, Number(i.total) || (Number(i.price) * Number(i.quantity))),
-        notes: (i.notes || '').trim()
-      })),
-      subtotal: Number(subtotal) || finalTotal,
-      discount: Math.max(0, Number(discount) || 0),
-      taxPercent: Math.max(0, Number(taxPercent) || 0),
+      items: normalizedItems,
+      subtotal: computedSubtotal,
+      discount: cleanDiscount,
+      taxPercent: cleanTaxPercent,
       taxAmount: rawTax,
       cgst,
       sgst,
@@ -357,23 +382,21 @@ exports.createOrder = async (req, res, next) => {
     });
 
     // 2. If directly settled and charged to in-house room folio (NOT pending KOT), link into stay.charges & increase totalAmount
-    if (pStatus === 'Charged to Room' && stayId) {
-      const stayDoc = await Stay.findById(stayId);
-      if (stayDoc) {
-        const alreadyCharged = stayDoc.charges.some(c => c.description?.includes(order.orderNumber));
-        if (!alreadyCharged) {
-          const itemSummary = items.map(i => `${i.name} x${i.quantity}`).join(', ');
-          stayDoc.charges.push({
-            description: `Restaurant (${order.orderNumber}): ${itemSummary}`,
-            category: 'Food',
-            quantity: 1,
-            amount: finalTotal,
-            date: new Date(),
-            addedBy: req.user.id
-          });
-          stayDoc.totalAmount = Math.round(((Number(stayDoc.totalAmount) || 0) + finalTotal) * 100) / 100;
-          await stayDoc.save();
-        }
+    if (pStatus === 'Charged to Room' && validStayDoc) {
+      const alreadyCharged = validStayDoc.charges.some(c => c.description?.includes(order.orderNumber));
+      if (!alreadyCharged) {
+        const itemSummary = normalizedItems.map(i => `${i.name} x${i.quantity}`).join(', ');
+        validStayDoc.charges.push({
+          description: `Restaurant (${order.orderNumber}): ${itemSummary}`,
+          category: 'Food',
+          quantity: 1,
+          amount: finalTotal,
+          date: new Date(),
+          addedBy: req.user.id
+        });
+        validStayDoc.additionalCharges = Math.round(((Number(validStayDoc.additionalCharges) || 0) + finalTotal) * 100) / 100;
+        validStayDoc.totalAmount = Math.round(((Number(validStayDoc.totalAmount) || 0) + finalTotal) * 100) / 100;
+        await validStayDoc.save();
       }
     }
 
@@ -433,7 +456,11 @@ exports.settleOrder = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Order not found' });
     }
 
-    await assertHostelAccess(req.user, order.hostel, true);
+    await authorizeRestaurantAccess(order.hostel, req.user, true);
+
+    if (order.paymentStatus === 'Cancelled') {
+      return res.status(400).json({ success: false, message: 'Cannot settle a cancelled order' });
+    }
 
     const {
       paymentMethod,
@@ -450,6 +477,33 @@ exports.settleOrder = async (req, res, next) => {
 
     const pMethod = paymentMethod || order.paymentMethod || 'Cash';
     const pStatus = pMethod === 'Room Folio' ? 'Charged to Room' : 'Paid';
+
+    // Validate new target stay belongs to the same hostel if provided
+    let targetStayId = order.stay;
+    let targetStayDoc = null;
+    if (stayId && mongoose.Types.ObjectId.isValid(stayId)) {
+      targetStayDoc = await Stay.findOne({ _id: stayId, hostel: order.hostel });
+      if (!targetStayDoc) {
+        return res.status(404).json({ success: false, message: 'Target stay not found in this property' });
+      }
+      if (['Checked Out', 'Cancelled'].includes(targetStayDoc.status)) {
+        return res.status(400).json({ success: false, message: `Cannot charge to a ${targetStayDoc.status} stay` });
+      }
+      targetStayId = targetStayDoc._id;
+    } else if (pStatus === 'Charged to Room' && targetStayId) {
+      targetStayDoc = await Stay.findOne({ _id: targetStayId, hostel: order.hostel });
+      if (!targetStayDoc || ['Checked Out', 'Cancelled'].includes(targetStayDoc.status)) {
+        return res.status(400).json({ success: false, message: 'Active room stay required for Room Folio settlement' });
+      }
+    }
+    if (pStatus === 'Charged to Room' && !targetStayDoc) {
+      return res.status(400).json({ success: false, message: 'Valid active room stay is required for Room Folio charge' });
+    }
+
+    const prevStatus = order.paymentStatus;
+    const prevMethod = order.paymentMethod;
+    const prevStay = order.stay;
+    const prevTotalAmount = Number(order.totalAmount) || 0;
 
     if (discount !== undefined) order.discount = Math.max(0, Number(discount) || 0);
     if (taxPercent !== undefined) order.taxPercent = Math.max(0, Number(taxPercent) || 0);
@@ -468,16 +522,10 @@ exports.settleOrder = async (req, res, next) => {
       order.igst = 0;
     }
 
-    const prevStatus = order.paymentStatus;
-    const prevMethod = order.paymentMethod;
-    const prevStay = order.stay;
-
     order.paymentMethod = pMethod;
     order.paymentStatus = pStatus;
+    order.stay = targetStayId || null;
 
-    if (stayId && mongoose.Types.ObjectId.isValid(stayId)) {
-      order.stay = stayId;
-    }
     if (guestName) order.guestName = guestName.trim();
     if (guestPhone) order.guestPhone = guestPhone.trim();
     if (isB2B !== undefined) order.isB2B = Boolean(isB2B);
@@ -487,37 +535,40 @@ exports.settleOrder = async (req, res, next) => {
 
     await order.save();
 
-    // If previously charged to a room stay, but now changing payment mode or stay, remove from previous stay
-    if (prevStatus === 'Charged to Room' && prevStay && (pStatus !== 'Charged to Room' || String(prevStay) !== String(order.stay))) {
-      const oldStayDoc = await Stay.findById(prevStay);
+    // Remove previous folio charge if previously charged to a room stay (handles mode change, stay change, or updated amount)
+    if (prevStatus === 'Charged to Room' && prevStay) {
+      const oldStayDoc = await Stay.findOne({ _id: prevStay, hostel: order.hostel });
       if (oldStayDoc) {
-        const initialCount = oldStayDoc.charges.length;
-        oldStayDoc.charges = oldStayDoc.charges.filter(c => !c.description?.includes(order.orderNumber));
-        if (oldStayDoc.charges.length !== initialCount) {
-          oldStayDoc.totalAmount = Math.max(0, Math.round(((Number(oldStayDoc.totalAmount) || 0) - order.totalAmount) * 100) / 100);
+        const matched = oldStayDoc.charges.filter(c => c.description?.includes(order.orderNumber));
+        if (matched.length > 0) {
+          const removedAmt = matched.reduce((s, c) => s + (Number(c.amount) || 0), 0);
+          oldStayDoc.charges = oldStayDoc.charges.filter(c => !c.description?.includes(order.orderNumber));
+          oldStayDoc.additionalCharges = Math.max(0, Math.round(((Number(oldStayDoc.additionalCharges) || 0) - removedAmt) * 100) / 100);
+          oldStayDoc.totalAmount = Math.max(0, Math.round(((Number(oldStayDoc.totalAmount) || 0) - removedAmt) * 100) / 100);
           await oldStayDoc.save();
+          if (targetStayDoc && String(targetStayDoc._id) === String(oldStayDoc._id)) {
+            targetStayDoc = oldStayDoc;
+          }
         }
       }
     }
 
-    // Link into Room Folio if charged to room
-    if ((pStatus === 'Charged to Room' || pMethod === 'Room Folio') && order.stay) {
-      const stayDoc = await Stay.findById(order.stay);
-      if (stayDoc) {
-        const alreadyCharged = stayDoc.charges.some(c => c.description?.includes(order.orderNumber));
-        if (!alreadyCharged) {
-          const itemSummary = order.items.map(i => `${i.name} x${i.quantity}`).join(', ');
-          stayDoc.charges.push({
-            description: `Restaurant (${order.orderNumber}): ${itemSummary}`,
-            category: 'Food',
-            quantity: 1,
-            amount: order.totalAmount,
-            date: new Date(),
-            addedBy: req.user.id
-          });
-          stayDoc.totalAmount = Math.round(((Number(stayDoc.totalAmount) || 0) + order.totalAmount) * 100) / 100;
-          await stayDoc.save();
-        }
+    // Link updated charge into Room Folio if charged to room
+    if ((pStatus === 'Charged to Room' || pMethod === 'Room Folio') && targetStayDoc) {
+      const alreadyCharged = targetStayDoc.charges.some(c => c.description?.includes(order.orderNumber));
+      if (!alreadyCharged) {
+        const itemSummary = order.items.map(i => `${i.name} x${i.quantity}`).join(', ');
+        targetStayDoc.charges.push({
+          description: `Restaurant (${order.orderNumber}): ${itemSummary}`,
+          category: 'Food',
+          quantity: 1,
+          amount: order.totalAmount,
+          date: new Date(),
+          addedBy: req.user.id
+        });
+        targetStayDoc.additionalCharges = Math.round(((Number(targetStayDoc.additionalCharges) || 0) + order.totalAmount) * 100) / 100;
+        targetStayDoc.totalAmount = Math.round(((Number(targetStayDoc.totalAmount) || 0) + order.totalAmount) * 100) / 100;
+        await targetStayDoc.save();
       }
     }
 
@@ -581,11 +632,21 @@ exports.addItemsToOrder = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Cannot add items to an already settled or cancelled order' });
     }
 
-    await assertHostelAccess(req.user, order.hostel, true);
+    await authorizeRestaurantAccess(order.hostel, req.user, true);
 
     const { items, replaceItems, tableOrRoom, orderType, stayId, guestName, guestPhone, notes } = req.body;
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ success: false, message: 'At least one item is required' });
+    }
+
+    if (stayId) {
+      if (!mongoose.Types.ObjectId.isValid(stayId)) {
+        return res.status(400).json({ success: false, message: 'Invalid Stay ID' });
+      }
+      const validStay = await Stay.findOne({ _id: stayId, hostel: order.hostel }).select('_id status');
+      if (!validStay) {
+        return res.status(404).json({ success: false, message: 'Target stay not found in this property' });
+      }
     }
 
     if (replaceItems) {
@@ -658,11 +719,21 @@ exports.transferOrder = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Only running/pending orders can be transferred' });
     }
 
-    await assertHostelAccess(req.user, order.hostel, true);
+    await authorizeRestaurantAccess(order.hostel, req.user, true);
 
     const { tableOrRoom, orderType, stayId, guestName, guestPhone } = req.body;
     if (!tableOrRoom) {
       return res.status(400).json({ success: false, message: 'New table or room target is required' });
+    }
+
+    if (stayId) {
+      if (!mongoose.Types.ObjectId.isValid(stayId)) {
+        return res.status(400).json({ success: false, message: 'Invalid Stay ID' });
+      }
+      const validStay = await Stay.findOne({ _id: stayId, hostel: order.hostel }).select('_id');
+      if (!validStay) {
+        return res.status(404).json({ success: false, message: 'Target stay not found in this property' });
+      }
     }
 
     const oldTarget = order.tableOrRoom;
@@ -694,7 +765,11 @@ exports.cancelOrder = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Order not found' });
     }
 
-    await assertHostelAccess(req.user, order.hostel, true);
+    await authorizeRestaurantAccess(order.hostel, req.user, true);
+
+    if (order.paymentStatus === 'Cancelled') {
+      return res.status(400).json({ success: false, message: 'Order is already cancelled' });
+    }
 
     const prevStatus = order.paymentStatus;
     const prevMethod = order.paymentMethod;
@@ -703,26 +778,32 @@ exports.cancelOrder = async (req, res, next) => {
 
     // If it was charged to a room stay, remove the charge from stayDoc
     if (prevStatus === 'Charged to Room' && order.stay) {
-      const stayDoc = await Stay.findById(order.stay);
+      const stayDoc = await Stay.findOne({ _id: order.stay, hostel: order.hostel });
       if (stayDoc) {
-        const initialCount = stayDoc.charges.length;
-        stayDoc.charges = stayDoc.charges.filter(c => !c.description?.includes(order.orderNumber));
-        if (stayDoc.charges.length !== initialCount) {
-          stayDoc.totalAmount = Math.max(0, Math.round(((Number(stayDoc.totalAmount) || 0) - order.totalAmount) * 100) / 100);
+        const matched = stayDoc.charges.filter(c => c.description?.includes(order.orderNumber));
+        if (matched.length > 0) {
+          const removedAmt = matched.reduce((s, c) => s + (Number(c.amount) || 0), 0);
+          stayDoc.charges = stayDoc.charges.filter(c => !c.description?.includes(order.orderNumber));
+          stayDoc.additionalCharges = Math.max(0, Math.round(((Number(stayDoc.additionalCharges) || 0) - removedAmt) * 100) / 100);
+          stayDoc.totalAmount = Math.max(0, Math.round(((Number(stayDoc.totalAmount) || 0) - removedAmt) * 100) / 100);
           await stayDoc.save();
         }
       }
     }
 
-    // If it was paid in cash, remove from today's DailyRegister
+    // If it was paid in cash, remove from DailyRegister on the order's creation date (and today as fallback)
     if (prevStatus === 'Paid' && prevMethod === 'Cash' && order.totalAmount > 0) {
       try {
+        const orderDateIST = toISTDateStr(order.createdAt);
         const istToday = getTodayIST();
-        let reg = await DailyRegister.findOne({ hostel: order.hostel, date: istToday });
-        if (reg) {
-          reg.entries = reg.entries.filter(e => e.bid !== order.orderNumber);
-          reg.lastUpdatedBy = req.user.id;
-          await reg.save();
+        const candidateDates = Array.from(new Set([orderDateIST, istToday]));
+        for (const dStr of candidateDates) {
+          const reg = await DailyRegister.findOne({ hostel: order.hostel, date: dStr });
+          if (reg && reg.entries.some(e => e.bid === order.orderNumber)) {
+            reg.entries = reg.entries.filter(e => e.bid !== order.orderNumber);
+            reg.lastUpdatedBy = req.user.id;
+            await reg.save();
+          }
         }
       } catch (regErr) {
         console.warn('[RestaurantOrder] DailyRegister cancel sync warning:', regErr.message);

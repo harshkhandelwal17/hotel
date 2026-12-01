@@ -39,8 +39,6 @@ export default function SubscriptionPlanModal({
   isSaving = false,
   currentUserRole = 'superadmin'
 }) {
-  if (!isOpen || !hotel) return null;
-
   // 4 Standard Enterprise Modes:
   // 1. 'renew' -> 🔄 Next Month Renewal (अगले महीने के लिए रिन्यू करें)
   // 2. 'assign' -> ⚡ Change / Upgrade Plan Tier (प्लान पैकेज बदलें)
@@ -52,12 +50,12 @@ export default function SubscriptionPlanModal({
   const [localHistory, setLocalHistory] = useState([]);
 
   const now = new Date();
-  const currentStart = hotel.planStartDate ? new Date(hotel.planStartDate) : now;
-  const currentEnd = hotel.planEndDate ? new Date(hotel.planEndDate) : now;
-  const isExpired = hotel.isExpired !== undefined 
+  const currentStart = hotel?.planStartDate ? new Date(hotel.planStartDate) : now;
+  const currentEnd = hotel?.planEndDate ? new Date(hotel.planEndDate) : now;
+  const isExpired = hotel?.isExpired !== undefined 
     ? hotel.isExpired 
-    : (hotel.planStatus === 'expired' || currentEnd < now);
-  const daysRemaining = hotel.daysRemaining !== undefined 
+    : (hotel?.planStatus === 'expired' || currentEnd < now);
+  const daysRemaining = hotel?.daysRemaining !== undefined 
     ? hotel.daysRemaining 
     : Math.ceil((currentEnd - now) / (1000 * 60 * 60 * 24));
 
@@ -70,7 +68,7 @@ export default function SubscriptionPlanModal({
     return 'previousExpiry';
   });
   const [renewalAmount, setRenewalAmount] = useState(() => {
-    return hotel.planPrice !== undefined ? hotel.planPrice : 1000;
+    return hotel?.planPrice !== undefined ? hotel.planPrice : 1000;
   });
   const [renewalPaymentMethod, setRenewalPaymentMethod] = useState('UPI');
   const [renewalPaymentRef, setRenewalPaymentRef] = useState('');
@@ -81,7 +79,7 @@ export default function SubscriptionPlanModal({
     const daysToAdd = extendOption === 'custom' ? (Number(customDays) || 30) : extendOption;
     let baseStartDate;
 
-    if (startFrom === 'previousExpiry' && hotel.planEndDate) {
+    if (startFrom === 'previousExpiry' && hotel?.planEndDate) {
       baseStartDate = new Date(hotel.planEndDate);
     } else {
       baseStartDate = new Date();
@@ -98,10 +96,10 @@ export default function SubscriptionPlanModal({
       endDateStr: calculatedEndDate.toISOString().split('T')[0],
       days: daysToAdd
     };
-  }, [extendOption, customDays, startFrom, hotel.planEndDate]);
+  }, [extendOption, customDays, startFrom, hotel?.planEndDate]);
 
   // --- MODE 2: ASSIGN / CHANGE PLAN STATE ---
-  const [newPlanTier, setNewPlanTier] = useState(hotel.plan === 'demo' ? 'monthly' : (hotel.plan || 'monthly'));
+  const [newPlanTier, setNewPlanTier] = useState(hotel?.plan === 'demo' ? 'monthly' : (hotel?.plan || 'monthly'));
   const [assignDurationDays, setAssignDurationDays] = useState(30);
   const [assignStartDate, setAssignStartDate] = useState(now.toISOString().split('T')[0]);
   const [assignPrice, setAssignPrice] = useState(1000);
@@ -119,14 +117,14 @@ export default function SubscriptionPlanModal({
 
   // --- MODE 3: DIRECT EDIT (FIX MISTAKE) STATE ---
   const [editForm, setEditForm] = useState({
-    plan: hotel.plan || 'monthly',
-    planStatus: hotel.planStatus || 'active',
-    planStartDate: hotel.planStartDate ? new Date(hotel.planStartDate).toISOString().split('T')[0] : now.toISOString().split('T')[0],
-    planEndDate: hotel.planEndDate ? new Date(hotel.planEndDate).toISOString().split('T')[0] : now.toISOString().split('T')[0],
-    planPrice: hotel.planPrice || 0,
-    maxRooms: hotel.maxRooms || 20,
-    billingCycle: hotel.billingCycle || 'monthly',
-    planNotes: hotel.planNotes || ''
+    plan: hotel?.plan || 'monthly',
+    planStatus: hotel?.planStatus || 'active',
+    planStartDate: hotel?.planStartDate ? new Date(hotel.planStartDate).toISOString().split('T')[0] : now.toISOString().split('T')[0],
+    planEndDate: hotel?.planEndDate ? new Date(hotel.planEndDate).toISOString().split('T')[0] : now.toISOString().split('T')[0],
+    planPrice: hotel?.planPrice || 0,
+    maxRooms: hotel?.maxRooms || 20,
+    billingCycle: hotel?.billingCycle || 'monthly',
+    planNotes: hotel?.planNotes || ''
   });
 
   // Re-sync whenever hotel prop changes
@@ -150,13 +148,14 @@ export default function SubscriptionPlanModal({
     }
   }, [hotel?._id, hotel?.plan, hotel?.planPrice, hotel?.planStatus, hotel?.subscriptionHistory?.length]);
 
-  // Lock body scroll
+  // Lock body scroll only while modal is open
   useEffect(() => {
+    if (!isOpen || !hotel) return;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = 'unset';
     };
-  }, []);
+  }, [isOpen, hotel]);
 
   const handleCopy = (text, key) => {
     if (!text) return;
@@ -320,7 +319,7 @@ export default function SubscriptionPlanModal({
       return [...localHistory].reverse();
     }
     // Only synthesize initial record if hotel actually has a paid plan > 0 and is not demo
-    if (hotel.planPrice > 0 && hotel.plan !== 'demo') {
+    if (hotel?.planPrice > 0 && hotel?.plan !== 'demo') {
       return [
         {
           _id: `${hotel._id}-initial`,
@@ -345,6 +344,8 @@ export default function SubscriptionPlanModal({
   const totalCollectedFromHotel = useMemo(() => {
     return historyList.reduce((sum, item) => sum + (Number(item.finalAmount) || 0), 0);
   }, [historyList]);
+
+  if (!isOpen || !hotel) return null;
 
   // WhatsApp notification link
   const getWhatsAppRenewalUrl = () => {

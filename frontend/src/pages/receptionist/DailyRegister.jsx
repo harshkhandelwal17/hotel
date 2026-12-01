@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import axios from 'axios';
 import { format, addDays, subDays } from 'date-fns';
 import { 
@@ -352,12 +353,12 @@ export default function DailyRegister() {
             {accessDeniedMessage || 'Daily Register (रोकड़ बही) module is disabled for this property. Only Super Admin can activate it.'}
           </p>
           <div className="pt-2">
-            <a
-              href="/dashboard"
+            <Link
+              to="/dashboard"
               className="inline-flex items-center justify-center px-5 py-2.5 bg-gray-900 hover:bg-black text-white text-xs font-black uppercase tracking-wider rounded-xl transition-all shadow-md"
             >
               Back to Dashboard
-            </a>
+            </Link>
           </div>
         </div>
       </div>

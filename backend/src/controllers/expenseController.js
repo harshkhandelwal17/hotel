@@ -1,5 +1,6 @@
 const Expense = require('../models/Expense');
 const Hostel = require('../models/Hostel');
+const { assertHostelAccess } = require('../utils/hostelAccess');
 const mongoose = require('mongoose');
 
 // @desc    Get all expenses with filters (hostel, date range, paymentMethod, category)
@@ -70,13 +71,7 @@ exports.createExpense = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Hostel/Property is required' });
     }
 
-    // Verify admin owns property if role is admin
-    if (req.user.role === 'admin') {
-      const owned = await Hostel.findOne({ _id: targetHostel, owner: req.user.id });
-      if (!owned) {
-        return res.status(403).json({ success: false, message: 'Not authorized to add expense for this property' });
-      }
-    }
+    await assertHostelAccess(req.user, targetHostel, true);
 
     const expense = await Expense.create({
       hostel: targetHostel,
@@ -113,16 +108,7 @@ exports.updateExpense = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Expense not found' });
     }
 
-    if (req.user.role === 'admin') {
-      const owned = await Hostel.findOne({ _id: expense.hostel, owner: req.user.id });
-      if (!owned) {
-        return res.status(403).json({ success: false, message: 'Not authorized to modify expense for this property' });
-      }
-    } else if (req.user.role !== 'superadmin') {
-      if (expense.hostel.toString() !== (req.user.assignedHostel ? req.user.assignedHostel.toString() : '')) {
-        return res.status(403).json({ success: false, message: 'Not authorized for this property' });
-      }
-    }
+    await assertHostelAccess(req.user, expense.hostel, true);
 
     const { title, amount, category, paymentMethod, expenseDate, notes, receiptUrl } = req.body;
 
@@ -159,16 +145,7 @@ exports.deleteExpense = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Expense not found' });
     }
 
-    if (req.user.role === 'admin') {
-      const owned = await Hostel.findOne({ _id: expense.hostel, owner: req.user.id });
-      if (!owned) {
-        return res.status(403).json({ success: false, message: 'Not authorized to delete expense for this property' });
-      }
-    } else if (req.user.role !== 'superadmin') {
-      if (expense.hostel.toString() !== (req.user.assignedHostel ? req.user.assignedHostel.toString() : '')) {
-        return res.status(403).json({ success: false, message: 'Not authorized for this property' });
-      }
-    }
+    await assertHostelAccess(req.user, expense.hostel, true);
 
     // Safety Net: Archive deleted expense record before wiping
     try {

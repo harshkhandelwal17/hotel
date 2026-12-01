@@ -360,8 +360,8 @@ const autoRebalanceGroupStays = async (groupId) => {
       }
       await Stay.findByIdAndUpdate(gs._id, { $set: { paidAmount: newPaid } });
 
-      const existingPay = await Payment.findOne({ stay: gs._id });
-      if (!existingPay && newPaid > 0) {
+      const stayPayments = await Payment.find({ stay: gs._id });
+      if (stayPayments.length === 0 && newPaid > 0) {
         await Payment.create({
           stay: gs._id,
           groupId,
@@ -372,17 +372,8 @@ const autoRebalanceGroupStays = async (groupId) => {
           notes: `Group Advance (${groupStays[0].groupName || 'Group'})`,
           createdBy: groupPayments[0]?.createdBy
         });
-        await recordLedgerImpact({
-          guestId: gs.guest,
-          hostelId: gs.hostel,
-          stayId: gs._id,
-          amount: newPaid,
-          paymentMethod: groupPayments[0]?.paymentMethod || 'Cash',
-          description: `Group Advance (${groupStays[0].groupName || 'Group'})`,
-          userId: groupPayments[0]?.createdBy
-        });
-      } else if (existingPay && Number(existingPay.amount) !== newPaid) {
-        await Payment.findByIdAndUpdate(existingPay._id, { $set: { amount: newPaid } });
+      } else if (stayPayments.length === 1 && Number(stayPayments[0].amount) !== newPaid) {
+        await Payment.findByIdAndUpdate(stayPayments[0]._id, { $set: { amount: newPaid } });
       }
     }
   } catch (err) {
@@ -545,13 +536,19 @@ exports.addCharge = async (req, res, next) => {
 exports.removeCharge = async (req, res, next) => {
   try {
     const stay = await loadAuthorizedStay(req);
+    await assertHostelAccess(req.user, stay.hostel, true);
     if (!OPEN_STATUSES.includes(stay.status)) throw new Error('Cannot edit charges of a checked-out stay');
 
     const charge = stay.charges.id(req.params.chargeId);
     if (!charge) throw new Error('Charge not found');
 
+    const newTotal = Math.max(0, stay.totalAmount - charge.amount);
+    if (newTotal + 0.01 < (Number(stay.paidAmount) || 0)) {
+      throw new Error('Cannot remove charge: Paid amount would exceed remaining bill total');
+    }
+
     stay.additionalCharges = Math.max(0, (stay.additionalCharges || 0) - charge.amount);
-    stay.totalAmount = Math.max(0, stay.totalAmount - charge.amount);
+    stay.totalAmount = newTotal;
     charge.deleteOne();
     await stay.save();
 
@@ -651,7 +648,7 @@ exports.checkout = async (req, res, next) => {
     const stay = await loadAuthorizedStay(req);
     // 🔒 Enforce active subscription plan for checkout!
     await assertHostelAccess(req.user, stay.hostel, true);
-    if (stay.status === 'Checked Out') throw new Error('Stay is already checked out');
+    if (!OPEN_STATUSES.includes(stay.status)) throw new Error('Stay is already checked out or cancelled');
 
     const additionalCharges = Number(req.body.additionalCharges) || 0;
     const checkoutPayment = Number(req.body.checkoutPayment) || 0;
@@ -712,7 +709,7 @@ exports.checkout = async (req, res, next) => {
 
     // Atomic status flip — prevents double checkout
     const flipped = await Stay.findOneAndUpdate(
-      { _id: stay._id, status: { $ne: 'Checked Out' } },
+      { _id: stay._id, status: { $in: OPEN_STATUSES } },
       {
         $set: {
           status: 'Checked Out',
@@ -727,7 +724,12 @@ exports.checkout = async (req, res, next) => {
     );
 
     if (!flipped) {
-      throw new Error('Stay is already checked out');
+      throw new Error('Stay is already checked out or cancelled');
+    }
+
+    // Mark room dirty for housekeeping turnaround after checkout
+    if (stay.room) {
+      await Room.findByIdAndUpdate(stay.room, { $set: { housekeepingStatus: 'dirty' } }).catch(() => {});
     }
 
     if (checkoutPayment > 0) {
@@ -851,6 +853,7 @@ exports.checkout = async (req, res, next) => {
 exports.extendStay = async (req, res, next) => {
   try {
     const stay = await loadAuthorizedStay(req);
+    await assertHostelAccess(req.user, stay.hostel, true);
     if (!OPEN_STATUSES.includes(stay.status)) throw new Error('Only a guest who is still staying can be extended');
 
     const { newCheckOutDate, extensionPayment, paymentMethod, splitPayments } = req.body;
@@ -873,6 +876,7 @@ exports.extendStay = async (req, res, next) => {
       throw new Error('Payment is more than the balance due');
     }
 
+    const oldStatus = stay.status;
     stay.totalAmount += additionalCost;
     stay.expectedCheckOutDate = newOutDate;
     if (stay.status === 'Overdue' || stay.status === 'Checkout Due') stay.status = 'Active';
@@ -881,8 +885,23 @@ exports.extendStay = async (req, res, next) => {
     const note = `[${stamp}] Stay extended till ${newOutDate.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}. Extra rent: ₹${additionalCost}.`;
     stay.notes = stay.notes ? `${stay.notes}\n${note}` : note;
 
+    // Save stay dates FIRST and check post-save overlap BEFORE recording payments or mutating ledger
+    await stay.save();
+
+    const conflicts = await Stay.find(
+      roomOverlapFilter(stay.room, stay.checkInDate, newOutDate, stay._id)
+    );
+    if (conflicts.length > 0) {
+      stay.expectedCheckOutDate = oldOutDate;
+      stay.totalAmount -= additionalCost;
+      stay.status = oldStatus;
+      await stay.save();
+      throw new Error('Cannot extend. Room is booked by another guest for the requested dates.');
+    }
+
     if (pay > 0) {
       stay.paidAmount += pay;
+      await stay.save();
       if (Array.isArray(splitPayments) && splitPayments.length > 0) {
         for (const sp of splitPayments) {
           const spAmt = Number(sp.amount);
@@ -930,20 +949,6 @@ exports.extendStay = async (req, res, next) => {
       }
     }
 
-    await stay.save();
-
-    // Post-save overlap re-check
-    const conflicts = await Stay.find(
-      roomOverlapFilter(stay.room, stay.checkInDate, newOutDate, stay._id)
-    );
-    if (conflicts.length > 0) {
-      stay.expectedCheckOutDate = oldOutDate;
-      stay.totalAmount -= additionalCost;
-      if (pay > 0) stay.paidAmount -= pay;
-      await stay.save();
-      throw new Error('Cannot extend. Room is booked by another guest for the requested dates.');
-    }
-
     res.status(200).json({ success: true, data: stay });
   } catch (error) {
     sendError(res, next, error);
@@ -953,6 +958,7 @@ exports.extendStay = async (req, res, next) => {
 exports.shiftRoom = async (req, res, next) => {
   try {
     const stay = await loadAuthorizedStay(req);
+    await assertHostelAccess(req.user, stay.hostel, true);
     if (!OPEN_STATUSES.includes(stay.status)) throw new Error('Can only shift a guest who is still staying');
 
     const { newRoomId, reason } = req.body;
@@ -970,8 +976,9 @@ exports.shiftRoom = async (req, res, next) => {
       throw new Error(`Room ${newRoom.roomNumber} is not available (${newRoom.status})`);
     }
 
+    const shiftRangeStart = stay.status === 'Upcoming' ? stay.checkInDate : new Date(Math.min(Date.now(), new Date(stay.expectedCheckOutDate).getTime() - 1000));
     const overlapping = await Stay.findOne(
-      roomOverlapFilter(newRoomId, new Date(), stay.expectedCheckOutDate, stay._id)
+      roomOverlapFilter(newRoomId, shiftRangeStart, stay.expectedCheckOutDate, stay._id)
     );
     if (overlapping) throw new Error('New room is already booked for these dates');
 
@@ -1083,9 +1090,9 @@ exports.cancelAndRefundStay = async (req, res, next) => {
       await Room.findByIdAndUpdate(stay.room, { $set: { housekeepingStatus: 'dirty' } }).catch(() => {});
     }
 
-    // 3. Create Official Refund Expense if refundAmount > 0
+    // 3. Create Official Refund Expense if refundAmount > 0 and not a non-cash Khata credit void
     let refundExpense = null;
-    if (refundAmount > 0) {
+    if (refundAmount > 0 && pMethod !== 'Khata') {
       try {
         const Expense = require('../models/Expense');
         const roomDoc = await Room.findById(stay.room).select('roomNumber');
@@ -1306,7 +1313,7 @@ exports.deleteStay = async (req, res, next) => {
       console.warn('[deleteStay] Archive safety net warning:', archiveErr.message);
     }
 
-    // 1. Revert any Ledger entries (Wallet / Khata) created for this stay
+    // 1. Revert any Ledger entries (Wallet / Khata) created for this stay accurately by direction
     try {
       const GuestLedger = require('../models/GuestLedger');
       const ledgerEntries = await GuestLedger.find({ stay: stay._id });
@@ -1314,8 +1321,9 @@ exports.deleteStay = async (req, res, next) => {
         if (entry.guest && entry.amount) {
           const gDoc = await Guest.findById(entry.guest);
           if (gDoc) {
-            // Revert deduction: add the amount back to ledgerBalance
-            gDoc.ledgerBalance = Math.round(((Number(gDoc.ledgerBalance) || 0) + entry.amount) * 100) / 100;
+            const isCreditEntry = ['DEPOSIT', 'REFUND', 'REVERSAL'].includes(entry.entryType);
+            const delta = isCreditEntry ? -Number(entry.amount) : Number(entry.amount);
+            gDoc.ledgerBalance = Math.round(((Number(gDoc.ledgerBalance) || 0) + delta) * 100) / 100;
             await gDoc.save().catch(() => {});
           }
         }
@@ -1739,10 +1747,10 @@ exports.createGroupStay = async (req, res, next) => {
       }
     }
 
-    // 2. Resolve / Create Primary Guest
+    // 2. Resolve / Create Primary Guest (strictly scoped to current hostel)
     let primaryGuestDoc;
     if (primaryGuest._id) {
-      primaryGuestDoc = await Guest.findById(primaryGuest._id);
+      primaryGuestDoc = await Guest.findOne({ _id: primaryGuest._id, hostel });
     }
     if (!primaryGuestDoc && primaryGuest.mobileNumber) {
       primaryGuestDoc = await Guest.findOne({
@@ -1810,7 +1818,7 @@ exports.createGroupStay = async (req, res, next) => {
       if (roomItem.guest && roomItem.guest.fullName && roomItem.guest.fullName !== primaryGuestDoc.fullName) {
         let subGuest;
         if (roomItem.guest._id) {
-          subGuest = await Guest.findById(roomItem.guest._id);
+          subGuest = await Guest.findOne({ _id: roomItem.guest._id, hostel });
         } else if (roomItem.guest.mobileNumber) {
           subGuest = await Guest.findOne({ mobileNumber: roomItem.guest.mobileNumber.trim(), hostel });
         }
@@ -2097,12 +2105,68 @@ exports.groupCheckout = async (req, res, next) => {
     }
 
     const leaderStay = stays.find(s => s.isGroupLeader) || stays[0];
-    const payAmt = Math.max(0, Number(checkoutPayment) || 0);
+    const payAmt = Number(checkoutPayment) || 0;
+    if (payAmt < 0 || !Number.isFinite(payAmt)) {
+      return res.status(400).json({ success: false, message: 'Invalid settlement payment amount' });
+    }
+
+    const groupTotalBilled = stays
+      .filter(s => s.status !== 'Cancelled')
+      .reduce((sum, s) => sum + (Number(s.totalAmount) || 0), 0);
+    const groupTotalPaid = stays
+      .filter(s => s.status !== 'Cancelled')
+      .reduce((sum, s) => sum + (Number(s.paidAmount) || 0), 0);
+    const rawGroupBalanceDue = Math.max(0, Math.round((groupTotalBilled - groupTotalPaid) * 100) / 100);
+
+    if (rawGroupBalanceDue > 0) {
+      if (payAmt > rawGroupBalanceDue + 0.01) {
+        return res.status(400).json({
+          success: false,
+          message: `Settlement payment (₹${payAmt}) cannot exceed group balance due (₹${rawGroupBalanceDue})`
+        });
+      }
+      if (payAmt + 0.01 < rawGroupBalanceDue) {
+        return res.status(400).json({
+          success: false,
+          message: `Full group payment required to checkout. Balance due: ₹${rawGroupBalanceDue}`
+        });
+      }
+    } else if (payAmt > 0.01) {
+      return res.status(400).json({
+        success: false,
+        message: 'No additional payment is required for this group'
+      });
+    }
 
     const actualOut = req.body.actualCheckOutDate ? new Date(req.body.actualCheckOutDate) : new Date();
     const checkOutTimestamp = isNaN(actualOut.getTime()) ? new Date() : actualOut;
 
-    // 1. Record checkout settlement payment if any
+    // 1. Atomic status flip FIRST — prevents concurrent double group-checkout
+    const activeStayIds = activeStays.map(s => s._id);
+    const flipRes = await Stay.updateMany(
+      { _id: { $in: activeStayIds }, status: { $in: OPEN_STATUSES } },
+      {
+        $set: {
+          status: 'Checked Out',
+          actualCheckOutDate: checkOutTimestamp
+        }
+      }
+    );
+
+    if (!flipRes || flipRes.modifiedCount !== activeStayIds.length) {
+      return res.status(409).json({
+        success: false,
+        message: 'Group checkout conflict: some rooms were already checked out. Please refresh.'
+      });
+    }
+
+    // Mark all checked-out rooms dirty for housekeeping turnaround
+    const roomIdsToDirty = activeStays.map(s => s.room).filter(Boolean);
+    if (roomIdsToDirty.length > 0) {
+      await Room.updateMany({ _id: { $in: roomIdsToDirty } }, { $set: { housekeepingStatus: 'dirty' } }).catch(() => {});
+    }
+
+    // 2. Record checkout settlement payment AFTER atomic status flip succeeds
     if (payAmt > 0) {
       if (Array.isArray(splitPayments) && splitPayments.length > 0) {
         for (const sp of splitPayments) {
@@ -2155,18 +2219,6 @@ exports.groupCheckout = async (req, res, next) => {
         });
       }
     }
-
-    // 2. Mark all active stays in this group as 'Checked Out'
-    const activeStayIds = activeStays.map(s => s._id);
-    await Stay.updateMany(
-      { _id: { $in: activeStayIds } },
-      {
-        $set: {
-          status: 'Checked Out',
-          actualCheckOutDate: checkOutTimestamp
-        }
-      }
-    );
 
     // Distribute settlement payment across active stays to clear their pending balances
     if (payAmt > 0) {

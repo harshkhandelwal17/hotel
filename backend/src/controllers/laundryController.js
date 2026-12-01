@@ -5,12 +5,32 @@ const Expense = require('../models/Expense');
 const { getHostelFilter, userCanAccessHostel, assertHostelAccess } = require('../utils/hostelAccess');
 const mongoose = require('mongoose');
 
+async function ensureLaundryModuleAccess(user, hostelId, requireActive = true) {
+  await assertHostelAccess(user, hostelId, requireActive);
+  const hostel = await Hostel.findById(hostelId);
+  if (!hostel) {
+    const err = new Error('Property not found');
+    err.statusCode = 404;
+    throw err;
+  }
+  if (!hostel.laundryEnabled && user.role !== 'superadmin') {
+    const err = new Error('Laundry Management module is currently not enabled for this property. Please contact Super Admin to activate it.');
+    err.statusCode = 403;
+    throw err;
+  }
+  return hostel;
+}
+
 // @desc    Get all laundry orders with optional filters & summary stats
 // @route   GET /api/laundry
 // @access  Private (Receptionist, Admin, Superadmin)
 exports.getLaundryOrders = async (req, res, next) => {
   try {
     const filter = await getHostelFilter(req.user, req.query.hostel);
+
+    if (filter.hostel && mongoose.isValidObjectId(filter.hostel)) {
+      await ensureLaundryModuleAccess(req.user, filter.hostel, false);
+    }
 
     if (req.query.status && req.query.status !== 'all') {
       filter.status = req.query.status;
@@ -21,7 +41,7 @@ exports.getLaundryOrders = async (req, res, next) => {
     }
 
     if (req.query.search) {
-      const q = req.query.search.trim();
+      const q = req.query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       filter.$or = [
         { vendorName: { $regex: q, $options: 'i' } },
         { vendorPhone: { $regex: q, $options: 'i' } },
@@ -63,6 +83,7 @@ exports.getLaundryOrders = async (req, res, next) => {
     const ratesMap = {};
 
     orders.forEach(o => {
+      if (o.status === 'Cancelled') return;
       const vName = (o.vendorName || 'General Dhobi').trim();
       const vKey = vName.toLowerCase();
 
@@ -273,9 +294,7 @@ exports.getLaundryOrder = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Laundry order not found' });
     }
 
-    if (!(await userCanAccessHostel(req.user, order.hostel))) {
-      return res.status(403).json({ success: false, message: 'Not authorized to view this laundry order' });
-    }
+    await ensureLaundryModuleAccess(req.user, order.hostel?._id || order.hostel, false);
 
     res.status(200).json({ success: true, data: order });
   } catch (error) {
@@ -295,22 +314,7 @@ exports.createLaundryOrder = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Please select a valid hotel / property for this laundry dispatch' });
     }
 
-    const hostel = await Hostel.findById(hostelId);
-    if (!hostel) {
-      return res.status(404).json({ success: false, message: 'Property not found' });
-    }
-
-    if (!(await userCanAccessHostel(req.user, hostelId))) {
-      return res.status(403).json({ success: false, message: 'Not authorized for this property' });
-    }
-
-    // Check if Super Admin has enabled laundry feature for this property
-    if (!hostel.laundryEnabled && req.user.role !== 'superadmin') {
-      return res.status(403).json({
-        success: false,
-        message: 'Laundry Management module is currently not enabled for this property. Please contact Super Admin to activate it.'
-      });
-    }
+    const hostel = await ensureLaundryModuleAccess(req.user, hostelId, true);
 
     const {
       vendorName,
@@ -340,7 +344,7 @@ exports.createLaundryOrder = async (req, res, next) => {
     const totalSent = sanitizedItems.reduce((sum, it) => sum + it.sentCount, 0);
     const calculatedBill = sanitizedItems.reduce((sum, it) => sum + it.totalCost, 0);
 
-    const billAmount = Number(totalAmount) !== undefined && Number(totalAmount) >= 0
+    const billAmount = totalAmount !== undefined && totalAmount !== null && totalAmount !== '' && Number(totalAmount) >= 0
       ? Number(totalAmount)
       : calculatedBill;
 
@@ -440,9 +444,7 @@ exports.receiveLaundryOrder = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Laundry order not found' });
     }
 
-    if (!(await userCanAccessHostel(req.user, order.hostel))) {
-      return res.status(403).json({ success: false, message: 'Not authorized for this property' });
-    }
+    await ensureLaundryModuleAccess(req.user, order.hostel, true);
 
     const {
       receivedDate,
@@ -543,9 +545,7 @@ exports.recordLaundryPayment = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Laundry order not found' });
     }
 
-    if (!(await userCanAccessHostel(req.user, order.hostel))) {
-      return res.status(403).json({ success: false, message: 'Not authorized for this property' });
-    }
+    await ensureLaundryModuleAccess(req.user, order.hostel, true);
 
     const { amount, paymentMethod, notes } = req.body;
     const payAmt = Number(amount);
@@ -606,9 +606,7 @@ exports.updateLaundryOrder = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Laundry order not found' });
     }
 
-    if (!(await userCanAccessHostel(req.user, order.hostel))) {
-      return res.status(403).json({ success: false, message: 'Not authorized for this property' });
-    }
+    await ensureLaundryModuleAccess(req.user, order.hostel, true);
 
     const {
       vendorName,
@@ -675,7 +673,9 @@ exports.updateLaundryOrder = async (req, res, next) => {
 
     await order.save();
 
-    if (incrementalPaid > 0) {
+    if (order.status === 'Cancelled') {
+      await Expense.deleteMany({ laundryOrder: order._id }).catch(() => {});
+    } else if (incrementalPaid > 0) {
       await Expense.create({
         hostel: order.hostel,
         title: `Laundry: ${order.vendorName} (#${order.orderNumber})`,
@@ -717,9 +717,7 @@ exports.deleteLaundryOrder = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Laundry order not found' });
     }
 
-    if (!(await userCanAccessHostel(req.user, order.hostel))) {
-      return res.status(403).json({ success: false, message: 'Not authorized for this property' });
-    }
+    await ensureLaundryModuleAccess(req.user, order.hostel, true);
 
     // Clean up any synced expense records associated with this laundry order
     await Expense.deleteMany({ laundryOrder: order._id }).catch(err => console.error('Failed to delete associated expenses for laundry order:', err));
@@ -744,14 +742,7 @@ exports.updateLaundrySettings = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Please specify a valid property' });
     }
 
-    if (!(await userCanAccessHostel(req.user, hostelId))) {
-      return res.status(403).json({ success: false, message: 'Not authorized for this property' });
-    }
-
-    const hostel = await Hostel.findById(hostelId);
-    if (!hostel) {
-      return res.status(404).json({ success: false, message: 'Property not found' });
-    }
+    const hostel = await ensureLaundryModuleAccess(req.user, hostelId, true);
 
     if (!hostel.laundrySettings) hostel.laundrySettings = {};
 
@@ -835,14 +826,13 @@ exports.settleVendorLumpSum = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Please specify a valid property' });
     }
 
-    if (!(await userCanAccessHostel(req.user, hostelId))) {
-      return res.status(403).json({ success: false, message: 'Not authorized for this property' });
-    }
+    await ensureLaundryModuleAccess(req.user, hostelId, true);
 
     const cleanVendor = vendorName.trim();
-    // Find all unpaid or partially paid orders for this vendor in this hostel (FIFO: oldest sentDate first)
+    // Find all unpaid or partially paid non-cancelled orders for this vendor in this hostel (FIFO: oldest sentDate first)
     const unpaidOrders = await LaundryOrder.find({
       hostel: hostelId,
+      status: { $ne: 'Cancelled' },
       vendorName: { $regex: new RegExp(`^${cleanVendor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
       paymentStatus: { $in: ['Pending', 'Partial', 'Unpaid'] }
     }).sort('sentDate');

@@ -106,27 +106,15 @@ exports.getRooms = async (req, res, next) => {
 // Helper: load a room and make sure the logged-in user may touch it.
 //  admin -> room's hostel must be owned by them; staff -> their assigned hostel
 // ---------------------------------------------------------------------------
-const loadAuthorizedRoom = async (req) => {
+const loadAuthorizedRoom = async (req, requireActive = false) => {
   const room = await Room.findById(req.params.id);
   if (!room) {
     const err = new Error('Room not found');
     err.statusCode = 404;
     throw err;
   }
-  let allowed = false;
-  if (req.user.role === 'admin') {
-    const Hostel = require('../models/Hostel');
-    allowed = !!(await Hostel.exists({ _id: room.hostel, owner: req.user.id }));
-  } else if (req.user.role === 'superadmin') {
-    allowed = true;
-  } else {
-    allowed = !!req.user.assignedHostel && room.hostel.toString() === req.user.assignedHostel.toString();
-  }
-  if (!allowed) {
-    const err = new Error('Not authorized for this room');
-    err.statusCode = 403;
-    throw err;
-  }
+  const { assertHostelAccess } = require('../utils/hostelAccess');
+  await assertHostelAccess(req.user, room.hostel, requireActive);
   return room;
 };
 
@@ -150,7 +138,7 @@ exports.getRoom = async (req, res, next) => {
 
 exports.updateRoom = async (req, res, next) => {
   try {
-    const existing = await loadAuthorizedRoom(req);
+    const existing = await loadAuthorizedRoom(req, true);
 
     // These can never be changed through a plain edit
     const body = { ...req.body };
@@ -174,7 +162,7 @@ exports.updateRoom = async (req, res, next) => {
 
 exports.deleteRoom = async (req, res, next) => {
   try {
-    const room = await loadAuthorizedRoom(req);
+    const room = await loadAuthorizedRoom(req, true);
     const busy = await Stay.exists({ room: room._id, status: { $in: BLOCKING_STATUSES } });
     if (busy) {
       return res.status(400).json({ success: false, message: 'This room has a guest or booking. Check out / shift the guest first.' });
@@ -189,7 +177,7 @@ exports.deleteRoom = async (req, res, next) => {
 // POST /api/rooms/:id/maintenance  { reason }
 exports.startMaintenance = async (req, res, next) => {
   try {
-    const room = await loadAuthorizedRoom(req);
+    const room = await loadAuthorizedRoom(req, true);
     const reason = String(req.body.reason || '').trim();
 
     if (room.status === 'Maintenance') throw new Error('Room is already under maintenance');
@@ -215,7 +203,7 @@ exports.startMaintenance = async (req, res, next) => {
 // POST /api/rooms/:id/maintenance/resolve  { note }
 exports.endMaintenance = async (req, res, next) => {
   try {
-    const room = await loadAuthorizedRoom(req);
+    const room = await loadAuthorizedRoom(req, true);
     if (room.status !== 'Maintenance') throw new Error('Room is not under maintenance');
 
     const open = [...room.maintenanceHistory].reverse().find((h) => !h.endedAt);
@@ -239,7 +227,7 @@ exports.endMaintenance = async (req, res, next) => {
 // PATCH /api/rooms/:id/housekeeping  { status: 'clean' | 'dirty' | 'in_progress' }
 exports.updateHousekeepingStatus = async (req, res, next) => {
   try {
-    const room = await loadAuthorizedRoom(req);
+    const room = await loadAuthorizedRoom(req, true);
     const { status } = req.body;
     if (!['clean', 'dirty', 'in_progress'].includes(status)) {
       throw new Error('Invalid housekeeping status');
@@ -273,6 +261,9 @@ exports.seedStarterRooms = async (req, res, next) => {
 
     const hostel = await Hostel.findById(hostelId);
     if (!hostel) return res.status(404).json({ success: false, message: 'Property not found' });
+
+    const { assertHostelAccess } = require('../utils/hostelAccess');
+    await assertHostelAccess(req.user, hostelId, true);
 
     const existingCount = await Room.countDocuments({ hostel: hostelId });
     if (existingCount > 0) {

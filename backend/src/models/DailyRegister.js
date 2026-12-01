@@ -78,7 +78,7 @@ const registerEntrySchema = new mongoose.Schema({
   },
   source: {
     type: String,
-    enum: ['manual', 'synced_stay', 'synced_expense', 'synced_payment'],
+    enum: ['manual', 'synced_stay', 'synced_expense', 'synced_payment', 'restaurant_pos', 'cancellation_refund'],
     default: 'manual'
   },
   relatedStay: {

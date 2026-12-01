@@ -284,12 +284,12 @@ export default function RestaurantPos() {
   };
 
   useEffect(() => {
-    if (activeHostelId) {
+    if (activeHostelId && currentHostelDoc && !isFeatureDisabled) {
       fetchMenu(activeHostelId);
       fetchActiveStays(activeHostelId);
       fetchOrders(activeHostelId);
     }
-  }, [activeHostelId, activeTab]);
+  }, [activeHostelId, activeTab, currentHostelDoc, isFeatureDisabled]);
 
   // Active Running Orders (Open KOTs / Unpaid Table & Room Orders)
   const openRunningOrders = useMemo(() => {
@@ -1049,6 +1049,7 @@ export default function RestaurantPos() {
 
       if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
         e.preventDefault();
+        e.stopImmediatePropagation();
         if (cart.length > 0 && !isSubmittingOrder) {
           handleSendKitchenKot();
         }

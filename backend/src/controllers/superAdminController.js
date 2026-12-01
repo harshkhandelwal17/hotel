@@ -126,7 +126,6 @@ exports.getAllUsers = async (req, res, next) => {
   try {
     const users = await User.find()
       .populate('assignedHostel', 'name contactNumber owner')
-      .select('+password') 
       .sort('-createdAt')
       .lean();
 
@@ -233,9 +232,12 @@ exports.resetUserPassword = async (req, res, next) => {
   try {
     const user = await User.findById(req.params.id);
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
-    
-    const newPassword = req.body.password || '123456';
-    user.password = newPassword;
+
+    const newPassword = req.body.password;
+    if (!newPassword || typeof newPassword !== 'string' || newPassword.trim().length < 6) {
+      return res.status(400).json({ success: false, message: 'Please provide a new password (minimum 6 characters).' });
+    }
+    user.password = newPassword.trim();
     user.tokenVersion = (user.tokenVersion || 0) + 1; // ⚡ Invalidate all active sessions across all devices immediately
     await user.save();
     
@@ -597,7 +599,7 @@ exports.updateHostelPlan = async (req, res, next) => {
     const isAdjustment = actionType === 'adjustment' || actionType === 'edit';
     const resolvedFinalAmount = finalAmount !== undefined 
       ? Number(finalAmount) 
-      : (isAdjustment ? 0 : Math.max(0, (Number(hostel.planPrice) || 0)));
+      : (isAdjustment ? 0 : Math.max(0, (Number(hostel.planPrice) || 0) - (Number(hostel.discountAmount) || 0) + (Number(hostel.extraCharges) || 0)));
 
     // 🧾 Record this new plan / renewal payment in the immutable subscription ledger
     hostel.subscriptionHistory.push({
@@ -883,16 +885,28 @@ exports.getSalesTeamPerformance = async (req, res, next) => {
                              (h.onboardedBy?._id || h.onboardedBy)?.toString() !== agent._id.toString()
         }));
 
-        // Calculate total revenue from actual historical subscription payments
-        const totalRevenue = enrichedHotels.reduce((sum, h) => {
+        // Calculate total revenue attributed to this agent from historical subscription payments (skip adjustments)
+        const calcHostelRevenue = (h) => {
           const history = Array.isArray(h.subscriptionHistory) ? h.subscriptionHistory : [];
           if (history.length > 0) {
-            return sum + history.reduce((subSum, s) => subSum + (Number(s.finalAmount !== undefined ? s.finalAmount : s.planPrice) || 0), 0);
+            return history.reduce((subSum, s) => {
+              if (s.actionType === 'adjustment' && (!s.finalAmount || Number(s.finalAmount) === 0)) return subSum;
+              return subSum + (Number(s.finalAmount !== undefined ? s.finalAmount : (s.actionType === 'adjustment' ? 0 : s.planPrice)) || 0);
+            }, 0);
           } else if (h.planPrice > 0 && h.plan !== 'demo') {
-            return sum + (Number(h.planPrice) || 0);
+            return Number(h.planPrice) || 0;
           }
-          return sum;
-        }, 0);
+          return 0;
+        };
+
+        // Attribute primary revenue/commission to assignedSalesAgent (or onboardedBy if unassigned) so two agents don't earn double commission on the same hotel
+        const primaryHotels = enrichedHotels.filter(h => {
+          const assignedStr = (h.assignedSalesAgent?._id || h.assignedSalesAgent)?.toString();
+          if (assignedStr) return assignedStr === agent._id.toString();
+          return h.isOnboardedByAgent;
+        });
+
+        const totalRevenue = primaryHotels.reduce((sum, h) => sum + calcHostelRevenue(h), 0);
 
         const activeHotels = enrichedHotels.filter(h => h.planStatus === 'active').length;
         const trialHotels = enrichedHotels.filter(h => h.planStatus === 'trial' || h.plan === 'demo').length;
@@ -922,8 +936,12 @@ exports.getSalesTeamPerformance = async (req, res, next) => {
     // Sort leaderboard by highest revenue generated first
     teamPerformance.sort((a, b) => b.totalRevenueGenerated - a.totalRevenueGenerated);
 
+    // Deduplicate hotel count across agents
+    const uniqueHotelIds = new Set();
+    teamPerformance.forEach(p => (p.hotels || []).forEach(h => uniqueHotelIds.add(String(h._id))));
+
     const totalSalesRevenue = teamPerformance.reduce((sum, p) => sum + p.totalRevenueGenerated, 0);
-    const totalHotelsBySales = teamPerformance.reduce((sum, p) => sum + p.hotelsCount, 0);
+    const totalHotelsBySales = uniqueHotelIds.size;
     const totalCommissionPayout = teamPerformance.reduce((sum, p) => sum + p.commissionEarned, 0);
     const totalTeamLeads = teamPerformance.reduce((sum, p) => sum + p.leadsCount, 0);
     const totalTeamWon = teamPerformance.reduce((sum, p) => sum + p.wonLeadsCount, 0);

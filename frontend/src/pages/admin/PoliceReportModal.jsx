@@ -20,8 +20,6 @@ import {
 } from 'lucide-react';
 
 export default function PoliceReportModal({ isOpen, onClose, stays = [], hostels = [], defaultHostel = 'all' }) {
-  if (!isOpen) return null;
-
   // Internal data fetch fallback if not provided via props
   const [internalStays, setInternalStays] = useState([]);
   const [internalHostels, setInternalHostels] = useState([]);
@@ -450,10 +448,11 @@ export default function PoliceReportModal({ isOpen, onClose, stays = [], hostels
       return;
     }
 
+    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     const currentHotel = effectiveHostels.find(h => h._id === selectedHostel);
-    const hotelHeading = currentHotel ? currentHotel.name : (effectiveHostels.length > 0 ? effectiveHostels[0].name : 'HOTEL / GUEST HOUSE');
-    const hotelAddr = currentHotel?.address || '';
-    const hotelPhone = currentHotel?.contactNumber || '';
+    const hotelHeading = esc(currentHotel ? currentHotel.name : (effectiveHostels.length > 0 ? effectiveHostels[0].name : 'HOTEL / GUEST HOUSE'));
+    const hotelAddr = esc(currentHotel?.address || '');
+    const hotelPhone = esc(currentHotel?.contactNumber || '');
 
     const htmlContent = `
       <!DOCTYPE html>
@@ -485,7 +484,7 @@ export default function PoliceReportModal({ isOpen, onClose, stays = [], hostels
           </div>
 
           <div class="meta-bar">
-            <span>Report Period: ${rangeLabel}</span>
+            <span>Report Period: ${esc(rangeLabel)}</span>
             <span>Guests in Report: <strong>${finalReportRows.length}</strong> (Selected for Police)</span>
             <span>Generated: ${format(new Date(), 'dd/MM/yyyy hh:mm a')}</span>
           </div>
@@ -509,15 +508,15 @@ export default function PoliceReportModal({ isOpen, onClose, stays = [], hostels
               ${finalReportRows.map(r => `
                 <tr>
                   <td class="text-center">${r.srNo}</td>
-                  <td class="text-center"><strong>${r.roomNumber}</strong></td>
-                  <td><strong>${r.guestName}</strong></td>
-                  <td>${r.guestType}</td>
-                  <td>${r.mobileNumber}</td>
-                  <td>${r.idProofType}</td>
-                  <td>${r.address}</td>
-                  <td>${r.checkInDate}</td>
-                  <td>${r.checkOutDate}</td>
-                  <td>${r.stayStatus}</td>
+                  <td class="text-center"><strong>${esc(r.roomNumber)}</strong></td>
+                  <td><strong>${esc(r.guestName)}</strong></td>
+                  <td>${esc(r.guestType)}</td>
+                  <td>${esc(r.mobileNumber)}</td>
+                  <td>${esc(r.idProofType)}</td>
+                  <td>${esc(r.address)}</td>
+                  <td>${esc(r.checkInDate)}</td>
+                  <td>${esc(r.checkOutDate)}</td>
+                  <td>${esc(r.stayStatus)}</td>
                 </tr>
               `).join('')}
             </tbody>
@@ -547,6 +546,8 @@ export default function PoliceReportModal({ isOpen, onClose, stays = [], hostels
     printWin.document.write(htmlContent);
     printWin.document.close();
   };
+
+  if (!isOpen) return null;
 
   // Render via React Portal on document.body
   return createPortal(

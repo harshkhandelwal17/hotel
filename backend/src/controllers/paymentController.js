@@ -2,7 +2,7 @@ const Payment = require('../models/Payment');
 const Stay = require('../models/Stay');
 const Guest = require('../models/Guest');
 const GuestLedger = require('../models/GuestLedger');
-const { userCanAccessHostel, getHostelFilter } = require('../utils/hostelAccess');
+const { userCanAccessHostel, assertHostelAccess, getHostelFilter } = require('../utils/hostelAccess');
 const { recordLedgerImpact } = require('../utils/ledgerHelper');
 
 exports.createPayment = async (req, res, next) => {
@@ -12,9 +12,7 @@ exports.createPayment = async (req, res, next) => {
     const stay = await Stay.findById(stayId);
     if (!stay) return res.status(404).json({ success: false, message: 'Stay not found' });
 
-    if (!(await userCanAccessHostel(req.user, stay.hostel))) {
-      return res.status(403).json({ success: false, message: 'Not authorized for this payment' });
-    }
+    await assertHostelAccess(req.user, stay.hostel, true);
 
     if (stay.status === 'Cancelled') {
       return res.status(400).json({ success: false, message: 'Cannot add payment to a cancelled stay' });
@@ -119,7 +117,8 @@ exports.getPayments = async (req, res, next) => {
     if (req.query.guest) filter.guest = req.query.guest;
 
     if (req.query.paymentMethod && req.query.paymentMethod !== 'all' && req.query.paymentMethod !== 'All') {
-      filter.paymentMethod = new RegExp(`^${req.query.paymentMethod.trim()}$`, 'i');
+      const escapedMethod = req.query.paymentMethod.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      filter.paymentMethod = new RegExp(`^${escapedMethod}$`, 'i');
     }
 
     if (req.query.startDate || req.query.endDate) {
@@ -171,14 +170,22 @@ exports.updatePayment = async (req, res, next) => {
     const payment = await Payment.findById(id);
     if (!payment) return res.status(404).json({ success: false, message: 'Payment not found' });
 
-    if (!(await userCanAccessHostel(req.user, payment.hostel))) {
-      return res.status(403).json({ success: false, message: 'Not authorized for this payment' });
-    }
+    await assertHostelAccess(req.user, payment.hostel, true);
 
+    const stay = await Stay.findById(payment.stay);
     if (amount !== undefined) {
       const amt = Number(amount);
       if (!Number.isFinite(amt) || amt < 0) {
         return res.status(400).json({ success: false, message: 'Please enter a valid amount' });
+      }
+      if (stay) {
+        const otherTotal = (Number(stay.paidAmount) || 0) - (Number(payment.amount) || 0);
+        if (otherTotal + amt > (Number(stay.totalAmount) || 0) + 0.01) {
+          return res.status(400).json({
+            success: false,
+            message: `Updated payment total (₹${otherTotal + amt}) exceeds stay bill total (₹${stay.totalAmount})`
+          });
+        }
       }
       payment.amount = amt;
     }
@@ -196,7 +203,6 @@ exports.updatePayment = async (req, res, next) => {
     await payment.save();
 
     // Sync stay.paidAmount
-    const stay = await Stay.findById(payment.stay);
     if (stay) {
       const payTotal = await Payment.aggregate([
         { $match: { stay: stay._id } },
@@ -218,9 +224,7 @@ exports.deletePayment = async (req, res, next) => {
     const payment = await Payment.findById(id);
     if (!payment) return res.status(404).json({ success: false, message: 'Payment not found' });
 
-    if (!(await userCanAccessHostel(req.user, payment.hostel))) {
-      return res.status(403).json({ success: false, message: 'Not authorized to delete this payment' });
-    }
+    await assertHostelAccess(req.user, payment.hostel, true);
 
     const stayId = payment.stay;
 

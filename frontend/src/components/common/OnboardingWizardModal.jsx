@@ -45,8 +45,6 @@ const OnboardingWizardModal = ({
   onSuccess,
   onImpersonate
 }) => {
-  if (!isOpen) return null;
-
   const [step, setStep] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [copiedKey, setCopiedKey] = useState(null);
@@ -398,6 +396,8 @@ const OnboardingWizardModal = ({
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 2000);
   };
+
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-200">

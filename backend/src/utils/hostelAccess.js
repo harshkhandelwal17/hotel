@@ -17,6 +17,11 @@ const userCanAccessHostel = async (user, hostelId) => {
     return !!(await Hostel.exists({ _id: id, owner: userId(user) }));
   }
 
+  if (user.role === 'sales') {
+    // Sales reps manage onboarding/billing via /api/sales endpoints, not direct hotel PMS data unless impersonating
+    return false;
+  }
+
   if (user.assignedHostel) {
     const assignedId = typeof user.assignedHostel === 'object' && user.assignedHostel !== null
       ? (user.assignedHostel._id ? user.assignedHostel._id.toString() : user.assignedHostel.toString())
@@ -85,9 +90,20 @@ const getHostelFilter = async (user, queryHostel) => {
     return { hostel: { $in: hostelIds } };
   }
 
+  if (user.role === 'sales') {
+    const err = new Error('Sales accounts cannot access property PMS operational records directly');
+    err.statusCode = 403;
+    throw err;
+  }
+
   const staffHostel = typeof user.assignedHostel === 'object' && user.assignedHostel !== null
     ? (user.assignedHostel._id || user.assignedHostel)
     : user.assignedHostel;
+  if (!staffHostel) {
+    const err = new Error('No property assigned to your account');
+    err.statusCode = 403;
+    throw err;
+  }
   return { hostel: staffHostel };
 };
 

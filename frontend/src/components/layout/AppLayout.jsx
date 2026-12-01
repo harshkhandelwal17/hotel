@@ -238,8 +238,11 @@ const AppLayout = ({ children }) => {
   // Global Keyboard Shortcuts (⌘K / Ctrl+K, single-key navigation & cheatsheet)
   useEffect(() => {
     const handleGlobalKeyDown = (e) => {
-      // 1. Toggle Command Palette with Cmd+K or Ctrl+K (works anywhere!)
+      // 1. Toggle Command Palette with Cmd+K or Ctrl+K (skip on POS where Ctrl+K prints Kitchen KOT)
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        if (e.defaultPrevented || location.pathname.startsWith('/pos') || location.pathname.startsWith('/restaurant')) {
+          return;
+        }
         e.preventDefault();
         setShowCommandPalette(prev => !prev);
         return;
@@ -282,11 +285,15 @@ const AppLayout = ({ children }) => {
           e.preventDefault();
           navigate('/payments');
         } else if (k === 'l') {
-          e.preventDefault();
-          navigate('/laundry');
+          if (user?.role === 'superadmin' || activeHostel?.laundryEnabled) {
+            e.preventDefault();
+            navigate('/laundry');
+          }
         } else if (k === 'f') {
-          e.preventDefault();
-          navigate('/admin/reports');
+          if (user?.role === 'admin' || user?.role === 'superadmin') {
+            e.preventDefault();
+            navigate('/admin/reports');
+          }
         } else if (k === 'g') {
           e.preventDefault();
           navigate('/guests');
@@ -296,7 +303,7 @@ const AppLayout = ({ children }) => {
 
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [showCommandPalette, showShortcutsModal, navigate]);
+  }, [showCommandPalette, showShortcutsModal, navigate, location.pathname, user?.role, activeHostel?.laundryEnabled]);
 
   const [isAlertMuted, setIsAlertMuted] = useState(soundAlert.getMuteState());
 
@@ -428,7 +435,10 @@ const AppLayout = ({ children }) => {
     ? (hostels.find(h => h._id === assignedHostelId) || user?.assignedHostel || hostels[0])
     : (globalProperty !== 'all' ? (hostels.find(h => h._id === globalProperty) || hostels[0]) : (hostels[0] || null));
 
-  const isCurrentPropertyExpired = isHostelExpired(activeHostel);
+  const isCurrentPropertyExpired =
+    globalProperty === 'all' && user?.role === 'admin' && hostels.length > 1
+      ? hostels.every(isHostelExpired)
+      : isHostelExpired(activeHostel);
 
   const [isAdminMenuOpen, setIsAdminMenuOpen] = useState(false);
   const adminMenuRef = useRef(null);
@@ -589,14 +599,32 @@ const AppLayout = ({ children }) => {
 
   const handleReturnToAdminPortal = () => {
     const returnUrl = localStorage.getItem('impersonateReturnUrl') || '/superadmin';
-    const saToken = localStorage.getItem('superAdminToken') || localStorage.getItem('salesAdminToken');
+    const preferSales = returnUrl === '/sales';
+    const saToken = preferSales
+      ? (localStorage.getItem('salesAdminToken') || localStorage.getItem('superAdminToken'))
+      : (localStorage.getItem('superAdminToken') || localStorage.getItem('salesAdminToken'));
+
     if (saToken) {
       localStorage.setItem('token', saToken);
-      localStorage.removeItem('superAdminToken');
-      localStorage.removeItem('salesAdminToken');
-      localStorage.removeItem('impersonateReturnUrl');
+      if (preferSales && localStorage.getItem('salesAdminToken')) {
+        localStorage.removeItem('salesAdminToken');
+        if (localStorage.getItem('superAdminToken')) {
+          localStorage.setItem('impersonateReturnUrl', '/superadmin');
+        } else {
+          localStorage.removeItem('impersonateReturnUrl');
+        }
+      } else {
+        localStorage.removeItem('superAdminToken');
+        localStorage.removeItem('salesAdminToken');
+        localStorage.removeItem('impersonateReturnUrl');
+      }
       localStorage.removeItem('user');
-      window.location.href = returnUrl;
+      if (window.location.protocol === 'file:') {
+        window.location.hash = `#${returnUrl}`;
+        window.location.reload();
+      } else {
+        window.location.href = returnUrl;
+      }
     }
   };
 

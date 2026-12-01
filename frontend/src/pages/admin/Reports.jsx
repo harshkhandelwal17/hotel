@@ -344,6 +344,21 @@ const Reports = () => {
     }).sort((a, b) => new Date(b.sentDate || b.createdAt) - new Date(a.sentDate || a.createdAt));
   }, [laundryOrders, hostelFilter, searchQuery, activeDateTimeRange]);
 
+  // Check if Laundry Module is enabled for the selected property filter
+  const isLaundryEnabled = useMemo(() => {
+    if (hostelFilter === 'all') {
+      return hostels.some(h => Boolean(h.laundryEnabled));
+    }
+    const found = hostels.find(h => (h._id || h) === hostelFilter);
+    return Boolean(found?.laundryEnabled);
+  }, [hostels, hostelFilter]);
+
+  useEffect(() => {
+    if (activeTab === 'laundry' && !isLaundryEnabled) {
+      setActiveTab('transactions');
+    }
+  }, [activeTab, isLaundryEnabled]);
+
   // Check if Restaurant POS is enabled for the selected property filter
   const isRestaurantEnabled = useMemo(() => {
     if (hostelFilter === 'all') {
@@ -1266,12 +1281,14 @@ const Reports = () => {
           >
             <BookOpen size={14} /> Khata & Credit
           </button>
-          <button 
-            onClick={() => setActiveTab('laundry')} 
-            className={`px-3.5 sm:px-4 py-2 text-xs font-bold rounded-lg transition-all text-center whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 cursor-pointer ${activeTab === 'laundry' ? 'bg-white shadow-xs text-gray-900' : 'text-gray-500 hover:text-gray-900'}`}
-          >
-            <Shirt size={14} /> Laundry ({filteredLaundryOrders.length})
-          </button>
+          {isLaundryEnabled && (
+            <button 
+              onClick={() => setActiveTab('laundry')} 
+              className={`px-3.5 sm:px-4 py-2 text-xs font-bold rounded-lg transition-all text-center whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 cursor-pointer ${activeTab === 'laundry' ? 'bg-white shadow-xs text-gray-900' : 'text-gray-500 hover:text-gray-900'}`}
+            >
+              <Shirt size={14} /> Laundry ({filteredLaundryOrders.length})
+            </button>
+          )}
           <button 
             onClick={() => setActiveTab('brokers')} 
             className={`px-3.5 sm:px-4 py-2 text-xs font-bold rounded-lg transition-all text-center whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 cursor-pointer ${activeTab === 'brokers' ? 'bg-white shadow-xs text-gray-900' : 'text-gray-500 hover:text-gray-900'}`}
@@ -1290,7 +1307,7 @@ const Reports = () => {
             Open Food POS <ArrowRight size={14} />
           </Link>
         )}
-        {activeTab === 'laundry' && (
+        {activeTab === 'laundry' && isLaundryEnabled && (
           <Link to="/laundry" className="text-xs font-bold text-gray-700 hover:text-gray-900 flex items-center gap-1.5 bg-gray-50 hover:bg-gray-100 border border-gray-200 px-3 py-2 rounded-xl transition-colors">
             Open Laundry Module <ArrowRight size={14} />
           </Link>
@@ -1423,7 +1440,7 @@ const Reports = () => {
         </div>
       )}
 
-      {activeTab === 'laundry' && (
+      {activeTab === 'laundry' && isLaundryEnabled && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="bg-white p-4 rounded-2xl border border-gray-200/90 shadow-2xs">
             <p className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Total Laundry Billed</p>
@@ -1958,7 +1975,7 @@ const Reports = () => {
                 </tbody>
               </table>
             </div>
-          ) : activeTab === 'laundry' ? (
+          ) : activeTab === 'laundry' && isLaundryEnabled ? (
             <table className="w-full text-left text-sm whitespace-nowrap">
               <thead className="bg-gray-50 border-b border-gray-200">
                 <tr>

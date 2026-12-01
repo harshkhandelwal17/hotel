@@ -7,14 +7,40 @@ const morgan = require('morgan');
 
 const app = express();
 
+// Trust proxy when running behind Nginx / Cloudflare / Vercel
+app.set('trust proxy', 1);
+
+const explicitCorsOrigins = new Set([
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:4173',
+  'http://127.0.0.1:4173',
+  'https://nxhotel.nexisparkx.com',
+  'http://nxhotel.nexisparkx.com',
+  ...(process.env.CORS_ORIGINS ? process.env.CORS_ORIGINS.split(',').map(s => s.trim()).filter(Boolean) : []),
+  ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL.trim()] : [])
+]);
+
 // Middlewares
 app.use(cors({
-  origin: true,
+  origin: (origin, callback) => {
+    // Allow non-browser / Electron file:// requests (no Origin or 'null')
+    if (!origin || origin === 'null') return callback(null, true);
+    if (
+      explicitCorsOrigins.has(origin) ||
+      /^https?:\/\/([a-z0-9-]+\.)?nexisparkx\.com$/i.test(origin) ||
+      /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin) ||
+      /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
+    ) {
+      return callback(null, true);
+    }
+    return callback(new Error('CORS origin not allowed'));
+  },
   credentials: true,
   maxAge: 86400 // Cache CORS preflight OPTIONS in browsers for 24 hours (cuts network latency in half)
 }));
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+app.use(express.json({ limit: '15mb' }));
+app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 app.use(compression()); // Compress all routes for blazing fast APIs
 app.use(helmet({
   crossOriginResourcePolicy: false,
@@ -73,8 +99,9 @@ app.use('/uploads', express.static(path.join(__dirname, '../uploads'), {
   maxAge: '7d',
   etag: true,
   lastModified: true,
+  dotfiles: 'deny',
   setHeaders: (res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   }
 }));
@@ -83,10 +110,11 @@ app.use('/uploads', express.static(path.join(__dirname, '../uploads'), {
 app.use((err, req, res, next) => {
   console.error(err.stack);
   const statusCode = err.statusCode || 500;
+  const isProd = process.env.NODE_ENV === 'production';
   res.status(statusCode).json({
     success: false,
-    message: err.message || 'Internal Server Error',
-    errors: err.errors || []
+    message: statusCode >= 500 && isProd ? 'Internal Server Error' : (err.message || 'Internal Server Error'),
+    ...(isProd ? {} : { errors: err.errors || [] })
   });
 });
 

@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useContext } from 'react';
 import { createPortal } from 'react-dom';
+import { Link } from 'react-router-dom';
 import axios from 'axios';
+import { navigateSafe } from '../../utils/navigation';
 import { 
   ShieldAlert, 
   Users, 
@@ -391,11 +393,11 @@ const SuperAdminDashboard = () => {
       }
 
       if (targetUser.role === 'sales') {
-        window.location.href = '/sales';
+        navigateSafe('/sales');
       } else if (targetUser.role === 'superadmin') {
-        window.location.href = '/superadmin';
+        navigateSafe('/superadmin');
       } else {
-        window.location.href = '/dashboard';
+        navigateSafe('/dashboard');
       }
     } catch (err) {
       console.error('Impersonation error:', err);
@@ -537,6 +539,7 @@ const SuperAdminDashboard = () => {
     if (!selectedEditHostel) return;
     try {
       setSavingEditProperty(true);
+      const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
       const payload = { ...editPropertyForm };
       if (!payload.owner) delete payload.owner;
       const res = await axios.put(`${API}/api/hostels/${selectedEditHostel._id}`, payload);
@@ -766,14 +769,14 @@ const SuperAdminDashboard = () => {
                 <span>New Owner</span>
               </button>
 
-              <a
-                href="/sales"
+              <Link
+                to="/sales"
                 className="hidden lg:inline-flex px-3 py-2 bg-white hover:bg-slate-50 text-slate-750 font-bold text-xs rounded-xl border border-slate-200 transition-all shadow-2xs active:scale-95 items-center gap-1.5 cursor-pointer shrink-0"
                 title="Directly launch Field Sales Operations Portal"
               >
                 <Briefcase size={13} className="text-slate-600" />
                 <span>Sales Portal</span>
-              </a>
+              </Link>
 
               <button
                 onClick={fetchData}
@@ -791,7 +794,7 @@ const SuperAdminDashboard = () => {
                 </div>
                 <button
                   type="button"
-                  onClick={() => logout ? logout() : (localStorage.clear(), window.location.href = '/login')}
+                  onClick={() => logout ? logout() : (localStorage.clear(), navigateSafe('/login'))}
                   className="flex items-center gap-1 px-2.5 py-1.5 text-rose-600 hover:text-white bg-rose-50 hover:bg-rose-600 border border-rose-200 hover:border-rose-600 rounded-xl font-black text-xs transition-all shadow-2xs active:scale-95 cursor-pointer shrink-0"
                   title="Sign out of Super Admin Console"
                 >
@@ -2512,7 +2515,7 @@ const SuperAdminDashboard = () => {
 
           <button
             type="button"
-            onClick={() => logout ? logout() : (localStorage.clear(), window.location.href = '/login')}
+            onClick={() => logout ? logout() : (localStorage.clear(), navigateSafe('/login'))}
             className="flex flex-col items-center justify-center w-14 h-full text-rose-600 hover:text-rose-700 transition-colors cursor-pointer"
             title="Logout"
           >
@@ -2528,7 +2531,7 @@ const SuperAdminDashboard = () => {
           isOpen={Boolean(selectedOtaHostel)}
           onClose={() => {
             setSelectedOtaHostel(null);
-            fetchHostels();
+            fetchData();
           }}
         />
       )}

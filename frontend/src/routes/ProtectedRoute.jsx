@@ -14,8 +14,8 @@ const ProtectedRoute = ({ allowedRoles }) => {
   }
 
   if (allowedRoles && user.role !== 'superadmin' && !allowedRoles.includes(user.role)) {
-    // Superadmin has universal access; regular staff without permission land on /dashboard
-    return <Navigate to="/dashboard" replace />;
+    const fallbackRoute = user.role === 'sales' ? '/sales' : '/dashboard';
+    return <Navigate to={fallbackRoute} replace />;
   }
 
   return <Outlet />;

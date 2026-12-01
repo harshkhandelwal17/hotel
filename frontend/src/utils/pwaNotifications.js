@@ -230,7 +230,12 @@ export const triggerDeviceNotification = async ({
     notif.onclick = () => {
       window.focus();
       if (data?.url && typeof window !== 'undefined') {
-        window.location.href = data.url;
+        if (window.location.protocol === 'file:') {
+          const clean = data.url.startsWith('/') ? data.url : `/${data.url}`;
+          window.location.hash = `#${clean}`;
+        } else {
+          window.location.href = data.url;
+        }
       }
       notif.close();
     };

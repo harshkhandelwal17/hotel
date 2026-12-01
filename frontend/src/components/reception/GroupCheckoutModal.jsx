@@ -28,8 +28,6 @@ export default function GroupCheckoutModal({
   onClose,
   onSuccess
 }) {
-  if (!isOpen || !groupId) return null;
-
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -45,6 +43,7 @@ export default function GroupCheckoutModal({
 
   // Fetch group stays and current billing status
   useEffect(() => {
+    if (!isOpen || !groupId) return;
     let active = true;
     setLoading(true);
     setError('');
@@ -67,7 +66,7 @@ export default function GroupCheckoutModal({
       });
 
     return () => { active = false; };
-  }, [groupId]);
+  }, [isOpen, groupId]);
 
   const activeStays = groupData?.stays?.filter(s =>
     ['Upcoming', 'Active', 'Checkout Due', 'Overdue'].includes(s.status)
@@ -114,6 +113,8 @@ export default function GroupCheckoutModal({
       setSubmitting(false);
     }
   };
+
+  if (!isOpen || !groupId) return null;
 
   return createPortal(
     <div

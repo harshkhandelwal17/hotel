@@ -212,10 +212,6 @@ const Laundry = () => {
     }
   };
 
-  useEffect(() => {
-    fetchOrders();
-  }, [selectedHostel, statusFilter, paymentFilter]);
-
   // Check if laundry is enabled for active property
   const currentPropertyDoc = useMemo(() => {
     if (user?.role === 'receptionist') {
@@ -236,6 +232,14 @@ const Laundry = () => {
     // If admin viewing 'all', check if at least one property has it enabled
     return hostels.some(h => h.laundryEnabled);
   }, [user, selectedHostel, currentPropertyDoc, hostels]);
+
+  useEffect(() => {
+    if (isLaundryEnabled) {
+      fetchOrders();
+    } else {
+      setLoading(false);
+    }
+  }, [selectedHostel, statusFilter, paymentFilter, isLaundryEnabled]);
 
   // Filtered Orders
   const filteredOrders = useMemo(() => {
@@ -511,14 +515,15 @@ const Laundry = () => {
     const printWindow = window.open('', '_blank');
     if (!printWindow) return alert('Please allow popups to print laundry challan');
 
-    const hostelName = order.hostel?.name || 'Hotel Property';
-    const hostelAddress = order.hostel?.address || '';
+    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const hostelName = esc(order.hostel?.name || 'Hotel Property');
+    const hostelAddress = esc(order.hostel?.address || '');
 
     const html = `
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Laundry Challan - ${order.orderNumber}</title>
+        <title>Laundry Challan - ${esc(order.orderNumber)}</title>
         <style>
           body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; padding: 25px; color: #111; }
           .header { text-align: center; border-bottom: 2px dashed #ccc; padding-bottom: 15px; margin-bottom: 20px; }
@@ -549,14 +554,14 @@ const Laundry = () => {
 
         <div class="meta-grid">
           <div class="meta-col">
-            <strong>Challan No:</strong> ${order.orderNumber}<br/>
-            <strong>Vendor / Dhobi:</strong> ${order.vendorName} ${order.vendorPhone ? `(${order.vendorPhone})` : ''}<br/>
+            <strong>Challan No:</strong> ${esc(order.orderNumber)}<br/>
+            <strong>Vendor / Dhobi:</strong> ${esc(order.vendorName)} ${order.vendorPhone ? `(${esc(order.vendorPhone)})` : ''}<br/>
             <strong>Dispatched Date:</strong> ${format(new Date(order.sentDate), 'dd MMM yyyy, hh:mm a')}
           </div>
           <div class="meta-col" style="text-align: right;">
             <strong>Expected Return:</strong> ${order.expectedReturnDate ? format(new Date(order.expectedReturnDate), 'dd MMM yyyy') : 'As agreed'}<br/>
-            <strong>Status:</strong> ${order.status}<br/>
-            <strong>Dispatched By:</strong> ${order.dispatchedBy?.name || 'Reception Staff'}
+            <strong>Status:</strong> ${esc(order.status)}<br/>
+            <strong>Dispatched By:</strong> ${esc(order.dispatchedBy?.name || 'Reception Staff')}
           </div>
         </div>
 
@@ -576,7 +581,7 @@ const Laundry = () => {
             ${(order.items || []).map((it, idx) => `
               <tr>
                 <td class="text-center">${idx + 1}</td>
-                <td><strong>${it.itemName}</strong></td>
+                <td><strong>${esc(it.itemName)}</strong></td>
                 <td class="text-center">${it.sentCount || 0}</td>
                 <td class="text-center">${order.status === 'Received' ? (it.receivedCount || 0) : '-'}</td>
                 <td class="text-center">${it.damagedOrMissingCount || 0}</td>
@@ -593,7 +598,7 @@ const Laundry = () => {
               <td class="text-right">₹${order.totalAmount || 0}</td>
             </tr>
             <tr>
-              <td colspan="6" class="text-right"><strong>Amount Paid (${order.paymentMethod || 'Cash'}):</strong></td>
+              <td colspan="6" class="text-right"><strong>Amount Paid (${esc(order.paymentMethod || 'Cash')}):</strong></td>
               <td class="text-right" style="color: green; font-weight: bold;">₹${order.paidAmount || 0}</td>
             </tr>
             <tr>
@@ -605,7 +610,7 @@ const Laundry = () => {
           </tbody>
         </table>
 
-        ${order.notes ? `<p style="font-size: 12px; font-style: italic;"><strong>Notes:</strong> ${order.notes}</p>` : ''}
+        ${order.notes ? `<p style="font-size: 12px; font-style: italic;"><strong>Notes:</strong> ${esc(order.notes)}</p>` : ''}
 
         <div class="signatures">
           <div class="sig-box">Dispatched By (Hotel Staff)</div>

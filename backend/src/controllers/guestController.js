@@ -16,8 +16,8 @@ exports.createGuest = async (req, res, next) => {
       await assertHostelAccess(req.user, hostel, true);
     }
 
-    // Strip immutable fields
-    const { _id, __v, createdAt, updatedAt, isSearching, ...payload } = { ...req.body, hostel };
+    // Strip immutable / restricted fields
+    const { _id, __v, createdAt, updatedAt, isSearching, ledgerBalance, ...payload } = { ...req.body, hostel };
 
     // Remove empty mobile
     if (payload.mobileNumber === '' || payload.mobileNumber === null) {
@@ -61,7 +61,8 @@ exports.getGuests = async (req, res, next) => {
     const filter = await getHostelFilter(req.user, req.query.hostel);
 
     if (req.query.search) {
-      const regex = new RegExp(req.query.search, 'i');
+      const escaped = req.query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(escaped, 'i');
       filter.$or = [
         { fullName: regex },
         { mobileNumber: regex },
@@ -149,8 +150,8 @@ exports.getGuest = async (req, res, next) => {
 
 exports.updateGuest = async (req, res, next) => {
   try {
-    // Strip immutable / restricted fields from body (including hostel reassignment)
-    const { _id, __v, createdAt, updatedAt, hostel, ...updateData } = req.body;
+    // Strip immutable / restricted fields from body (including hostel reassignment & ledgerBalance)
+    const { _id, __v, createdAt, updatedAt, hostel, ledgerBalance, ...updateData } = req.body;
 
     // Remove empty mobile so it doesn't overwrite with blank
     if (updateData.mobileNumber === '' || updateData.mobileNumber === null) {
@@ -162,9 +163,7 @@ exports.updateGuest = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Guest not found' });
     }
 
-    if (!(await userCanAccessHostel(req.user, guest.hostel))) {
-      return res.status(403).json({ success: false, message: 'Not authorized for this guest' });
-    }
+    await assertHostelAccess(req.user, guest.hostel, true);
 
     guest = await Guest.findByIdAndUpdate(req.params.id, { $set: updateData }, {
       new: true,

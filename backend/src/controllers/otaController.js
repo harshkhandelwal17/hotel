@@ -1,12 +1,22 @@
 const mongoose = require('mongoose');
+const crypto = require('crypto');
 const OtaConfig = require('../models/OtaConfig');
 const Hostel = require('../models/Hostel');
 const Room = require('../models/Room');
 const Stay = require('../models/Stay');
 const Guest = require('../models/Guest');
 const { getHostelFilter, assertHostelAccess, userCanAccessHostel } = require('../utils/hostelAccess');
+const { assertSafeExternalUrl } = require('../utils/urlSecurity');
 const { generateIcalFeed, parseIcalFeed } = require('../services/otaIcalService');
 const { parseBookingEmail } = require('../services/otaParserService');
+
+function timingSafeMatch(a, b) {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(String(a));
+  const bufB = Buffer.from(String(b));
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 // Helper to resolve target hostel
 const resolveHostelId = async (req) => {
@@ -57,7 +67,7 @@ exports.getOtaConfig = async (req, res, next) => {
       });
     }
 
-    let config = await OtaConfig.findOne({ hostel: hostelId }).populate('roomMappings.assignedRooms', 'roomNumber category price24h');
+    let config = await OtaConfig.findOne({ hostel: hostelId }).populate('roomMappings.assignedRooms', 'roomNumber roomType category price24h');
     if (!config) {
       config = await OtaConfig.create({
         hostel: hostelId,
@@ -74,8 +84,8 @@ exports.getOtaConfig = async (req, res, next) => {
     }
 
     // Get all distinct room categories in this hostel
-    const rooms = await Room.find({ hostel: hostelId, status: { $ne: 'Inactive' } }).select('roomNumber category price24h');
-    const categories = Array.from(new Set(rooms.map(r => r.category || 'Standard'))).filter(Boolean);
+    const rooms = await Room.find({ hostel: hostelId, status: { $ne: 'Inactive' } }).select('roomNumber roomType category price24h');
+    const categories = Array.from(new Set(rooms.map(r => r.roomType || r.category || 'Standard'))).filter(Boolean);
 
     const protocol = req.headers['x-forwarded-proto'] || req.protocol || 'http';
     const host = req.get('host');
@@ -114,9 +124,7 @@ exports.updateOtaConfig = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Hostel context is required' });
     }
 
-    if (!(await userCanAccessHostel(req.user, hostelId))) {
-      return res.status(403).json({ success: false, message: 'Not authorized for this hostel' });
-    }
+    await assertHostelAccess(req.user, hostelId, true);
 
     const hostel = await Hostel.findById(hostelId).select('name otaSyncEnabled');
     if (!hostel) {
@@ -139,15 +147,29 @@ exports.updateOtaConfig = async (req, res, next) => {
 
     if (enabled !== undefined) {
       config.enabled = Boolean(enabled);
-      // Sync flag to hostel document
-      await Hostel.findByIdAndUpdate(hostelId, { otaSyncEnabled: Boolean(enabled) });
+      // Only Super Admin may flip the master otaSyncEnabled feature toggle on Hostel
+      if (req.user.role === 'superadmin') {
+        await Hostel.findByIdAndUpdate(hostelId, { otaSyncEnabled: Boolean(enabled) });
+      }
     }
 
     if (channels && Array.isArray(channels)) {
+      for (const ch of channels) {
+        if (ch.externalIcalUrl && ch.externalIcalUrl.trim() !== '') {
+          await assertSafeExternalUrl(ch.externalIcalUrl.trim(), { allowHttp: true });
+        }
+      }
       config.channels = channels;
     }
 
     if (roomMappings && Array.isArray(roomMappings)) {
+      const candidateRoomIds = roomMappings.flatMap(m => Array.isArray(m.assignedRooms) ? m.assignedRooms : []).filter(Boolean);
+      if (candidateRoomIds.length > 0) {
+        const ownedCount = await Room.countDocuments({ _id: { $in: candidateRoomIds }, hostel: hostelId });
+        if (ownedCount !== new Set(candidateRoomIds.map(String)).size) {
+          return res.status(403).json({ success: false, message: 'Assigned rooms must belong to this property' });
+        }
+      }
       config.roomMappings = roomMappings;
     }
 
@@ -160,13 +182,12 @@ exports.updateOtaConfig = async (req, res, next) => {
     }
 
     if (resetToken) {
-      const crypto = require('crypto');
       config.secretToken = crypto.randomBytes(16).toString('hex');
     }
 
     await config.save();
 
-    const populated = await OtaConfig.findById(config._id).populate('roomMappings.assignedRooms', 'roomNumber category price24h');
+    const populated = await OtaConfig.findById(config._id).populate('roomMappings.assignedRooms', 'roomNumber roomType category price24h');
 
     res.status(200).json({
       success: true,
@@ -191,7 +212,7 @@ exports.exportIcalFeed = async (req, res, next) => {
     }
 
     const config = await OtaConfig.findOne({ hostel: hostelId });
-    if (!config || config.secretToken !== token) {
+    if (!config || !timingSafeMatch(config.secretToken, token)) {
       return res.status(403).send('Unauthorized iCal token');
     }
 
@@ -209,7 +230,7 @@ exports.exportIcalFeed = async (req, res, next) => {
       hostel: hostelId,
       status: { $in: ['Upcoming', 'Active', 'Checkout Due', 'Overdue'] }
     })
-      .populate('room', 'roomNumber category')
+      .populate('room', 'roomNumber roomType category')
       .populate('guest', 'fullName');
 
     const icsContent = generateIcalFeed(hostel, stays, category);
@@ -246,35 +267,33 @@ exports.exportIcalFeed = async (req, res, next) => {
 // @access  Public (Webhook / Secret key check)
 exports.handleInboundEmailWebhook = async (req, res, next) => {
   try {
-    // Webhook payload from SendGrid / Mailgun / direct JSON:
     const rawBody = req.body.text || req.body.html || req.body.body || req.body.email || '';
     const subject = req.body.subject || '';
     const sender = req.body.from || req.body.sender || '';
     const recipient = req.body.to || req.body.recipient || '';
 
-    let hostelId = req.query.hostelId || req.body.hostelId;
+    const suppliedToken = req.query.token || req.headers['x-ota-secret'] || req.body.secretToken || '';
+    const hostelId = req.query.hostelId || req.body.hostelId;
 
-    // Find matching OtaConfig
+    // Require authentication via unique per-property inboundEmailKey in recipient OR secretToken
     let config = null;
-    if (hostelId && mongoose.Types.ObjectId.isValid(hostelId)) {
-      config = await OtaConfig.findOne({ hostel: hostelId });
-    } else {
-      // Try to find by inboundEmailKey in recipient (e.g. ota_abc123@...)
-      const keyMatch = recipient.match(/ota_([a-zA-Z0-9]+)/i);
-      if (keyMatch) {
-        config = await OtaConfig.findOne({ inboundEmailKey: keyMatch[0].toLowerCase() });
-      }
-      if (!config) {
-        // Try matching by hotel email
-        const h = await Hostel.findOne({ email: sender.toLowerCase() });
-        if (h) config = await OtaConfig.findOne({ hostel: h._id });
+    const keyMatch = recipient.match(/ota[-_]([a-zA-Z0-9]+)/i);
+    if (keyMatch) {
+      const normalizedKey = keyMatch[0].toLowerCase().replace(/^ota-/, '');
+      config = await OtaConfig.findOne({
+        $or: [{ inboundEmailKey: normalizedKey }, { inboundEmailKey: keyMatch[0].toLowerCase() }]
+      });
+    } else if (hostelId && mongoose.Types.ObjectId.isValid(hostelId) && suppliedToken) {
+      const candidate = await OtaConfig.findOne({ hostel: hostelId });
+      if (candidate && timingSafeMatch(candidate.secretToken, suppliedToken)) {
+        config = candidate;
       }
     }
 
     if (!config) {
-      return res.status(200).json({
+      return res.status(401).json({
         success: false,
-        message: 'No matching OTA configuration found for this inbound email.'
+        message: 'Unauthorized or unmatched OTA inbound webhook credentials.'
       });
     }
 
@@ -356,9 +375,9 @@ exports.handleInboundEmailWebhook = async (req, res, next) => {
       }
     }
 
-    // Fallback: Find any available room in this category or any room in hostel
+    // Fallback: Find any active unbooked room in this property
     if (!targetRoom) {
-      const allHostelRooms = await Room.find({ hostel: config.hostel, status: 'Available' });
+      const allHostelRooms = await Room.find({ hostel: config.hostel, status: 'Active' });
       for (const rm of allHostelRooms) {
         const conflict = await Stay.findOne({
           room: rm._id,
@@ -373,13 +392,21 @@ exports.handleInboundEmailWebhook = async (req, res, next) => {
       }
     }
 
-    // If still no available room, pick first active room to avoid failing
     if (!targetRoom) {
-      targetRoom = await Room.findOne({ hostel: config.hostel, status: { $ne: 'Inactive' } });
-    }
-
-    if (!targetRoom) {
-      throw new Error('No rooms exist in this hostel to assign reservation');
+      config.logs.unshift({
+        source: parsed.channel,
+        action: 'no_room_available',
+        bookingNumber: parsed.bookingNumber,
+        guestName: parsed.guestName,
+        message: `Overbooking prevented: No vacant Active room found for ${parsed.bookingNumber} (${parsed.roomCategory})`,
+        status: 'warning'
+      });
+      if (config.logs.length > 50) config.logs = config.logs.slice(0, 50);
+      await config.save();
+      return res.status(409).json({
+        success: false,
+        message: 'No vacant room available for the requested dates'
+      });
     }
 
     // Determine initial status: If checkIn is today, Active; otherwise Upcoming
@@ -407,12 +434,6 @@ exports.handleInboundEmailWebhook = async (req, res, next) => {
         rawSnippet: parsed.rawSnippet
       }
     });
-
-    // Mark room occupied if check-in is today
-    if (isTodayCheckin) {
-      targetRoom.status = 'Occupied';
-      await targetRoom.save();
-    }
 
     // Add success log
     config.logs.unshift({
@@ -464,8 +485,16 @@ exports.testParseEmail = async (req, res, next) => {
 
     const targetHostelId = hostelId || (await resolveHostelId(req));
     if (targetHostelId && mongoose.Types.ObjectId.isValid(targetHostelId)) {
+      await assertHostelAccess(req.user, targetHostelId, Boolean(createReservation));
+      if (req.user.role !== 'superadmin') {
+        const hostelDoc = await Hostel.findById(targetHostelId).select('otaSyncEnabled');
+        if (!hostelDoc || !hostelDoc.otaSyncEnabled) {
+          return res.status(403).json({ success: false, message: 'OTA Channel Sync module is disabled for this property by Super Admin.' });
+        }
+      }
+
       const config = await OtaConfig.findOne({ hostel: targetHostelId });
-      const allRooms = await Room.find({ hostel: targetHostelId, status: { $ne: 'Inactive' } });
+      const allRooms = await Room.find({ hostel: targetHostelId, status: 'Active' });
 
       // Match room based on mapping
       const mapping = (config?.roomMappings || []).find(m =>
@@ -479,7 +508,7 @@ exports.testParseEmail = async (req, res, next) => {
       }
 
       if (!resolvedRoom) {
-        resolvedRoom = allRooms.find(r => (r.category || '').toLowerCase() === (parsed.roomCategory || '').toLowerCase()) || allRooms[0];
+        resolvedRoom = allRooms.find(r => (r.roomType || r.category || '').toLowerCase() === (parsed.roomCategory || '').toLowerCase()) || allRooms[0];
       }
 
       // If user requested to actually create the test reservation in their PMS:
@@ -529,11 +558,6 @@ exports.testParseEmail = async (req, res, next) => {
             }
           });
 
-          if (isToday) {
-            resolvedRoom.status = 'Occupied';
-            await resolvedRoom.save();
-          }
-
           config.logs.unshift({
             source: `${parsed.channel} (Test)`,
             action: 'test_simulation_booking',
@@ -558,7 +582,7 @@ exports.testParseEmail = async (req, res, next) => {
         resolvedRoom: resolvedRoom ? {
           _id: resolvedRoom._id,
           roomNumber: resolvedRoom.roomNumber,
-          category: resolvedRoom.category,
+          category: resolvedRoom.roomType || resolvedRoom.category,
           price24h: resolvedRoom.price24h
         } : null,
         createdStay: createdStay ? {
@@ -593,10 +617,12 @@ const syncHostelExternalIcal = async (config) => {
 
   for (const ch of channelsToSync) {
     try {
+      await assertSafeExternalUrl(ch.externalIcalUrl, { allowHttp: true });
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 12000);
       const response = await fetch(ch.externalIcalUrl, {
         signal: controller.signal,
+        redirect: 'error',
         headers: { 'User-Agent': 'HotelPMS-OTA-Sync/1.0' }
       });
       clearTimeout(timeoutId);
@@ -622,14 +648,23 @@ const syncHostelExternalIcal = async (config) => {
         });
 
         if (existingStay) {
-          // If dates changed in external feed, update them
+          // If dates changed in external feed, verify no room overlap before updating
           if (ev.startDate && ev.endDate) {
             const hasChanged = existingStay.checkInDate.getTime() !== ev.startDate.getTime() ||
                                existingStay.expectedCheckOutDate.getTime() !== ev.endDate.getTime();
             if (hasChanged) {
-              existingStay.checkInDate = ev.startDate;
-              existingStay.expectedCheckOutDate = ev.endDate;
-              await existingStay.save();
+              const overlap = await Stay.findOne({
+                room: existingStay.room,
+                _id: { $ne: existingStay._id },
+                status: { $in: ['Upcoming', 'Active', 'Checkout Due', 'Overdue'] },
+                checkInDate: { $lt: ev.endDate },
+                expectedCheckOutDate: { $gt: ev.startDate }
+              });
+              if (!overlap) {
+                existingStay.checkInDate = ev.startDate;
+                existingStay.expectedCheckOutDate = ev.endDate;
+                await existingStay.save();
+              }
             }
           }
           continue;
@@ -668,8 +703,8 @@ const syncHostelExternalIcal = async (config) => {
           });
         }
 
-        // Room allocation: find available room with no conflicting stay
-        const allRooms = await Room.find({ hostel: config.hostel, status: { $ne: 'Inactive' } });
+        // Room allocation: find available Active room with no conflicting stay (never double-book)
+        const allRooms = await Room.find({ hostel: config.hostel, status: 'Active' });
         let targetRoom = null;
         for (const rm of allRooms) {
           const conflict = await Stay.findOne({
@@ -683,11 +718,18 @@ const syncHostelExternalIcal = async (config) => {
             break;
           }
         }
-        if (!targetRoom && allRooms.length > 0) {
-          targetRoom = allRooms[0];
-        }
 
-        if (!targetRoom) continue;
+        if (!targetRoom) {
+          config.logs.unshift({
+            source: ch.name,
+            action: 'no_room_available',
+            bookingNumber: ev.uid,
+            guestName,
+            message: `Skipped iCal event ${ev.uid} (${guestName}): no vacant room available for selected dates`,
+            status: 'warning'
+          });
+          continue;
+        }
 
         const now = new Date();
         const isToday = ev.startDate <= now && ev.endDate >= now;
@@ -712,11 +754,6 @@ const syncHostelExternalIcal = async (config) => {
             syncType: 'iCal'
           }
         });
-
-        if (isToday) {
-          targetRoom.status = 'Occupied';
-          await targetRoom.save();
-        }
 
         createdCount++;
       }
@@ -758,6 +795,8 @@ exports.syncIncomingIcal = async (req, res, next) => {
     if (!hostelId) {
       return res.status(400).json({ success: false, message: 'Hostel context required' });
     }
+
+    await assertHostelAccess(req.user, hostelId, true);
 
     const config = await OtaConfig.findOne({ hostel: hostelId });
     if (!config) {

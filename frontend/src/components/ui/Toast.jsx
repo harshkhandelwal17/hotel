@@ -1,4 +1,4 @@
-import { useState, createContext, useContext, useCallback } from 'react';
+import { useState, createContext, useContext, useCallback, useMemo } from 'react';
 import { CheckCircle2, XCircle, AlertTriangle, Info, X } from 'lucide-react';
 
 const ToastContext = createContext(null);
@@ -20,11 +20,23 @@ const colors = {
 export const ToastProvider = ({ children }) => {
   const [toasts, setToasts] = useState([]);
 
-  const toast = useCallback(({ message, type = 'info', duration = 3500 }) => {
-    const id = Date.now();
+  const baseToast = useCallback(({ message, type = 'info', duration = 3500 }) => {
+    const id = Date.now() + Math.random();
     setToasts(prev => [...prev, { id, message, type }]);
     setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), duration);
   }, []);
+
+  const toast = useMemo(() => {
+    const fn = (opts) => {
+      if (typeof opts === 'string') return baseToast({ message: opts, type: 'info' });
+      return baseToast(opts || {});
+    };
+    fn.success = (message, duration = 3500) => baseToast({ message, type: 'success', duration });
+    fn.error = (message, duration = 4000) => baseToast({ message, type: 'error', duration });
+    fn.warning = (message, duration = 3500) => baseToast({ message, type: 'warning', duration });
+    fn.info = (message, duration = 3500) => baseToast({ message, type: 'info', duration });
+    return fn;
+  }, [baseToast]);
 
   return (
     <ToastContext.Provider value={toast}>

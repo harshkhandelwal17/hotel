@@ -3,6 +3,7 @@ const Payment = require('../models/Payment');
 const Stay = require('../models/Stay');
 const Expense = require('../models/Expense');
 const Hostel = require('../models/Hostel');
+const { assertHostelAccess } = require('../utils/hostelAccess');
 const mongoose = require('mongoose');
 
 // Helper to get today's date string YYYY-MM-DD in IST (UTC+5:30)
@@ -46,18 +47,32 @@ async function resolveTargetHostel(inputHostel, reqUser) {
     }
   }
 
-  // Fallback to first available hostel in database
-  const anyHostel = await Hostel.findOne().select('_id');
-  if (anyHostel) return anyHostel._id.toString();
+  // Fallback only for superadmin browsing without query
+  if (reqUser?.role === 'superadmin') {
+    const anyHostel = await Hostel.findOne().select('_id');
+    if (anyHostel) return anyHostel._id.toString();
+  }
 
   return null;
 }
 
+// Helper to verify access, active subscription, and Super Admin Daily Register flag
+async function authorizeDailyRegisterAccess(targetHostel, reqUser, requireActive = false) {
+  await assertHostelAccess(reqUser, targetHostel, requireActive);
+  if (reqUser?.role === 'superadmin') return true;
+  const h = await Hostel.findById(targetHostel).select('dailyRegisterEnabled');
+  if (!h || !h.dailyRegisterEnabled) {
+    const err = new Error('Daily Register (रोकड़ बही) module is disabled for this property. Only Super Admin can activate it.');
+    err.statusCode = 403;
+    throw err;
+  }
+  return true;
+}
+
 // Helper to verify if Super Admin has enabled Daily Register for this hostel
 async function checkHostelDailyRegisterPermission(targetHostelId, reqUser) {
-  if (reqUser?.role === 'superadmin') return true;
-  const h = await Hostel.findById(targetHostelId).select('dailyRegisterEnabled');
-  return !!(h && h.dailyRegisterEnabled);
+  await authorizeDailyRegisterAccess(targetHostelId, reqUser, false);
+  return true;
 }
 
 // Helper to calculate previous day closing cash
@@ -146,7 +161,7 @@ exports.getRegister = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Property/Hostel ID is required' });
     }
 
-    const isAllowed = await checkHostelDailyRegisterPermission(targetHostel, req.user);
+    const isAllowed = await authorizeDailyRegisterAccess(targetHostel, req.user, false);
     if (!isAllowed) {
       return res.status(403).json({
         success: false,
@@ -205,7 +220,7 @@ exports.updateOpeningBalance = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Property/Hostel ID is required' });
     }
 
-    const isAllowed = await checkHostelDailyRegisterPermission(targetHostel, req.user);
+    const isAllowed = await authorizeDailyRegisterAccess(targetHostel, req.user, true);
     if (!isAllowed) {
       return res.status(403).json({
         success: false,
@@ -255,7 +270,7 @@ exports.updateHeaderMantras = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Property/Hostel ID is required' });
     }
 
-    const isAllowed = await checkHostelDailyRegisterPermission(targetHostel, req.user);
+    const isAllowed = await authorizeDailyRegisterAccess(targetHostel, req.user, true);
     if (!isAllowed) {
       return res.status(403).json({
         success: false,
@@ -320,7 +335,7 @@ exports.addEntry = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Property/Hostel ID is required' });
     }
 
-    const isAllowed = await checkHostelDailyRegisterPermission(targetHostel, req.user);
+    const isAllowed = await authorizeDailyRegisterAccess(targetHostel, req.user, true);
     if (!isAllowed) {
       return res.status(403).json({
         success: false,
@@ -402,7 +417,7 @@ exports.updateEntry = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Property/Hostel ID is required' });
     }
 
-    const isAllowed = await checkHostelDailyRegisterPermission(targetHostel, req.user);
+    const isAllowed = await authorizeDailyRegisterAccess(targetHostel, req.user, true);
     if (!isAllowed) {
       return res.status(403).json({
         success: false,
@@ -459,7 +474,7 @@ exports.deleteEntry = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Property/Hostel ID is required' });
     }
 
-    const isAllowed = await checkHostelDailyRegisterPermission(targetHostel, req.user);
+    const isAllowed = await authorizeDailyRegisterAccess(targetHostel, req.user, true);
     if (!isAllowed) {
       return res.status(403).json({
         success: false,
@@ -498,7 +513,7 @@ exports.syncFromSystem = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Property/Hostel ID is required' });
     }
 
-    const isAllowed = await checkHostelDailyRegisterPermission(targetHostel, req.user);
+    const isAllowed = await authorizeDailyRegisterAccess(targetHostel, req.user, true);
     if (!isAllowed) {
       return res.status(403).json({
         success: false,
@@ -534,6 +549,27 @@ exports.syncFromSystem = async (req, res, next) => {
       })
       .populate('guest', 'fullName mobileNumber');
 
+    // Prune stale synced_payment and synced_expense entries whose source doc was deleted
+    const dayPaymentIds = new Set(payments.map(p => p._id.toString()));
+    const dayExpenseIds = new Set();
+
+    // Fetch Expenses first so we can both prune & add cleanly
+    const expenses = await Expense.find({
+      hostel: targetHostel,
+      expenseDate: { $gte: dayStart, $lte: dayEnd }
+    });
+    expenses.forEach(e => dayExpenseIds.add(e._id.toString()));
+
+    register.entries = register.entries.filter(e => {
+      if (e.source === 'synced_payment' && e.relatedPayment && !dayPaymentIds.has(e.relatedPayment.toString())) {
+        return false;
+      }
+      if (e.source === 'synced_expense' && e.relatedExpense && !dayExpenseIds.has(e.relatedExpense.toString())) {
+        return false;
+      }
+      return true;
+    });
+
     // Track which payments are already synced
     const existingPaymentIds = new Set(
       register.entries
@@ -550,18 +586,21 @@ exports.syncFromSystem = async (req, res, next) => {
     for (const p of payments) {
       if (existingPaymentIds.has(p._id.toString())) continue;
 
+      const method = (p.paymentMethod || 'Cash').toLowerCase();
+      // Khata is unpaid credit and Wallet is pre-collected balance; neither is physical cash/online received today
+      if (method === 'khata' || method === 'wallet' || method === 'mixed') continue;
+
       const roomNum = p.stay?.room?.roomNumber || '—';
       const guestName = p.guest?.fullName || 'Walk-in Guest';
       const bid = p.stay ? (p.stay._id.toString().slice(-6).toUpperCase()) : 'DIR';
 
-      const method = (p.paymentMethod || 'Cash').toLowerCase();
       let cashAmt = 0;
       let cardAmt = 0;
       let onlineAmt = 0;
 
       if (method === 'cash') cashAmt = p.amount || 0;
       else if (method === 'card') cardAmt = p.amount || 0;
-      else onlineAmt = p.amount || 0; // UPI, Fab, Bank Transfer, Online
+      else onlineAmt = p.amount || 0; // UPI, Bank Transfer, Online
 
       register.entries.push({
         srNo: nextSrNo++,
@@ -582,12 +621,6 @@ exports.syncFromSystem = async (req, res, next) => {
 
       addedCount++;
     }
-
-    // 3. Fetch Expenses recorded on this date
-    const expenses = await Expense.find({
-      hostel: targetHostel,
-      expenseDate: { $gte: dayStart, $lte: dayEnd }
-    });
 
     const existingExpenseIds = new Set(
       register.entries
@@ -648,7 +681,7 @@ exports.getMonthlySummary = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Hostel is required' });
     }
 
-    const isAllowed = await checkHostelDailyRegisterPermission(targetHostel, req.user);
+    const isAllowed = await authorizeDailyRegisterAccess(targetHostel, req.user, false);
     if (!isAllowed) {
       return res.status(403).json({
         success: false,
@@ -656,7 +689,7 @@ exports.getMonthlySummary = async (req, res, next) => {
       });
     }
 
-    const ym = yearMonth || getTodayIST().slice(0, 7);
+    const ym = (yearMonth || getTodayIST().slice(0, 7)).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
     // Find all registers for this month
     const registers = await DailyRegister.find({

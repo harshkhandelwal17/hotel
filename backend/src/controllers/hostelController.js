@@ -1,5 +1,6 @@
 const Hostel = require('../models/Hostel');
 const User = require('../models/User');
+const { assertHostelAccess } = require('../utils/hostelAccess');
 
 exports.createHostel = async (req, res, next) => {
   try {
@@ -156,26 +157,61 @@ exports.getHostel = async (req, res, next) => {
 exports.updateHostel = async (req, res, next) => {
   try {
     let query = { _id: req.params.id };
-    if (req.user.role === 'admin') {
-      query.owner = req.user.id;
-    } else if (req.user.role === 'sales') {
-      query.$or = [{ onboardedBy: req.user.id }, { assignedSalesAgent: req.user.id }];
-    }
-    let updateData = { ...req.body };
-    if (req.user.role !== 'superadmin') {
-      // Normal admins & sales cannot alter core plan properties through this generic endpoint
-      delete updateData.plan;
-      delete updateData.planStatus;
-      delete updateData.planStartDate;
-      delete updateData.planEndDate;
-      delete updateData.planPrice;
-      delete updateData.billingCycle;
-      delete updateData.maxRooms;
-      delete updateData.owner;
-      delete updateData.assignedSalesAgent;
+    let updateData = {};
+
+    if (req.user.role === 'receptionist') {
+      // Receptionists may ONLY update operational POS/UPI counter fields for their assigned active property
+      await assertHostelAccess(req.user, req.params.id, true);
+      if (req.body.upiId !== undefined) updateData.upiId = String(req.body.upiId).trim();
+      if (req.body.upiPayeeName !== undefined) updateData.upiPayeeName = String(req.body.upiPayeeName).trim();
+      if (req.body.fssaiNumber !== undefined) updateData.fssaiNumber = String(req.body.fssaiNumber).trim();
+
+      if (Object.keys(updateData).length === 0) {
+        return res.status(403).json({
+          success: false,
+          message: 'Receptionists can only update UPI ID, Payee Name, or FSSAI License Number.'
+        });
+      }
     } else {
-      if (updateData.assignedSalesAgent === '' || updateData.assignedSalesAgent === 'unassigned' || updateData.assignedSalesAgent === null) {
-        updateData.assignedSalesAgent = null;
+      if (req.user.role === 'admin') {
+        query.owner = req.user.id;
+      } else if (req.user.role === 'sales') {
+        query.$or = [{ onboardedBy: req.user.id }, { assignedSalesAgent: req.user.id }];
+      }
+
+      updateData = { ...req.body };
+
+      if (req.user.role !== 'superadmin') {
+        // Block privilege escalation: non-superadmins cannot alter lock status, plan, ownership, or paid module toggles
+        const protectedFields = [
+          'isActive',
+          'plan',
+          'planStatus',
+          'planStartDate',
+          'planEndDate',
+          'planPrice',
+          'discountAmount',
+          'extraCharges',
+          'billingCycle',
+          'maxRooms',
+          'planNotes',
+          'subscriptionHistory',
+          'owner',
+          'assignedSalesAgent',
+          'onboardedBy',
+          'aiOcrEnabled',
+          'digitalAadhaarEnabled',
+          'laundryEnabled',
+          'dailyRegisterEnabled',
+          'restaurantPosEnabled',
+          'otaSyncEnabled',
+          'whatsappSyncEnabled'
+        ];
+        protectedFields.forEach(field => delete updateData[field]);
+      } else {
+        if (updateData.assignedSalesAgent === '' || updateData.assignedSalesAgent === 'unassigned' || updateData.assignedSalesAgent === null) {
+          updateData.assignedSalesAgent = null;
+        }
       }
     }
 

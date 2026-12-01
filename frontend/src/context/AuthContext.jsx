@@ -1,8 +1,33 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import axios from 'axios';
+import { apiCache } from '../utils/apiCache';
 
 export const AuthContext = createContext();
 export const useAuth = () => useContext(AuthContext);
+
+// Set Bearer header synchronously on module load if token exists so child useEffects never race without auth
+const initialStoredToken = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+if (initialStoredToken) {
+  axios.defaults.headers.common['Authorization'] = `Bearer ${initialStoredToken}`;
+}
+
+function clearAllAuthSessionState() {
+  localStorage.removeItem('token');
+  localStorage.removeItem('user');
+  localStorage.removeItem('adminGlobalProperty');
+  localStorage.removeItem('superAdminToken');
+  localStorage.removeItem('salesAdminToken');
+  localStorage.removeItem('impersonateReturnUrl');
+  localStorage.removeItem('last_notified_checkin_id');
+  try {
+    ['checkin_step', 'checkin_stayInfo', 'checkin_guests', 'checkin_prefill_guest'].forEach(k => sessionStorage.removeItem(k));
+    Object.keys(sessionStorage).forEach(k => {
+      if (k.startsWith('nx_bell_')) sessionStorage.removeItem(k);
+    });
+  } catch (_) {}
+  delete axios.defaults.headers.common['Authorization'];
+  apiCache.clear();
+}
 
 export const AuthProvider = ({ children }) => {
   // Initialize user immediately from cached localStorage so there is zero flash or logout
@@ -39,9 +64,7 @@ export const AuthProvider = ({ children }) => {
         const isLoginEndpoint = error.config?.url?.includes('/api/auth/login');
         if (!isLoginEndpoint && error.response && error.response.status === 401) {
           console.warn('Session expired or revoked (401). Logging out...');
-          localStorage.removeItem('token');
-          localStorage.removeItem('user');
-          delete axios.defaults.headers.common['Authorization'];
+          clearAllAuthSessionState();
           setUser(null);
         }
         return Promise.reject(error);
@@ -80,9 +103,7 @@ export const AuthProvider = ({ children }) => {
       // ONLY log out if the backend explicitly rejected the token with 401 Unauthorized
       // DO NOT log out on network errors, server restarts (502/503/ECONNREFUSED), or timeouts!
       if (error.response && error.response.status === 401) {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
-        delete axios.defaults.headers.common['Authorization'];
+        clearAllAuthSessionState();
         setUser(null);
       }
     } finally {
@@ -91,6 +112,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const login = async (email, password) => {
+    apiCache.clear();
     const res = await axios.post((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/auth/login', { email, password });
     localStorage.setItem('token', res.data.data.token);
     localStorage.setItem('user', JSON.stringify(res.data.data));
@@ -100,11 +122,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
-    localStorage.removeItem('adminGlobalProperty');
-    localStorage.removeItem('superAdminToken');
-    delete axios.defaults.headers.common['Authorization'];
+    clearAllAuthSessionState();
     setUser(null);
   };
 

@@ -443,11 +443,16 @@ export async function loadSafeImage(src) {
       // Expected for Cloudflare R2 URLs that lack Access-Control-Allow-Origin headers
     }
 
-    // 2. Fallback: Fetch through our backend CORS-safe image proxy (/api/upload/proxy)
+    // 2. Fallback: Fetch through our authenticated backend CORS-safe image proxy (/api/upload/proxy)
     try {
-      const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+      const apiBase = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
       const proxyUrl = `${apiBase}/api/upload/proxy?url=${encodeURIComponent(src)}`;
-      const proxyRes = await fetch(proxyUrl, { mode: 'cors', signal: AbortSignal.timeout(5000) });
+      const token = localStorage.getItem('token');
+      const proxyRes = await fetch(proxyUrl, {
+        mode: 'cors',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        signal: AbortSignal.timeout(5000)
+      });
       if (proxyRes.ok) {
         const blob = await proxyRes.blob();
         const objectUrl = URL.createObjectURL(blob);

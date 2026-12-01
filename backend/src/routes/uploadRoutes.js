@@ -3,45 +3,69 @@ const path = require('path');
 const fs = require('fs');
 const upload = require('../middlewares/upload');
 const { protect } = require('../middlewares/auth');
+const { createRateLimiter } = require('../middlewares/rateLimiter');
+const { assertSafeExternalUrl } = require('../utils/urlSecurity');
 const router = express.Router();
 
-// Fast CORS-safe image proxy so browser QR scanner can read Cloudflare R2 / remote ID photos onto <canvas>
-router.get('/proxy', async (req, res) => {
+const proxyLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 60,
+  message: 'Too many image proxy requests. Please wait a moment.'
+});
+
+router.use(protect);
+
+// CORS-safe authenticated image proxy so browser QR scanner / cropper can read Cloudflare R2 ID photos onto <canvas>
+router.get('/proxy', proxyLimiter, async (req, res) => {
   try {
     const { url } = req.query;
     if (!url || typeof url !== 'string') {
       return res.status(400).json({ success: false, message: 'Image URL required' });
     }
 
-    res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
 
-    // Check local uploads folder first
-    const filename = path.basename(url.split('?')[0]);
-    const localPath = path.join(__dirname, '../../uploads', filename);
-    if (fs.existsSync(localPath)) {
-      return res.sendFile(localPath);
+    // Only read local uploads folder when client passed a /uploads/... path or relative filename
+    const cleanPathPart = url.split('?')[0];
+    if (cleanPathPart.startsWith('/uploads/') || cleanPathPart.startsWith('uploads/') || !/^https?:\/\//i.test(cleanPathPart)) {
+      const filename = path.basename(cleanPathPart);
+      if (!filename || filename.includes('..') || !/^[a-zA-Z0-9._-]+$/.test(filename)) {
+        return res.status(400).json({ success: false, message: 'Invalid image path' });
+      }
+      const uploadsDir = path.resolve(__dirname, '../../uploads');
+      const localPath = path.resolve(uploadsDir, filename);
+      if (!localPath.startsWith(uploadsDir + path.sep)) {
+        return res.status(400).json({ success: false, message: 'Invalid local path' });
+      }
+      if (fs.existsSync(localPath)) {
+        return res.sendFile(localPath);
+      }
+      return res.status(404).json({ success: false, message: 'Local image not found' });
     }
 
-    if (!/^https?:\/\//i.test(url)) {
-      return res.status(400).json({ success: false, message: 'Invalid remote URL' });
-    }
+    await assertSafeExternalUrl(url, { allowHttp: false });
 
-    const imgRes = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    const imgRes = await fetch(url, { signal: AbortSignal.timeout(8000), redirect: 'error' });
     if (!imgRes.ok) {
       return res.status(imgRes.status).json({ success: false, message: 'Failed to fetch remote image' });
     }
 
-    const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
-    res.setHeader('Content-Type', contentType);
+    const contentType = (imgRes.headers.get('content-type') || '').toLowerCase();
+    if (!contentType.startsWith('image/') && contentType !== 'application/pdf') {
+      return res.status(400).json({ success: false, message: 'Remote URL did not return an allowed image type' });
+    }
+
     const arrayBuffer = await imgRes.arrayBuffer();
+    if (arrayBuffer.byteLength > 10 * 1024 * 1024) {
+      return res.status(413).json({ success: false, message: 'Image exceeds 10MB limit' });
+    }
+
+    res.setHeader('Content-Type', contentType);
     return res.send(Buffer.from(arrayBuffer));
   } catch (err) {
-    return res.status(500).json({ success: false, message: 'Image proxy error' });
+    return res.status(err.statusCode || 500).json({ success: false, message: err.message || 'Image proxy error' });
   }
 });
-
-router.use(protect);
 
 router.post('/', upload.single('image'), (req, res) => {
   if (!req.file) {

@@ -363,13 +363,11 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
 
   const connectPromise = (async () => {
     try {
-      // Ensure WhatsApp Sync is enabled for this property
+      // Ensure WhatsApp Sync is enabled by Super Admin for this property
       const hostel = await Hostel.findById(hostelId);
       if (!hostel) throw new Error('Hostel not found');
       if (!hostel.whatsappSyncEnabled) {
-        hostel.whatsappSyncEnabled = true;
-        await hostel.save({ validateBeforeSave: false }).catch(() => {});
-        console.log(`[WhatsApp] Auto-enabled whatsappSyncEnabled for Hostel ${hostelId}`);
+        throw new Error('WhatsApp Sync module is disabled for this property. Please contact Super Admin to activate it.');
       }
 
       // If already connected, return existing active status
@@ -874,9 +872,8 @@ const requestHostelPairingCode = async (hostelId, phoneNumber) => {
   if (!phoneNumber) throw new Error('Phone number is required');
   explicitlyDisconnected.delete(hostelId);
   const hCheck = await Hostel.findById(hostelId);
-  if (hCheck && !hCheck.whatsappSyncEnabled) {
-    hCheck.whatsappSyncEnabled = true;
-    await hCheck.save({ validateBeforeSave: false }).catch(() => {});
+  if (!hCheck || !hCheck.whatsappSyncEnabled) {
+    throw new Error('WhatsApp Sync module is disabled for this property. Please contact Super Admin to activate it.');
   }
   let cleanPhone = phoneNumber.replace(/\D/g, '');
   if (cleanPhone.startsWith('0') && cleanPhone.length === 11) {

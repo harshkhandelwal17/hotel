@@ -3,6 +3,7 @@ const Hostel = require('../models/Hostel');
 const Room = require('../models/Room');
 const Stay = require('../models/Stay');
 const SalesLead = require('../models/SalesLead');
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const env = require('../config/env');
 
@@ -16,6 +17,33 @@ const canManageHostel = (user, hostel) => {
   const onboardedByStr = (hostel.onboardedBy?._id || hostel.onboardedBy)?.toString();
   const assignedAgentStr = (hostel.assignedSalesAgent?._id || hostel.assignedSalesAgent)?.toString();
   return onboardedByStr === userIdStr || assignedAgentStr === userIdStr;
+};
+
+/**
+ * 🔒 Verify if sales user is permitted to manage target user (owner / receptionist in their portfolio)
+ */
+const canManageTargetUser = async (reqUser, targetUser) => {
+  if (!reqUser || !targetUser) return false;
+  if (reqUser.role === 'superadmin') return true;
+  if (targetUser.role === 'superadmin' || targetUser.role === 'sales') return false;
+
+  const salesIdStr = (reqUser._id || reqUser.id)?.toString();
+  if (targetUser.onboardedBy?.toString() === salesIdStr) return true;
+
+  if (targetUser.assignedHostel) {
+    const h = await Hostel.findById(targetUser.assignedHostel).select('onboardedBy assignedSalesAgent').lean();
+    if (h && canManageHostel(reqUser, h)) return true;
+  }
+
+  if (targetUser.role === 'admin') {
+    const managedCount = await Hostel.countDocuments({
+      owner: targetUser._id,
+      $or: [{ onboardedBy: salesIdStr }, { assignedSalesAgent: salesIdStr }]
+    });
+    if (managedCount > 0) return true;
+  }
+
+  return false;
 };
 
 /**
@@ -441,7 +469,10 @@ exports.createSalesProperty = async (req, res, next) => {
     });
 
     if (leadId) {
-      await SalesLead.findByIdAndUpdate(leadId, {
+      const leadFilter = req.user.role === 'superadmin'
+        ? { _id: leadId }
+        : { _id: leadId, salesAgent: salesUserId };
+      await SalesLead.findOneAndUpdate(leadFilter, {
         status: 'won',
         convertedHostel: hostel._id,
         convertedAt: new Date()
@@ -576,11 +607,11 @@ exports.updateSalesProperty = async (req, res, next) => {
     if (gstin !== undefined) hostel.gstin = gstin.trim().toUpperCase();
     if (contactNumber !== undefined) hostel.contactNumber = contactNumber.trim();
     if (email !== undefined) hostel.email = email.toLowerCase().trim();
-    if (owner) hostel.owner = owner;
+    if (owner && req.user.role === 'superadmin') hostel.owner = owner;
     if (upiId !== undefined) hostel.upiId = upiId.trim();
     if (upiPayeeName !== undefined) hostel.upiPayeeName = upiPayeeName.trim();
     if (maxRooms !== undefined) hostel.maxRooms = Number(maxRooms);
-    if (assignedSalesAgent !== undefined) {
+    if (assignedSalesAgent !== undefined && req.user.role === 'superadmin') {
       hostel.assignedSalesAgent = assignedSalesAgent && assignedSalesAgent !== 'unassigned' ? assignedSalesAgent : null;
     }
 
@@ -611,6 +642,10 @@ exports.updateSalesUser = async (req, res, next) => {
 
     if (user.role === 'superadmin') {
       return res.status(403).json({ success: false, message: 'Cannot modify superadmin' });
+    }
+
+    if (!(await canManageTargetUser(req.user, user))) {
+      return res.status(403).json({ success: false, message: 'Not authorized to modify a user outside your portfolio' });
     }
 
     if (name) user.name = name.trim();
@@ -705,7 +740,7 @@ exports.salesImpersonate = async (req, res, next) => {
         hostel = await Hostel.findOne({
           owner: targetUser._id,
           $or: [{ onboardedBy: req.user.id }, { assignedSalesAgent: req.user.id }]
-        }) || await Hostel.findOne({ owner: targetUser._id });
+        });
       }
     } else if (hostelId) {
       hostel = await Hostel.findById(hostelId).populate('owner');
@@ -729,6 +764,27 @@ exports.salesImpersonate = async (req, res, next) => {
       }
     }
 
+    // Prevent sales rep from escalating into unmanaged properties owned by the same admin
+    if (req.user.role !== 'superadmin' && targetUser && targetUser.role === 'admin' && hostel) {
+      const unmanagedPropertyExists = await Hostel.exists({
+        owner: targetUser._id,
+        onboardedBy: { $ne: req.user.id },
+        assignedSalesAgent: { $ne: req.user.id }
+      });
+      if (unmanagedPropertyExists) {
+        // Fallback to receptionist/staff account scoped strictly to this managed hostel
+        const scopedStaff = await User.findOne({ assignedHostel: hostel._id, role: 'receptionist', isActive: { $ne: false } });
+        if (scopedStaff) {
+          targetUser = scopedStaff;
+        } else {
+          return res.status(403).json({
+            success: false,
+            message: 'This owner has properties outside your portfolio. Create or launch via a receptionist account for this property.'
+          });
+        }
+      }
+    }
+
     if (!targetUser && hostel) {
       targetUser = await User.findOne({ assignedHostel: hostel._id, role: 'receptionist' });
     }
@@ -737,7 +793,7 @@ exports.salesImpersonate = async (req, res, next) => {
       targetUser = await User.create({
         name: `Demo Staff (${hostel.name})`,
         email: `demo.${Date.now()}@${hostel._id}.internal`,
-        password: `demo${Math.random().toString(36).substring(7)}`,
+        password: `Demo@${crypto.randomBytes(12).toString('hex')}`,
         role: 'receptionist',
         assignedHostel: hostel._id,
         phone: hostel.contactNumber || ''
@@ -797,13 +853,21 @@ exports.resetClientPassword = async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'Cannot reset superadmin password' });
     }
 
-    targetUser.password = newPassword || 'password123';
+    if (!(await canManageTargetUser(req.user, targetUser))) {
+      return res.status(403).json({ success: false, message: 'Not authorized to reset password for a user outside your portfolio' });
+    }
+
+    if (!newPassword || typeof newPassword !== 'string' || newPassword.trim().length < 6) {
+      return res.status(400).json({ success: false, message: 'Please provide a new password (minimum 6 characters).' });
+    }
+
+    targetUser.password = newPassword.trim();
     targetUser.tokenVersion = (targetUser.tokenVersion || 0) + 1;
     await targetUser.save();
 
     res.status(200).json({
       success: true,
-      message: `✅ Password for ${targetUser.name} successfully updated to: ${newPassword || 'password123'}`
+      message: `✅ Password for ${targetUser.name} has been reset successfully. All active sessions have been logged out.`
     });
   } catch (err) {
     next(err);
@@ -831,8 +895,8 @@ exports.getSalesLeads = async (req, res, next) => {
     if (priority && priority !== 'all') query.priority = priority;
 
     if (search && search.trim() !== '') {
-      const term = search.trim();
-      const regex = new RegExp(term, 'i');
+      const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(escaped, 'i');
       query.$or = [
         { hotelName: regex },
         { contactPerson: regex },
@@ -925,7 +989,13 @@ exports.updateSalesLead = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Lead not found or unauthorized' });
     }
 
-    const updated = await SalesLead.findByIdAndUpdate(id, req.body, { new: true, runValidators: true });
+    const allowedLeadFields = {};
+    const leadFields = ['hotelName', 'contactPerson', 'phone', 'email', 'city', 'propertyType', 'estimatedRooms', 'status', 'priority', 'nextFollowUpDate', 'notes', 'source'];
+    for (const f of leadFields) {
+      if (req.body[f] !== undefined) allowedLeadFields[f] = req.body[f];
+    }
+
+    const updated = await SalesLead.findByIdAndUpdate(id, allowedLeadFields, { new: true, runValidators: true });
     res.status(200).json({
       success: true,
       message: '✅ Lead updated successfully',
@@ -986,6 +1056,31 @@ exports.updateSalesPropertyPlan = async (req, res, next) => {
       return res.status(403).json({ success: false, message: 'Not authorized to manage this property' });
     }
 
+    if (!Array.isArray(hostel.subscriptionHistory)) {
+      hostel.subscriptionHistory = [];
+    }
+
+    // 🛡️ Preserve EXISTING prior plan in history BEFORE overwriting with new plan fields
+    if (hostel.subscriptionHistory.length === 0 && hostel.planPrice > 0 && hostel.plan !== 'demo') {
+      hostel.subscriptionHistory.push({
+        plan: hostel.plan || 'monthly',
+        billingCycle: hostel.billingCycle || 'monthly',
+        planPrice: hostel.planPrice,
+        discountAmount: hostel.discountAmount || 0,
+        extraCharges: hostel.extraCharges || 0,
+        finalAmount: Math.max(0, (Number(hostel.planPrice) || 0) - (Number(hostel.discountAmount) || 0) + (Number(hostel.extraCharges) || 0)),
+        paymentMethod: 'UPI',
+        paymentReference: 'Initial Onboarding Plan',
+        startDate: hostel.planStartDate || hostel.createdAt,
+        endDate: hostel.planEndDate || hostel.planStartDate,
+        durationDays: 30,
+        actionType: 'initial',
+        notes: hostel.planNotes || 'Initial plan on property onboarding',
+        recordedByName: req.user?.name || 'Sales Representative',
+        createdAt: hostel.planStartDate || hostel.createdAt
+      });
+    }
+
     if (plan !== undefined) hostel.plan = plan;
     if (planStatus !== undefined) {
       hostel.planStatus = planStatus;
@@ -1015,35 +1110,10 @@ exports.updateSalesPropertyPlan = async (req, res, next) => {
     const endObj = new Date(hostel.planEndDate || Date.now());
     const durationDays = Math.max(1, Math.ceil((endObj - startObj) / (1000 * 60 * 60 * 24)));
 
-    if (!Array.isArray(hostel.subscriptionHistory)) {
-      hostel.subscriptionHistory = [];
-    }
-
-    // 🛡️ Preserve existing prior plan in history before overwriting if no history was logged yet
-    if (hostel.subscriptionHistory.length === 0 && hostel.planPrice > 0 && hostel.plan !== 'demo') {
-      hostel.subscriptionHistory.push({
-        plan: hostel.plan || 'monthly',
-        billingCycle: hostel.billingCycle || 'monthly',
-        planPrice: hostel.planPrice,
-        discountAmount: hostel.discountAmount || 0,
-        extraCharges: hostel.extraCharges || 0,
-        finalAmount: Math.max(0, Number(hostel.planPrice) || 0),
-        paymentMethod: 'UPI',
-        paymentReference: 'Initial Onboarding Plan',
-        startDate: hostel.planStartDate || hostel.createdAt,
-        endDate: hostel.planEndDate || hostel.planStartDate,
-        durationDays: 30,
-        actionType: 'initial',
-        notes: hostel.planNotes || 'Initial plan on property onboarding',
-        recordedByName: req.user?.name || 'Sales Representative',
-        createdAt: hostel.planStartDate || hostel.createdAt
-      });
-    }
-
     const isAdjustment = actionType === 'adjustment' || actionType === 'edit';
     const resolvedFinalAmount = req.body.finalAmount !== undefined 
       ? Number(req.body.finalAmount) 
-      : (isAdjustment ? 0 : Math.max(0, (Number(hostel.planPrice) || 0)));
+      : (isAdjustment ? 0 : Math.max(0, (Number(hostel.planPrice) || 0) - (Number(hostel.discountAmount) || 0) + (Number(hostel.extraCharges) || 0)));
 
     hostel.subscriptionHistory.push({
       plan: hostel.plan,
@@ -1225,7 +1295,11 @@ exports.toggleSalesUserStatus = async (req, res, next) => {
     const user = await User.findById(req.params.id);
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
     if (user.role === 'superadmin') return res.status(403).json({ success: false, message: 'Cannot modify superadmin' });
+    if (!(await canManageTargetUser(req.user, user))) {
+      return res.status(403).json({ success: false, message: 'Not authorized to lock/unlock a user outside your portfolio' });
+    }
     user.isActive = user.isActive === false ? true : false;
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
     await user.save();
     res.status(200).json({
       success: true,
