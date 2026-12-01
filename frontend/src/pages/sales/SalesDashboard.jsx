@@ -24,7 +24,6 @@ import {
   Send,
   MessageSquare,
   LocateFixed,
-  MapPin,
   Calendar,
   Flame,
   Target,
