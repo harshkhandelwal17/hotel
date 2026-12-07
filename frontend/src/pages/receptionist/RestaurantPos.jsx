@@ -128,6 +128,7 @@ export default function RestaurantPos() {
   const [taxPercent, setTaxPercent] = useState(5); // 5% default restaurant GST in India
   const [orderNotes, setOrderNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('Cash');
+  const [cashTendered, setCashTendered] = useState('');
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
   const [vegOnlyFilter, setVegOnlyFilter] = useState(false);
   const [editingNoteItemId, setEditingNoteItemId] = useState(null);
@@ -2268,6 +2269,26 @@ export default function RestaurantPos() {
                         <span>Folio</span>
                       </button>
                     </div>
+                    {paymentMethod === 'Cash' && grandTotal > 0 && (
+                      <div className="flex items-center justify-between gap-2 pt-1.5 text-xs">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] font-bold text-slate-500">Cash Given:</span>
+                          <input
+                            type="number"
+                            min="0"
+                            placeholder={`₹${grandTotal}`}
+                            value={cashTendered}
+                            onChange={(e) => setCashTendered(e.target.value)}
+                            className="w-20 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-900 focus:outline-none focus:border-emerald-500"
+                          />
+                        </div>
+                        {Number(cashTendered) >= grandTotal && (
+                          <span className="text-[11px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg">
+                            Change: ₹{(Number(cashTendered) - grandTotal).toLocaleString('en-IN')}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* 🌟 ACTION BUTTONS: DUAL FLOW (RUNNING ORDER vs FRESH ORDER) */}
