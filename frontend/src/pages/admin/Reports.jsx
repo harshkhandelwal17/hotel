@@ -419,19 +419,20 @@ const Reports = () => {
 
     filteredRestaurantOrders.forEach(o => {
       const amt = Number(o.totalAmount) || 0;
+      if (o.paymentStatus === 'Pending') {
+        foodPending += amt;
+        return;
+      }
+
       totalFoodSales += amt;
       totalFoodDiscount += Number(o.discount) || 0;
       totalFoodTax += Number(o.taxAmount) || 0;
 
-      if (o.paymentStatus === 'Pending') {
-        foodPending += amt;
-      }
-
       const m = (o.paymentMethod || 'Cash').toLowerCase();
-      if (m === 'cash') foodCash += amt;
+      if (o.paymentStatus === 'Charged to Room' || m === 'room folio') foodFolio += amt;
+      else if (m === 'cash') foodCash += amt;
       else if (m === 'upi') foodUpi += amt;
       else if (m === 'card') foodCard += amt;
-      else if (m === 'room folio' || o.paymentStatus === 'Charged to Room') foodFolio += amt;
     });
 
     return {
@@ -556,13 +557,18 @@ const Reports = () => {
 
     filteredPayments.forEach(p => {
       const amt = Number(p.amount) || 0;
-      totalCollected += amt;
       const method = (p.paymentMethod || 'Cash').toLowerCase();
+      if (method === 'wallet' || method === 'advance') {
+        walletTotal += amt;
+        return;
+      }
+      if (method === 'khata') {
+        khataTotal += amt;
+        return;
+      }
+      totalCollected += amt;
       if (method === 'cash') cashTotal += amt;
       else if (method === 'upi') upiTotal += amt;
-      else if (method === 'card' || method === 'bank') cardTotal += amt;
-      else if (method === 'wallet' || method === 'advance') walletTotal += amt;
-      else if (method === 'khata') khataTotal += amt;
       else cardTotal += amt;
 
       const sId = p.createdBy?._id || (typeof p.createdBy === 'string' ? p.createdBy : 'reception');
@@ -708,21 +714,25 @@ const Reports = () => {
       if (gstClientFilter === 'b2b' && !isB2B) return;
       if (gstClientFilter === 'b2c' && isB2B) return;
 
-      const rate = Number(stay.gstRate || (stay.gstApplied ? 12 : 0));
+      const rate = stay.gstRate !== undefined && stay.gstRate !== null ? Number(stay.gstRate) : (stay.gstApplied ? 12 : 0);
       if (gstRateFilter !== 'all' && Number(gstRateFilter) !== rate) return;
 
       const totalBilled = Number(stay.totalAmount) || 0;
+      const restaurantChargesTotal = (Array.isArray(stay.charges) ? stay.charges : [])
+        .filter((c) => (c.description || '').startsWith('Restaurant ('))
+        .reduce((s, c) => s + (Number(c.amount) || 0), 0);
+      const roomBaseForGst = Math.max(0, totalBilled - restaurantChargesTotal);
       const taxInclusive = stay.gstType !== 'exclusive';
 
-      let taxableAmount = totalBilled;
+      let taxableAmount = roomBaseForGst;
       let totalGst = Number(stay.taxAmount) || 0;
 
       if (rate > 0) {
         if (taxInclusive) {
-          taxableAmount = Math.round((totalBilled / (1 + rate / 100)) * 100) / 100;
-          totalGst = Math.round((totalBilled - taxableAmount) * 100) / 100;
+          taxableAmount = Math.round((roomBaseForGst / (1 + rate / 100)) * 100) / 100;
+          totalGst = Math.round((roomBaseForGst - taxableAmount) * 100) / 100;
         } else {
-          taxableAmount = totalBilled;
+          taxableAmount = roomBaseForGst;
           totalGst = Math.round((taxableAmount * (rate / 100)) * 100) / 100;
         }
       }

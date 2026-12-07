@@ -26,9 +26,7 @@ function toAggregationFilter(filter) {
 }
 
 function getISTBounds() {
-  const now = new Date();
-  const utc = now.getTime() + (now.getTimezoneOffset() * 60000);
-  const istNow = new Date(utc + (3600000 * 5.5));
+  const istNow = new Date(Date.now() + (3600000 * 5.5));
   const y = istNow.getUTCFullYear();
   const m = String(istNow.getUTCMonth() + 1).padStart(2, '0');
   const d = String(istNow.getUTCDate()).padStart(2, '0');
@@ -226,7 +224,7 @@ exports.getDashboardStats = async (req, res, next) => {
     // Non-duplicated Direct Restaurant Sales today (excludes Room Folio so Room + Food aren't double-counted)
     const todayDirectFoodSales = todayFoodCash + todayFoodUpi + todayFoodCard;
     const combinedTodaySales = todayTotalCollected + todayDirectFoodSales;
-    const roomPercent = combinedTodaySales > 0 ? Math.round((todayTotalCollected / combinedTodaySales) * 100) : 100;
+    const roomPercent = combinedTodaySales > 0 ? Math.round((todayTotalCollected / combinedTodaySales) * 100) : 0;
     const restaurantPercent = combinedTodaySales > 0 ? (100 - roomPercent) : 0;
 
     res.status(200).json({
@@ -317,8 +315,8 @@ exports.getGstReport = async (req, res, next) => {
 
     const stays = await Stay.find(query)
       .populate('guest', 'fullName mobileNumber companyName gstin address')
-      .populate('room', 'roomNumber category')
-      .populate('hostel', 'name gstin state invoicePrefix')
+      .populate('room', 'roomNumber roomType')
+      .populate('hostel', 'name gstin state stateCode invoicePrefix')
       .sort({ checkInDate: -1 });
 
     let totalTaxable = 0;
@@ -456,7 +454,7 @@ exports.getGstReport = async (req, res, next) => {
         isB2B,
         isInterState,
         roomNumber: stay.room?.roomNumber || 'N/A',
-        roomCategory: stay.room?.category || 'Standard',
+        roomCategory: stay.room?.roomType || 'Standard',
         gstRate: rateVal,
         gstType: stay.gstType || (taxInclusive ? 'inclusive' : 'exclusive'),
         taxableAmount: Math.round(taxableAmount * 100) / 100,
