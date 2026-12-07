@@ -6,13 +6,23 @@ const {
   learnVoiceCommand,
   getHotelLiveSnapshot,
   autoTrainHotelBrain,
-  getVoiceRangeAnalytics
+  getVoiceRangeAnalytics,
+  getVoiceCapabilities,
+  universalVoiceSearch,
+  compareVoiceMetrics,
+  recordVoiceAudit,
+  getVoiceAuditLogs
 } = require('../controllers/voiceAgentController');
 
 router.use(protect);
+router.get('/capabilities', getVoiceCapabilities);
 router.get('/brain', getVoiceBrain);
 router.get('/snapshot', getHotelLiveSnapshot);
 router.get('/analytics', getVoiceRangeAnalytics);
+router.get('/compare', compareVoiceMetrics);
+router.get('/search', universalVoiceSearch);
+router.get('/audit-logs', getVoiceAuditLogs);
+router.post('/audit', recordVoiceAudit);
 router.post('/learn', learnVoiceCommand);
 router.post('/auto-train', autoTrainHotelBrain);
 

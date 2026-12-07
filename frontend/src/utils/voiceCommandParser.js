@@ -100,13 +100,18 @@ export function normalizeSpokenText(raw) {
     .replace(/बढ़ाओ|बढ़ाना|बढ़ा|एक्सटेंड|\bextend\b/gi, 'extend')
     .replace(/बुकिंग|रिजर्वेशन|\breservations?\b/gi, 'reservations')
     .replace(/खाली|वेकेंट|\bkhali\b|\bvacant\b|\bavailable\b|\bfree\b/gi, 'vacant')
-    .replace(/बकाया|बाकी|ड्यू|\bbakaya\b|\bbaki\b|\bdues?\b|\bpending\b|\bbalance\b/gi, 'dues')
+    .replace(/बकाया|बाकी|ड्यू|\bbakaya\b|\bba?aki\b|\bdues?\b|\bpending\b|\bbalance\b/gi, 'dues')
     .replace(/कलेक्शन|कमाई|हिसाब|गल्ला|ड्रॉअर|\bgalla\b|\bcollection\b|\bdrawer\b/gi, 'collection')
     .replace(/पेमेंट|भुगतान|पैसा|पैसे|\bpaisa\b|\bpaise\b|\bpayment\b/gi, 'payment')
     .replace(/डैशबोर्ड|होम/gi, 'dashboard')
     .replace(/रेस्टोरेंट|रेस्तरां|किचन|फूड|खाना|खाने|\brestaurant\b|\bpos\b|\bkot\b|\bkitchen\b|\bfood\b/gi, 'restaurant')
     .replace(/लॉन्ड्री|लांड्री|धोबी|कपड़े|कपडे|\blaundry\b|\bdhobi\b|\blinen\b/gi, 'laundry')
     .replace(/खर्चा|खर्चे|एक्सपेंस|\bkharcha\b|\bkharche\b|\bexpenses?\b/gi, 'expenses')
+    .replace(/मेंटेनेंस|खराब|रिपेयर|\bmaintenance\b|\bkharab\b|\brepair\b|\bbroken\b/gi, 'maintenance')
+    .replace(/रिमाइंडर|मैसेज|व्हाट्सएप|\breminder\b|\bmessage\b|\bwhatsapp\b/gi, 'reminder')
+    .replace(/कंपेयर|तुलना|\bcompare\b|\bcomparison\b|\btulna\b/gi, 'compare')
+    .replace(/ऑडिट|\baudit\b/gi, 'audit')
+    .replace(/सर्च|ढूंढो|खोजो|\bsearch\b|\bdhundo\b|\bfind\b|\bkhojo\b/gi, 'search')
     .replace(/ऑक्यूपेंसी|भरे|भरा|\boccupancy\b|\boccupied\b|\bbhare\b|\binhouse\b|\bin-house\b/gi, 'occupied')
     .replace(/ओवरड्यू|डिपार्चर|\boverdue\b|\bdepartures?\b/gi, 'overdue')
     .replace(/ओटीए|मेकमाईट्रिप|गोआईबीबो|\bota\b|\bmakemytrip\b|\bgoibibo\b|\bbooking\.com\b|\bagoda\b/gi, 'ota')
@@ -194,7 +199,7 @@ function extractGuestName(originalRaw, norm, roomNumber, mobileNumber, activeSta
   if (mobileNumber) cleaned = cleaned.replace(new RegExp(mobileNumber, 'g'), ' ');
   cleaned = cleaned
     .replace(/\b\d+\b/g, ' ')
-    .replace(/\b(?:room|checkin|checkout|extend|payment|advance|days|hours|months|weeks|years|earn|backdated|occupants|rupees|cash|upi|card|khata|full|paid|half|morning|am|pm|karo|karna|kardo|kar|do|de|dena|hai|hain|ko|ka|ki|ke|me|mein|se|par|pe|for|with|and|the|a|an|please|bhai|bro|sir|madam|new|walkin|walk|in|out|guest|directory|page|tab|list|record|history|mobile|phone|number|no|rate|tariff|price|total|bill|jama|diya|mila|lelo|lena|batao|dikhao|kholo|check|couple|single|vacant|dues|collection|reservations|nahi|nahin|no|haan|ha|han|yes|ok|okay|confirm|done|pakka|theek|thik|proceed|submit|cancel|ruko|stop|mat|reset|sorry|actually|change|update|badlo|badal|likh|set|add|bhi|aur|ab|bas|ya|ye|yeh|iska|unka|unko|zero|koi|baad|denge|naam|name|kal|yesterday|subah|raat|baje|aaya|tha|entry|booking|mene|maine)\b/gi, ' ')
+    .replace(/\b(?:room|checkin|checkout|extend|payment|advance|days|hours|months|weeks|years|earn|backdated|occupants|rupees|cash|upi|card|khata|full|paid|half|morning|am|pm|karo|karna|kardo|kar|do|de|dena|hai|hain|ko|ka|ki|ke|me|mein|se|par|pe|for|with|and|the|a|an|please|bhai|bro|sir|madam|new|walkin|walk|in|out|guest|directory|page|tab|list|record|history|mobile|phone|number|no|rate|tariff|price|total|bill|jama|diya|mila|lelo|lena|batao|dikhao|kholo|check|couple|single|vacant|dues|collection|reservations|nahi|nahin|no|haan|ha|han|yes|ok|okay|confirm|done|pakka|theek|thik|proceed|submit|cancel|ruko|stop|mat|reset|sorry|actually|change|update|badlo|badal|likh|set|add|bhi|aur|ab|bas|ya|ye|yeh|iska|unka|unki|unke|unhe|usko|uska|uski|uske|him|her|reminder|bhej|send|kitna|kitni|baaki|nayi|nai|zero|koi|baad|denge|naam|name|kal|yesterday|subah|raat|baje|aaya|tha|entry|booking|mene|maine)\b/gi, ' ')
     .replace(/(?:करो|करना|करदो|कर|दो|दे|देना|है|हैं|को|का|की|के|में|से|पर|भैया|भाई|सर|जी|नया|नई|एंट्री|गेस्ट|मोबाइल|फोन|नंबर|रेट|किराया|बिल|टोटल|पूरा|आधा|दिया|मिला|लेलो|लेना|बताओ|दिखाओ|खोलो|बुक|आया|आए|जा|रहे|छोड़|कितने|कितना|कौन|सा|आज|कल|और|नाम|नहीं|हाँ|हां|ठीक|कन्फर्म|कैंसिल|रुको|मत|बंद|रीसेट|बदलो|बदल|चेंज|लिख|भी|अब|बस|सॉरी|गलत|अरे|जीरो|शून्य|कोई|बाद|देंगे)/g, ' ')
     .replace(/[^A-Za-z\u0900-\u097F\s]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -309,8 +314,12 @@ function extractBackdatedCheckIn(norm, original) {
     }
   }
 
-  // 3. "kal ka check-in" / "yesterday check-in"
-  if (!isBackdated && /\b(?:kal|yesterday|बीते\s*कल)\b/i.test(original) && /\b(?:checkin|backdated|reservations|entry|booking|aaya|tha)\b/i.test(`${norm} ${original}`)) {
+  // 3. "kal ka backdated check-in" / "yesterday check-in" (NEVER hijack future "kal ki nayi booking"!)
+  if (
+    !isBackdated &&
+    /\b(?:kal|yesterday|बीते\s*कल)\b/i.test(original) &&
+    (/\b(?:backdated|yesterday)\b/i.test(`${norm} ${original}`) || /बीते\s*कल|आया\s*था|\baaya\s*tha\b/i.test(original))
+  ) {
     isBackdated = true;
     backdatedDate = new Date(now.getTime() - 86400000);
     backdatedLabel = 'Kal (Yesterday)';
@@ -425,6 +434,11 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   const paymentMethod = extractPaymentMethod(normWithoutMobile);
   const guestName = extractGuestName(original, normWithoutMobile, roomNumber, mobileNumber, activeStays);
 
+  // Contextual Pronoun Resolution ("usko", "uska", "uske", "unhe", "unka", "him", "her", "is room")
+  const hasPronounRef = /\b(?:usko|uska|uski|uske|unhe|unka|unki|unke|him|her|them|this\s*room|is\s*room)\b/i.test(original)
+    || /(?:उसको|उसका|उसकी|उसके|उन्हें|उनका|उनके|इस\s*रूम)/.test(original);
+  const effectiveRoomNumber = roomNumber || (hasPronounRef ? (agentMemory?.lastRoomNumber || '') : '');
+  const effectiveGuestName = guestName || (hasPronounRef ? (agentMemory?.lastGuestName || '') : '');
   // Extract Backdated Check-In situation FIRST (so "2 hours purana" is NOT misread as stay duration!)
   const backdatedInfo = extractBackdatedCheckIn(normWithoutMobile, original);
   const normForDuration = backdatedInfo.consumedSpan
@@ -678,8 +692,8 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
       norm,
       changedFields: buildChangedFields(),
       entities: {
-        roomNumber,
-        guestName,
+        roomNumber: effectiveRoomNumber,
+        guestName: effectiveGuestName,
         paymentMethod: paymentMethod || '',
         paidAmount,
         isFullPaid
@@ -695,19 +709,131 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
       norm,
       changedFields: buildChangedFields(),
       entities: {
-        roomNumber,
-        guestName,
-        durationDays: durationDays, // Keep null if user just said "extend karo" so agent asks kitne din!
+        roomNumber: effectiveRoomNumber,
+        guestName: effectiveGuestName,
+        durationDays: durationDays,
         extensionPayment: paidAmount || totalAmount || 0,
         paymentMethod: paymentMethod || 'Cash'
       }
     };
   }
 
-  // 3. INTENT: COLLECT PAYMENT (on existing room — works even if room OR amount is missing!)
+  // 2B. INTENT: SEND PAYMENT REMINDER (Single guest / Contextual "usko" / Bulk pending dues!)
+  if (/\breminder\b/i.test(lower) && (/\b(?:bhej|send|karo|do|de|dena)\b/i.test(original) || /(?:भेज|करो|दो)/.test(original))) {
+    const isBulk = /\b(?:sabko|sabhi|all|jitne|everyone|pending\s*walo)\b/i.test(original) || /(?:सबको|सभी|जितने)/.test(original);
+    return {
+      intent: 'SEND_REMINDER',
+      raw: original,
+      norm,
+      entities: {
+        isBulk,
+        roomNumber: effectiveRoomNumber,
+        guestName: effectiveGuestName
+      }
+    };
+  }
+
+  // 2C. INTENT: ROOM MAINTENANCE / ACTIVATE / HOUSEKEEPING
+  if (effectiveRoomNumber && /\bmaintenance\b/i.test(lower)) {
+    const isResolve = /\b(?:hata|resolve|end|fix|fixed|theek|thik|ho\s*gaya|active|chalu|ready|complete)\b/i.test(original)
+      || /(?:हटा|ठीक|हो\s*गया|चालू|एक्टिव|पूरा)/.test(original);
+    return {
+      intent: isResolve ? 'ROOM_ACTIVATE' : 'ROOM_MAINTENANCE',
+      raw: original,
+      norm,
+      entities: {
+        roomNumber: effectiveRoomNumber,
+        reason: isResolve ? '' : 'Reported via Voice OS'
+      }
+    };
+  }
+  if (effectiveRoomNumber && (/\b(?:clean|dirty|cleaning|saaf|ganda|housekeeping)\b/i.test(original) || /(?:साफ|गंदा|सफाई)/.test(original))) {
+    const hkStatus = /\b(?:dirty|ganda)\b/i.test(original) || /गंदा/.test(original)
+      ? 'Dirty'
+      : /\b(?:cleaning|safai)\b/i.test(original) || /सफाई/.test(original)
+        ? 'Cleaning'
+        : 'Clean';
+    return {
+      intent: 'ROOM_HOUSEKEEPING',
+      raw: original,
+      norm,
+      entities: {
+        roomNumber: effectiveRoomNumber,
+        housekeepingStatus: hkStatus
+      }
+    };
+  }
+
+  // 2D. INTENT: ADD EXPENSE (Real CREATE on /api/expenses)
+  if (
+    /\bexpenses\b/i.test(lower) &&
+    (paidAmount || totalAmount) &&
+    (/\b(?:add|likh|dal|daal|entry|karo|karna|note|record|hua)\b/i.test(original) || /(?:लिख|डाल|जोड़|एंट्री|करो|हुआ)/.test(original)) &&
+    !/\b(?:kitna|kitni|batao|dikhao|total|summary|report)\b/i.test(original)
+  ) {
+    const expAmt = paidAmount || totalAmount;
+    const rawCat = original.toLowerCase();
+    let category = 'Miscellaneous';
+    if (/bijli|electricity|light|bill|बिजली/.test(rawCat)) category = 'Electricity & Utility';
+    else if (/clean|safai|jhadu|housekeeping|सफाई/.test(rawCat)) category = 'Cleaning & Housekeeping';
+    else if (/food|grocery|sabzi|doodh|ration|किराना|राशन|सब्जी/.test(rawCat)) category = 'Food & Groceries';
+    else if (/salary|staff|advance|वेतन|स्टाफ/.test(rawCat)) category = 'Staff Salary / Advance';
+    else if (/water|pani|पानी/.test(rawCat)) category = 'Water Supply';
+    else if (/repair|plumber|ac|maintenance|रिपेयर/.test(rawCat)) category = 'Maintenance & Repairs';
+    else if (/laundry|dhobi|धोबी|लॉन्ड्री/.test(rawCat)) category = 'Laundry Expense';
+    else if (/wifi|internet|इंटरनेट/.test(rawCat)) category = 'Internet & Software';
+    const titleWords = original
+      .replace(/\b\d+\b/g, ' ')
+      .replace(/\b(?:rupees|rupaye|rs|cash|upi|card|kharcha|expense|expenses|add|likh|dal|daal|entry|karo|karna|kar|do|se|ka|ki|ke|me|mein|note|record|hua)\b/gi, ' ')
+      .replace(/(?:रुपये|रुपए|खर्चा|एक्सपेंस|लिख|डाल|जोड़|करो|दो|से|का|की|के|में|कैश|यूपीआई)/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return {
+      intent: 'ADD_EXPENSE',
+      raw: original,
+      norm,
+      entities: {
+        title: titleWords.length >= 2 ? titleWords : category,
+        category,
+        amount: expAmt,
+        paymentMethod: paymentMethod || 'Cash'
+      }
+    };
+  }
+
+  // 2E. INTENT: CREATE RESERVATION / NEW ADVANCE BOOKING (e.g. "Aman ke liye kal ki booking add karo room 104")
+  if (
+    (/\breservations\b/i.test(lower) || /\b(?:booking|book)\b/i.test(original)) &&
+    (/\b(?:add|create|nayi|nai|new|karo|karna|kardo|likh|confirm)\b/i.test(original) || /(?:नई|नया|बुक|बुकिंग\s*कर|ऐड\s*कर)/.test(original)) &&
+    !backdatedInfo.isBackdated &&
+    !/\bcheckin\b/i.test(lower) &&
+    !/\b(?:kholo|open|dikhao|show|batao|kitni|list)\b/i.test(original)
+  ) {
+    const isTomorrow = /\b(?:kal|tomorrow)\b/i.test(original) || /कल/.test(original);
+    const checkInDt = new Date();
+    if (isTomorrow) checkInDt.setDate(checkInDt.getDate() + 1);
+    checkInDt.setHours(12, 0, 0, 0);
+    return {
+      intent: 'CREATE_RESERVATION',
+      raw: original,
+      norm,
+      entities: {
+        guestName: effectiveGuestName,
+        mobileNumber,
+        roomNumber: effectiveRoomNumber,
+        checkInDate: checkInDt.toISOString(),
+        durationDays: durationDays || 1,
+        advanceAmount: paidAmount || 0,
+        paymentMethod: paymentMethod || 'Cash'
+      }
+    };
+  }
+
+  // 3. INTENT: COLLECT PAYMENT (on existing room — works even if room OR amount is missing, but NEVER hijack "kitna paisa baaki hai?" dues query!)
   if (
     (/\bpayment\b|\badvance\b|\bjama\b|\bcollect\b|\breceive\b/i.test(lower)) &&
-    !/\bcheckin\b/i.test(lower) &&
+    !/\bcheckin\b|\bdues\b/i.test(lower) &&
+    !/\b(?:kitna|kitni|kiska|batao)\b/i.test(original) &&
     agentMemory?.lastIntent !== 'CHECK_IN' &&
     agentMemory?.lastIntent !== 'CHECK_OUT' &&
     agentMemory?.lastIntent !== 'EXTEND_STAY'
@@ -718,8 +844,8 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
       norm,
       changedFields: buildChangedFields(),
       entities: {
-        roomNumber,
-        guestName,
+        roomNumber: effectiveRoomNumber,
+        guestName: effectiveGuestName,
         amount: paidAmount || totalAmount || null,
         paymentMethod: paymentMethod || 'Cash'
       }
@@ -788,6 +914,20 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   }
 
   // 5. INTENT: LIVE QUERIES ACROSS EVERY TAB IN THE SOFTWARE
+  if (/\bcompare\b/i.test(lower)) {
+    return { intent: 'QUERY_COMPARE', raw: original, norm, entities: {} };
+  }
+  if (/\baudit\b/i.test(lower) || /\b(?:voice\s*history|ai\s*ne\s*kya\s*kiya)\b/i.test(original)) {
+    return { intent: 'QUERY_AUDIT_LOGS', raw: original, norm, entities: {} };
+  }
+  if (/\bsearch\b/i.test(lower)) {
+    const q = original
+      .replace(/\b(?:search|dhundo|find|khojo|karo|kar|do|me|mein|all|sabhi|software)\b/gi, ' ')
+      .replace(/(?:सर्च|ढूंढो|खोजो|करो|दो|में)/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return { intent: 'UNIVERSAL_SEARCH', raw: original, norm, entities: { query: q } };
+  }
   if (/\bsummary\b/i.test(lower) || /\b(?:hotel\s*ka\s*haal|sab\s*kuch\s*batao|full\s*hotel\s*status|poora\s*summary|puri\s*report)\b/i.test(original) || /(?:पूरा\s*हाल|पूरी\s*रिपोर्ट|सब\s*कुछ\s*बताओ)/.test(original)) {
     return { intent: 'QUERY_SUMMARY', raw: original, norm, entities: {} };
   }
@@ -819,7 +959,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     return { intent: 'QUERY_COLLECTION', raw: original, norm, entities: {} };
   }
   if (/\bdues\b/i.test(lower)) {
-    return { intent: 'QUERY_DUES', raw: original, norm, entities: {} };
+    return { intent: 'QUERY_DUES', raw: original, norm, entities: { guestName: effectiveGuestName, roomNumber: effectiveRoomNumber } };
   }
   if (/\barrivals?\b|\baaj\s*ki\s*booking\b|\btoday.*reservations?\b/i.test(lower) || /(?:आज\s*की\s*बुकिंग|कौन\s*आने\s*वाला|अराइवल)/.test(original)) {
     return { intent: 'QUERY_ARRIVALS', raw: original, norm, entities: {} };

@@ -239,14 +239,31 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
 
   // Self-learning hotel brain (loaded from MongoDB, upgraded automatically with daily usage & corrections)
   const [voiceBrain, setVoiceBrain] = useState(null);
-  const agentMemoryRef = useRef({ lastIntent: null, lastRoomNumber: '', lastDraft: null });
+  const agentMemoryRef = useRef({ lastIntent: null, lastRoomNumber: '', lastGuestName: '', lastDraft: null });
   const [activeFlowBar, setActiveFlowBar] = useState(null); // { label, slots } for live progress strip
 
   const clearActiveFlow = useCallback(() => {
-    agentMemoryRef.current = { lastIntent: null, lastRoomNumber: '', lastDraft: null };
+    agentMemoryRef.current = {
+      lastIntent: null,
+      lastRoomNumber: agentMemoryRef.current?.lastRoomNumber || '',
+      lastGuestName: agentMemoryRef.current?.lastGuestName || '',
+      lastDraft: null
+    };
     setActiveFlowBar(null);
     setPendingAction(null);
   }, []);
+
+  const logVoiceAudit = useCallback(
+    (payload) => {
+      axios
+        .post(`${API}/api/voice-agent/audit`, {
+          hostel: globalProperty && globalProperty !== 'all' ? globalProperty : undefined,
+          ...payload
+        })
+        .catch(() => {});
+    },
+    [globalProperty]
+  );
 
   const recognitionRef = useRef(null);
   const messagesEndRef = useRef(null);
@@ -437,7 +454,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           toast({ message: msg, type: 'success' });
           clearActiveFlow();
         } else if (act.type === 'COLLECT_PAYMENT') {
-          await axios.post(`${API}/api/payments`, {
+          const payRes = await axios.post(`${API}/api/payments`, {
             stayId: act.stay._id,
             amount: act.amount,
             paymentMethod: act.paymentMethod,
@@ -445,6 +462,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           });
           apiCache.invalidate();
           const msg = `✅ Room ${act.roomNumber} (${act.guestName}) se ₹${act.amount.toLocaleString('en-IN')} (${act.paymentMethod}) jama ho gaya!`;
+          logVoiceAudit({ rawCommand: act.rawCommand, intent: 'COLLECT_PAYMENT', action: 'POST /api/payments', recordId: payRes.data?.data?._id || act.stay._id, status: 'success', summary: msg });
           pushMsg('agent', msg);
           speakReply(
             `रूम ${act.roomNumber} में ${act.amount} रुपये ${act.paymentMethod} जमा हो गए हैं।`,
@@ -454,9 +472,112 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           );
           toast({ message: msg, type: 'success' });
           clearActiveFlow();
+        } else if (act.type === 'ADD_EXPENSE') {
+          const expRes = await axios.post(`${API}/api/expenses`, {
+            title: act.title,
+            category: act.category,
+            amount: act.amount,
+            paymentMethod: act.paymentMethod,
+            hostel: globalProperty && globalProperty !== 'all' ? globalProperty : undefined,
+            notes: 'Recorded via NX Voice OS'
+          });
+          apiCache.invalidate();
+          const msg = `✅ Kharcha record ho gaya: ${act.title} — ₹${act.amount.toLocaleString('en-IN')} (${act.paymentMethod})!`;
+          logVoiceAudit({ rawCommand: act.rawCommand, intent: 'ADD_EXPENSE', action: 'POST /api/expenses', recordId: expRes.data?.data?._id || '', status: 'success', summary: msg });
+          pushMsg('agent', msg, { quickLink: { label: 'Daily Register Dekho →', to: '/register' } });
+          speakReply(
+            `${act.title} का ${act.amount} रुपये ${act.paymentMethod} खर्चा दर्ज हो गया है।`,
+            `Recorded expense of ${act.amount} rupees for ${act.title}.`,
+            voiceLang,
+            voiceSpeakEnabled
+          );
+          toast({ message: msg, type: 'success' });
+          clearActiveFlow();
+        } else if (act.type === 'CREATE_RESERVATION') {
+          const outDt = new Date(new Date(act.checkInDate).getTime() + Math.max(1, act.durationDays || 1) * 86400000);
+          const resvRes = await axios.post(`${API}/api/reservations`, {
+            guestName: act.guestName,
+            guestPhone: act.mobileNumber,
+            room: act.roomId,
+            rooms: act.roomId ? [act.roomId] : undefined,
+            checkInDate: act.checkInDate,
+            checkOutDate: outDt.toISOString(),
+            advanceAmount: act.advanceAmount || 0,
+            paymentMethod: act.paymentMethod || 'Cash',
+            hostel: globalProperty && globalProperty !== 'all' ? globalProperty : undefined,
+            source: 'Voice OS'
+          });
+          apiCache.invalidate();
+          const rNum = resvRes.data?.data?.reservationNumber || '';
+          const msg = `✅ Nayi Booking confirm ho gayi${rNum ? ` (#${rNum})` : ''}: ${act.guestName} • Room ${act.roomNumber} (${act.durationDays}d)!`;
+          logVoiceAudit({ rawCommand: act.rawCommand, intent: 'CREATE_RESERVATION', action: 'POST /api/reservations', recordId: resvRes.data?.data?._id || '', status: 'success', summary: msg });
+          pushMsg('agent', msg, { quickLink: { label: 'Reservations Dekho →', to: '/reservations' } });
+          speakReply(
+            `${act.guestName} की रूम ${act.roomNumber} के लिए नई बुकिंग कन्फर्म हो गई है।`,
+            `New reservation confirmed for ${act.guestName} in Room ${act.roomNumber}.`,
+            voiceLang,
+            voiceSpeakEnabled
+          );
+          toast({ message: msg, type: 'success' });
+          clearActiveFlow();
+        } else if (act.type === 'ROOM_MAINTENANCE') {
+          await axios.post(`${API}/api/rooms/${act.room._id}/maintenance`, { reason: act.reason || 'Reported via Voice OS' });
+          apiCache.invalidate();
+          const msg = `🔧 Room ${act.roomNumber} ko Maintenance mode me daal diya gaya hai.`;
+          logVoiceAudit({ rawCommand: act.rawCommand, intent: 'ROOM_MAINTENANCE', action: `POST /api/rooms/${act.room._id}/maintenance`, recordId: act.room._id, status: 'success', summary: msg });
+          pushMsg('agent', msg);
+          speakReply(`रूम ${act.roomNumber} को मेंटेनेंस में डाल दिया गया है।`, `Room ${act.roomNumber} is now under maintenance.`, voiceLang, voiceSpeakEnabled);
+          toast({ message: msg, type: 'success' });
+          clearActiveFlow();
+        } else if (act.type === 'ROOM_ACTIVATE') {
+          await axios.post(`${API}/api/rooms/${act.room._id}/maintenance/resolve`);
+          apiCache.invalidate();
+          const msg = `✅ Room ${act.roomNumber} ka maintenance complete — ab room Active hai!`;
+          logVoiceAudit({ rawCommand: act.rawCommand, intent: 'ROOM_ACTIVATE', action: `POST /api/rooms/${act.room._id}/maintenance/resolve`, recordId: act.room._id, status: 'success', summary: msg });
+          pushMsg('agent', msg);
+          speakReply(`रूम ${act.roomNumber} अब फिर से एक्टिव और बुकिंग के लिए तैयार है।`, `Room ${act.roomNumber} is now active and ready.`, voiceLang, voiceSpeakEnabled);
+          toast({ message: msg, type: 'success' });
+          clearActiveFlow();
+        } else if (act.type === 'ROOM_HOUSEKEEPING') {
+          await axios.patch(`${API}/api/rooms/${act.room._id}/housekeeping`, { housekeepingStatus: act.housekeepingStatus });
+          apiCache.invalidate();
+          const msg = `🧹 Room ${act.roomNumber} housekeeping status "${act.housekeepingStatus}" set ho gaya!`;
+          logVoiceAudit({ rawCommand: act.rawCommand, intent: 'ROOM_HOUSEKEEPING', action: `PATCH /api/rooms/${act.room._id}/housekeeping`, recordId: act.room._id, status: 'success', summary: msg });
+          pushMsg('agent', msg);
+          speakReply(`रूम ${act.roomNumber} का हाउसकीपिंग स्टेटस अपडेट हो गया है।`, `Room ${act.roomNumber} marked as ${act.housekeepingStatus}.`, voiceLang, voiceSpeakEnabled);
+          toast({ message: msg, type: 'success' });
+          clearActiveFlow();
+        } else if (act.type === 'SEND_REMINDER') {
+          const targets = act.targets || [];
+          const first = targets[0];
+          if (first?.phone) {
+            const digits = String(first.phone).replace(/\D/g, '');
+            const waNum = digits.length === 10 ? `91${digits}` : digits;
+            const text = encodeURIComponent(
+              `Namaste ${first.guestName}, aapka Room ${first.roomNumber} ka ₹${first.due.toLocaleString('en-IN')} payment pending hai. Kripya jald settle kar dein. Dhanyavaad!`
+            );
+            window.open(`https://wa.me/${waNum}?text=${text}`, '_blank', 'noopener,noreferrer');
+          }
+          const msg =
+            targets.length === 1
+              ? `📲 ${first.guestName} (Room ${first.roomNumber}, ₹${first.due.toLocaleString('en-IN')}) ke liye WhatsApp reminder open kar diya gaya!`
+              : `📲 ${targets.length} pending guests ke reminders ready hain! Pehla WhatsApp (${first?.guestName}) open ho gaya hai.`;
+          logVoiceAudit({ rawCommand: act.rawCommand, intent: 'SEND_REMINDER', action: 'WHATSAPP_REMINDER', recordId: first?.stayId || 'bulk', status: 'success', summary: msg });
+          pushMsg('agent', msg);
+          speakReply(
+            targets.length === 1
+              ? `${first.guestName} के लिए व्हाट्सएप रिमाइंडर खोल दिया गया है।`
+              : `${targets.length} गेस्ट के लिए रिमाइंडर तैयार हैं।`,
+            `WhatsApp reminder opened for ${first?.guestName || 'guest'}.`,
+            voiceLang,
+            voiceSpeakEnabled
+          );
+          toast({ message: msg, type: 'success' });
+          clearActiveFlow();
         }
       } catch (err) {
         const errMsg = err.response?.data?.message || err.message || 'Action failed';
+        logVoiceAudit({ rawCommand: act?.rawCommand || '', intent: act?.type || 'ACTION', action: act?.type || 'EXECUTE', status: 'failed', errorDetails: errMsg });
         pushMsg('agent', `❌ Error: ${errMsg}`);
         speakReply('माफ़ कीजिए, यह काम पूरा नहीं हो सका।', errMsg, voiceLang, voiceSpeakEnabled);
         toast({ message: errMsg, type: 'error' });
@@ -464,7 +585,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
         setExecutingAction(false);
       }
     },
-    [clearActiveFlow, executingAction, location.pathname, navigate, pushMsg, toast, voiceLang, voiceSpeakEnabled]
+    [clearActiveFlow, executingAction, globalProperty, location.pathname, logVoiceAudit, navigate, pushMsg, toast, voiceLang, voiceSpeakEnabled]
   );
 
   const handleCommand = useCallback(
@@ -532,10 +653,178 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           return;
         }
         if (parsed.intent === 'NAVIGATE' && parsed.entities?.path) {
+          // Strict RBAC check for admin-only pages
+          if (parsed.entities.path.startsWith('/admin/') && !['admin', 'superadmin'].includes(user?.role)) {
+            const msg = `🔒 ${parsed.entities.label} sirf Hotel Admin ke liye allowed hai (aapka role: ${user?.role}).`;
+            logVoiceAudit({ rawCommand: clean, intent: 'NAVIGATE', action: parsed.entities.path, status: 'denied', summary: msg });
+            pushMsg('agent', msg);
+            speakReply('माफ़ कीजिए, यह सेक्शन सिर्फ एडमिन के लिए है।', 'Sorry, that section is restricted to Admin users.', voiceLang, voiceSpeakEnabled);
+            return;
+          }
           navigate(parsed.entities.path);
           const msg = `${parsed.entities.label} khol diya hai.`;
           pushMsg('agent', msg);
           speakReply(`${parsed.entities.label} खोल दिया गया है।`, `Opened ${parsed.entities.label}.`, voiceLang, voiceSpeakEnabled);
+          return;
+        }
+
+        // 2B. ADD EXPENSE (Real CRUD with Confirmation)
+        if (parsed.intent === 'ADD_EXPENSE') {
+          const e = parsed.entities || {};
+          const act = {
+            type: 'ADD_EXPENSE',
+            rawCommand: clean,
+            title: e.title || e.category || 'Hotel Expense',
+            category: e.category || 'Miscellaneous',
+            amount: Number(e.amount) || 0,
+            paymentMethod: e.paymentMethod || 'Cash'
+          };
+          setPendingAction(act);
+          const msg = `🧾 Kharcha confirm karein: ${act.title} (${act.category}) — ₹${act.amount.toLocaleString('en-IN')} (${act.paymentMethod}). Confirm karne ke liye "Haan" bolein.`;
+          pushMsg('agent', msg, {
+            slots: [
+              { label: 'Expense', val: act.title, ok: true },
+              { label: 'Amount', val: `₹${act.amount} (${act.paymentMethod})`, ok: true },
+              { label: 'Category', val: act.category, ok: true }
+            ]
+          });
+          speakReply(
+            `${act.title} का ${act.amount} रुपये ${act.paymentMethod} खर्चा दर्ज करना है। कन्फर्म करने के लिए हाँ बोलें।`,
+            `Record ${act.amount} rupees ${act.paymentMethod} expense for ${act.title}. Say confirm to proceed.`,
+            voiceLang,
+            voiceSpeakEnabled,
+            () => { maybeAutoListen(); }
+          );
+          return;
+        }
+
+        // 2C. CREATE RESERVATION (Real Advance Booking with Confirmation)
+        if (parsed.intent === 'CREATE_RESERVATION') {
+          const e = parsed.entities || {};
+          const matchedRoom = e.roomNumber
+            ? rooms.find((r) => String(r.roomNumber).toLowerCase() === String(e.roomNumber).toLowerCase())
+            : null;
+          const missingRes = [];
+          if (!e.guestName) missingRes.push('guest ka naam');
+          if (!e.mobileNumber) missingRes.push('10-digit mobile');
+          if (!matchedRoom) missingRes.push('room number');
+          if (missingRes.length > 0) {
+            const msg = `📅 Nayi booking ke liye ${missingRes.join(', ')} aur bolein (jaise "Aman 9876543210 room 104 kal ki booking add karo").`;
+            pushMsg('agent', msg, { quickLink: { label: 'Reservations Kholo →', to: '/reservations' } });
+            speakReply(`नई बुकिंग के लिए कृपया ${missingRes.join(' और ')} बताएं।`, `For a new booking, please provide ${missingRes.join(' and ')}.`, voiceLang, voiceSpeakEnabled, () => { maybeAutoListen(); });
+            return;
+          }
+          const act = {
+            type: 'CREATE_RESERVATION',
+            rawCommand: clean,
+            guestName: e.guestName,
+            mobileNumber: e.mobileNumber,
+            roomId: matchedRoom._id,
+            roomNumber: matchedRoom.roomNumber,
+            checkInDate: e.checkInDate,
+            durationDays: e.durationDays || 1,
+            advanceAmount: e.advanceAmount || 0,
+            paymentMethod: e.paymentMethod || 'Cash'
+          };
+          setPendingAction(act);
+          const msg = `📅 Booking confirm karein: ${act.guestName} (${act.mobileNumber}) • Room ${act.roomNumber} • ${format(new Date(act.checkInDate), 'dd MMM')} (${act.durationDays}d)${act.advanceAmount ? ` • Adv ₹${act.advanceAmount}` : ''}. "Haan" bolein.`;
+          pushMsg('agent', msg);
+          speakReply(
+            `${act.guestName} के लिए रूम ${act.roomNumber} की बुकिंग कन्फर्म करनी है। हाँ बोलें।`,
+            `Confirm booking for ${act.guestName} in Room ${act.roomNumber}. Say confirm.`,
+            voiceLang,
+            voiceSpeakEnabled,
+            () => { maybeAutoListen(); }
+          );
+          return;
+        }
+
+        // 2D. ROOM MAINTENANCE / ACTIVATE / HOUSEKEEPING
+        if (parsed.intent === 'ROOM_MAINTENANCE' || parsed.intent === 'ROOM_ACTIVATE' || parsed.intent === 'ROOM_HOUSEKEEPING') {
+          const e = parsed.entities || {};
+          const targetRoom = rooms.find((r) => String(r.roomNumber).toLowerCase() === String(e.roomNumber || '').toLowerCase());
+          if (!targetRoom) {
+            const msg = `Room ${e.roomNumber || ''} nahi mila. Sahi room number bolein.`;
+            pushMsg('agent', msg);
+            speakReply('सही रूम नंबर बोलें।', 'Please specify a valid room number.', voiceLang, voiceSpeakEnabled);
+            return;
+          }
+          const act = {
+            type: parsed.intent,
+            rawCommand: clean,
+            room: targetRoom,
+            roomNumber: targetRoom.roomNumber,
+            reason: e.reason || '',
+            housekeepingStatus: e.housekeepingStatus || 'Clean'
+          };
+          setPendingAction(act);
+          const label =
+            parsed.intent === 'ROOM_MAINTENANCE'
+              ? `Room ${act.roomNumber} ko Maintenance me daalna hai`
+              : parsed.intent === 'ROOM_ACTIVATE'
+                ? `Room ${act.roomNumber} ko Active (Maintenance Complete) karna hai`
+                : `Room ${act.roomNumber} ko "${act.housekeepingStatus}" mark karna hai`;
+          pushMsg('agent', `🔧 Confirm karein: ${label}? "Haan" bolein ya Confirm dabaye.`);
+          speakReply(`${label}। कन्फर्म करने के लिए हाँ बोलें।`, `${label}. Say confirm to proceed.`, voiceLang, voiceSpeakEnabled, () => { maybeAutoListen(); });
+          return;
+        }
+
+        // 2E. SEND WHATSAPP PAYMENT REMINDER (Single / Contextual "Usko" / Bulk)
+        if (parsed.intent === 'SEND_REMINDER') {
+          const e = parsed.entities || {};
+          const dueList = activeStays
+            .map((s) => ({
+              stayId: s._id,
+              roomNumber: s.room?.roomNumber || '—',
+              guestName: s.guest?.fullName || 'Guest',
+              phone: s.guest?.phone || '',
+              due: Math.max(0, (Number(s.totalAmount) || 0) - (Number(s.paidAmount) || 0))
+            }))
+            .filter((x) => x.due > 0);
+
+          let targets = [];
+          if (e.isBulk) {
+            targets = dueList;
+          } else {
+            const hit = dueList.find(
+              (x) =>
+                (e.roomNumber && String(x.roomNumber).toLowerCase() === String(e.roomNumber).toLowerCase()) ||
+                (e.guestName && x.guestName.toLowerCase().includes(e.guestName.toLowerCase()))
+            );
+            if (hit) targets = [hit];
+          }
+
+          if (targets.length === 0) {
+            const msg = e.isBulk
+              ? '🎉 Kisi bhi guest ka payment pending nahi hai — reminder ki zaroorat nahi!'
+              : `${e.guestName || e.roomNumber || 'Is guest'} ka koi pending balance nahi mila.`;
+            pushMsg('agent', msg);
+            speakReply('कोई पेंडिंग बकाया नहीं मिला।', 'No pending balance found for reminder.', voiceLang, voiceSpeakEnabled);
+            return;
+          }
+          const act = {
+            type: 'SEND_REMINDER',
+            rawCommand: clean,
+            isBulk: Boolean(e.isBulk),
+            targets,
+            roomNumber: targets[0].roomNumber,
+            guestName: targets.length === 1 ? targets[0].guestName : `${targets.length} Pending Guests`
+          };
+          setPendingAction(act);
+          const msg =
+            targets.length === 1
+              ? `📲 Kya main ${targets[0].guestName} (Room ${targets[0].roomNumber}) ko ₹${targets[0].due.toLocaleString('en-IN')} ka WhatsApp reminder bhej doon? "Haan" bolein.`
+              : `📲 ${targets.length} guests ka payment pending hai. Kya main WhatsApp reminder shuru kar doon? "Haan" bolein.`;
+          pushMsg('agent', msg);
+          speakReply(
+            targets.length === 1
+              ? `क्या मैं ${targets[0].guestName} को ${targets[0].due} रुपये का व्हाट्सएप रिमाइंडर भेज दूँ?`
+              : `${targets.length} गेस्ट का पेमेंट बाकी है। क्या रिमाइंडर भेजना शुरू करूँ?`,
+            `Should I send a WhatsApp payment reminder? Say confirm.`,
+            voiceLang,
+            voiceSpeakEnabled,
+            () => { maybeAutoListen(); }
+          );
           return;
         }
 
@@ -974,6 +1263,121 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           return;
         }
 
+        if (parsed.intent === 'QUERY_COMPARE') {
+          const propQuery = globalProperty && globalProperty !== 'all' ? `?hostel=${globalProperty}` : '';
+          const cRes = await axios.get(`${API}/api/voice-agent/compare${propQuery}`);
+          const d = cRes.data?.data || {};
+          const tm = d.thisMonth || {};
+          const lm = d.lastMonth || {};
+          const gr = d.growthPct || {};
+          const arrow = (v) => (v >= 0 ? `+${v}% 📈` : `${v}% 📉`);
+          const msg =
+            `📊 This Month vs Last Month Comparison:\n` +
+            `• Collection: ₹${(tm.collected || 0).toLocaleString('en-IN')} vs ₹${(lm.collected || 0).toLocaleString('en-IN')} (${arrow(gr.collected || 0)})\n` +
+            `• Net Profit: ₹${(tm.netProfit || 0).toLocaleString('en-IN')} vs ₹${(lm.netProfit || 0).toLocaleString('en-IN')} (${arrow(gr.netProfit || 0)})\n` +
+            `• Check-Ins: ${tm.checkIns || 0} vs ${lm.checkIns || 0} (${arrow(gr.checkIns || 0)})`;
+          pushMsg('agent', msg, { quickLink: { label: 'Reports Dekho →', to: '/admin/reports' } });
+          speakReply(
+            `इस महीने की कमाई ${tm.collected || 0} रुपये है, जबकि पिछले महीने ${lm.collected || 0} रुपये थी। नेट प्रॉफिट ${tm.netProfit || 0} रुपये है।`,
+            `This month's collection is ${tm.collected || 0} rupees compared to ${lm.collected || 0} rupees last month.`,
+            voiceLang,
+            voiceSpeakEnabled
+          );
+          return;
+        }
+
+        if (parsed.intent === 'QUERY_AUDIT_LOGS') {
+          if (!['admin', 'superadmin'].includes(user?.role)) {
+            const msg = '🔒 Audit logs sirf Hotel Admin dekh sakte hain.';
+            logVoiceAudit({ rawCommand: clean, intent: 'QUERY_AUDIT_LOGS', action: 'GET /audit-logs', status: 'denied', summary: msg });
+            pushMsg('agent', msg);
+            speakReply('ऑडिट लॉग सिर्फ एडमिन के लिए उपलब्ध हैं।', 'Audit logs are restricted to Admin users.', voiceLang, voiceSpeakEnabled);
+            return;
+          }
+          const propQuery = globalProperty && globalProperty !== 'all' ? `?hostel=${globalProperty}` : '';
+          const aRes = await axios.get(`${API}/api/voice-agent/audit-logs${propQuery}`);
+          const logs = aRes.data?.data || [];
+          if (logs.length === 0) {
+            pushMsg('agent', '📋 Abhi tak koi AI audit log record nahi hua hai.');
+            speakReply('अभी तक कोई ऑडिट लॉग नहीं है।', 'No audit logs recorded yet.', voiceLang, voiceSpeakEnabled);
+          } else {
+            const lines = logs.slice(0, 6).map((l) => `• [${l.status.toUpperCase()}] ${l.userName}: ${l.intent} — ${l.summary || l.rawCommand}`).join('\n');
+            pushMsg('agent', `📋 Recent AI Voice Audit Logs (${logs.length}):\n${lines}`);
+            speakReply(`पिछले ${Math.min(6, logs.length)} एक्शन का ऑडिट लॉग स्क्रीन पर दिखा दिया है।`, `Showing the latest ${Math.min(6, logs.length)} voice audit logs.`, voiceLang, voiceSpeakEnabled);
+          }
+          return;
+        }
+
+        if (parsed.intent === 'UNIVERSAL_SEARCH') {
+          const q = parsed.entities?.query || '';
+          if (!q || q.length < 2) {
+            pushMsg('agent', '🔍 Kya search karna hai? Naam, mobile number, room number ya keyword bolein.');
+            speakReply('क्या सर्च करना है? नाम, मोबाइल या रूम नंबर बोलें।', 'What would you like to search for?', voiceLang, voiceSpeakEnabled, () => { maybeAutoListen(); });
+            return;
+          }
+          const propAmp = globalProperty && globalProperty !== 'all' ? `&hostel=${encodeURIComponent(globalProperty)}` : '';
+          const sRes = await axios.get(`${API}/api/voice-agent/search?q=${encodeURIComponent(q)}${propAmp}`);
+          const d = sRes.data?.data || {};
+          const totalHits = sRes.data?.totalHits || 0;
+          if (totalHits === 0) {
+            pushMsg('agent', `🔍 "${q}" ke liye poore software me koi record nahi mila.`);
+            speakReply(`${q} के लिए कोई रिकॉर्ड नहीं मिला।`, `No records found matching ${q}.`, voiceLang, voiceSpeakEnabled);
+            return;
+          }
+          const parts = [];
+          if (d.guests?.length) {
+            parts.push(`👤 Guests: ${d.guests.map((g) => `${g.fullName} (${g.phone || '—'})`).join(', ')}`);
+            agentMemoryRef.current = { ...agentMemoryRef.current, lastGuestName: d.guests[0].fullName };
+          }
+          if (d.rooms?.length) {
+            parts.push(`🏨 Rooms: ${d.rooms.map((r) => `Rm ${r.roomNumber} (${r.isOccupied ? 'Occupied' : 'Vacant'})`).join(', ')}`);
+            agentMemoryRef.current = { ...agentMemoryRef.current, lastRoomNumber: d.rooms[0].roomNumber };
+          }
+          if (d.reservations?.length) parts.push(`📅 Bookings: ${d.reservations.map((rv) => `#${rv.reservationNumber} ${rv.guestName}`).join(', ')}`);
+          if (d.expenses?.length) parts.push(`🧾 Expenses: ${d.expenses.map((ex) => `${ex.title} ₹${ex.amount}`).join(', ')}`);
+          if (d.laundry?.length) parts.push(`🧺 Laundry: ${d.laundry.map((l) => `${l.vendorName} (${l.status})`).join(', ')}`);
+          if (d.posOrders?.length) parts.push(`🍽️ POS: ${d.posOrders.map((o) => `${o.guestName} ₹${o.totalAmount}`).join(', ')}`);
+          if (d.staff?.length) parts.push(`👔 Staff: ${d.staff.map((st) => st.name).join(', ')}`);
+          pushMsg('agent', `🔍 "${q}" ke ${totalHits} results mile:\n${parts.join('\n')}`);
+          speakReply(`${q} के लिए कुल ${totalHits} रिकॉर्ड मिले हैं।`, `Found ${totalHits} matching records for ${q}.`, voiceLang, voiceSpeakEnabled);
+          return;
+        }
+
+        if (parsed.intent === 'QUERY_ANALYTICS') {
+          const { range = 'last_30_days', days = 0, months = 0, focus = 'earning' } = parsed.entities || {};
+          const params = new URLSearchParams({ range });
+          if (days) params.set('days', String(days));
+          if (months) params.set('months', String(months));
+          if (globalProperty && globalProperty !== 'all') params.set('hostel', globalProperty);
+          const aRes = await axios.get(`${API}/api/voice-agent/analytics?${params.toString()}`);
+          const d = aRes.data?.data || {};
+          const periodEn = d.labelEn || 'Selected Period';
+          const periodHi = d.labelHi || 'इस अवधि';
+          let msg = '';
+          let hiSpoken = '';
+          let enSpoken = '';
+          if (focus === 'expenses') {
+            msg = `🧾 ${periodEn} ka Kharcha: ₹${(d.totalExpenses || 0).toLocaleString('en-IN')} (${d.expenseCount || 0} entries) • Total Collection: ₹${(d.totalCollected || 0).toLocaleString('en-IN')} • Net Profit: ₹${(d.netProfit || 0).toLocaleString('en-IN')}.`;
+            hiSpoken = `${periodHi} में कुल खर्चा ${d.totalExpenses || 0} रुपये हुआ है। कुल कमाई ${d.totalCollected || 0} रुपये और नेट प्रॉफिट ${d.netProfit || 0} रुपये है।`;
+            enSpoken = `${periodEn} expenses are ${d.totalExpenses || 0} rupees. Total collection is ${d.totalCollected || 0} and net profit is ${d.netProfit || 0} rupees.`;
+          } else if (focus === 'restaurant') {
+            msg = `🍽️ ${periodEn} Restaurant Sales: ₹${(d.foodSales || 0).toLocaleString('en-IN')} (${d.foodOrdersCount || 0} orders) • Overall Hotel Collection: ₹${(d.totalCollected || 0).toLocaleString('en-IN')}.`;
+            hiSpoken = `${periodHi} में रेस्टोरेंट से ${d.foodSales || 0} रुपये की सेल हुई है, कुल ${d.foodOrdersCount || 0} ऑर्डर आए।`;
+            enSpoken = `${periodEn} restaurant sales are ${d.foodSales || 0} rupees from ${d.foodOrdersCount || 0} orders.`;
+          } else {
+            msg =
+              `📊 ${periodEn} Earning Report:\n` +
+              `• Total Collection: ₹${(d.totalCollected || 0).toLocaleString('en-IN')} (Cash ₹${(d.cashCollected || 0).toLocaleString('en-IN')}, UPI ₹${(d.upiCollected || 0).toLocaleString('en-IN')}, Card ₹${(d.cardCollected || 0).toLocaleString('en-IN')})\n` +
+              `• Expenses: ₹${(d.totalExpenses || 0).toLocaleString('en-IN')} • Net Earning (Profit): ₹${(d.netProfit || 0).toLocaleString('en-IN')}\n` +
+              `• Check-Ins: ${d.checkInsCount || 0} • Restaurant POS: ₹${(d.foodSales || 0).toLocaleString('en-IN')}`;
+            hiSpoken = `${periodHi} में आपकी कुल कमाई ${d.totalCollected || 0} रुपये हुई है। खर्चा ${d.totalExpenses || 0} रुपये घटाकर नेट प्रॉफिट ${d.netProfit || 0} रुपये है। कुल ${d.checkInsCount || 0} चेक इन हुए।`;
+            enSpoken = `In ${periodEn}, your total collection is ${d.totalCollected || 0} rupees, expenses ${d.totalExpenses || 0} rupees, and net profit is ${d.netProfit || 0} rupees across ${d.checkInsCount || 0} check-ins.`;
+          }
+          pushMsg('agent', msg, { quickLink: { label: 'Reports Dekho →', to: '/admin/reports' } });
+          speakReply(hiSpoken, enSpoken, voiceLang, voiceSpeakEnabled);
+          return;
+        }
+
         if (parsed.intent === 'QUERY_ANALYTICS') {
           const { range = 'last_30_days', days = 0, months = 0, focus = 'earning' } = parsed.entities || {};
           const params = new URLSearchParams({ range });
@@ -1203,6 +1607,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
         }
 
         if (parsed.intent === 'QUERY_DUES') {
+          const { guestName: qGuest, roomNumber: qRoom } = parsed.entities || {};
           const withDues = activeStays
             .map((s) => ({
               room: s.room?.roomNumber || '—',
@@ -1210,6 +1615,33 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
               due: Math.max(0, (Number(s.totalAmount) || 0) - (Number(s.paidAmount) || 0))
             }))
             .filter((x) => x.due > 0);
+
+          // Targeted guest/room dues query ("Rahul ka kitna paisa baaki hai?") -> saves contextual memory for "Usko reminder bhej do"!
+          if (qGuest || qRoom) {
+            const hit = withDues.find(
+              (x) =>
+                (qRoom && String(x.room).toLowerCase() === String(qRoom).toLowerCase()) ||
+                (qGuest && x.name.toLowerCase().includes(qGuest.toLowerCase()))
+            );
+            if (hit) {
+              agentMemoryRef.current = { ...agentMemoryRef.current, lastGuestName: hit.name, lastRoomNumber: hit.room };
+              const msg = `💰 ${hit.name} (Room ${hit.room}) ka ₹${hit.due.toLocaleString('en-IN')} pending hai. (Aap bol sakte hain: "Usko reminder bhej do" ya "Uske paise jama karo")`;
+              pushMsg('agent', msg);
+              speakReply(
+                `${hit.name}, रूम ${hit.room} का ${hit.due} रुपये बाकी है।`,
+                `${hit.name} in Room ${hit.room} has a pending balance of ${hit.due} rupees.`,
+                voiceLang,
+                voiceSpeakEnabled,
+                () => { maybeAutoListen(); }
+              );
+            } else {
+              const label = qGuest || `Room ${qRoom}`;
+              pushMsg('agent', `🎉 ${label} ka koi payment baki nahi hai!`);
+              speakReply(`${label} का कोई बकाया नहीं है।`, `${label} has no pending dues.`, voiceLang, voiceSpeakEnabled);
+            }
+            return;
+          }
+
           const totalDue = withDues.reduce((sum, x) => sum + x.due, 0);
           if (withDues.length === 0) {
             const msg = '🎉 Kisi bhi in-house guest ka payment baki nahi hai!';
@@ -1786,7 +2218,19 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
                           ? 'Confirm Check-Out'
                           : pendingAction.type === 'EXTEND_STAY'
                             ? 'Confirm Stay Extension'
-                            : 'Confirm Payment'}
+                            : pendingAction.type === 'ADD_EXPENSE'
+                              ? 'Confirm Expense Entry'
+                              : pendingAction.type === 'CREATE_RESERVATION'
+                                ? 'Confirm New Booking'
+                                : pendingAction.type === 'SEND_REMINDER'
+                                  ? 'Confirm WhatsApp Reminder'
+                                  : pendingAction.type === 'ROOM_MAINTENANCE'
+                                    ? 'Confirm Maintenance'
+                                    : pendingAction.type === 'ROOM_ACTIVATE'
+                                      ? 'Confirm Activate Room'
+                                      : pendingAction.type === 'ROOM_HOUSEKEEPING'
+                                        ? 'Confirm Housekeeping'
+                                        : 'Confirm Payment'}
                       </span>
                       <span className="text-[11px] font-black text-gray-900 bg-white px-2 py-0.5 rounded-lg border border-amber-200">
                         Room {pendingAction.roomNumber}

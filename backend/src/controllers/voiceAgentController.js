@@ -1,8 +1,11 @@
 const mongoose = require('mongoose');
 const VoiceAgentMemory = require('../models/VoiceAgentMemory');
+const VoiceAuditLog = require('../models/VoiceAuditLog');
 const Hostel = require('../models/Hostel');
 const Room = require('../models/Room');
 const Stay = require('../models/Stay');
+const Guest = require('../models/Guest');
+const Reservation = require('../models/Reservation');
 const Payment = require('../models/Payment');
 const Expense = require('../models/Expense');
 const RestaurantOrder = require('../models/RestaurantOrder');
@@ -11,12 +14,23 @@ const LaundryOrder = require('../models/LaundryOrder');
 const OtaConfig = require('../models/OtaConfig');
 const User = require('../models/User');
 const { assertHostelAccess } = require('../utils/hostelAccess');
+const { getCapabilitiesForRole } = require('../config/voiceCapabilityRegistry');
 
 const VALID_INTENTS = new Set([
   'CHECK_IN',
   'CHECK_OUT',
   'EXTEND_STAY',
   'COLLECT_PAYMENT',
+  'CREATE_RESERVATION',
+  'ADD_EXPENSE',
+  'ROOM_MAINTENANCE',
+  'ROOM_ACTIVATE',
+  'ROOM_HOUSEKEEPING',
+  'SEND_REMINDER',
+  'UNIVERSAL_SEARCH',
+  'QUERY_ANALYTICS',
+  'QUERY_COMPARE',
+  'QUERY_AUDIT_LOGS',
   'QUERY_VACANT',
   'QUERY_OCCUPIED',
   'QUERY_OVERDUE',
@@ -542,6 +556,188 @@ exports.getVoiceRangeAnalytics = async (req, res, next) => {
         netProfit
       }
     });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Dynamic Software Capability Registry (Role-filtered RBAC)
+// @route   GET /api/voice-agent/capabilities
+// @access  Private
+exports.getVoiceCapabilities = async (req, res) => {
+  const capabilities = getCapabilitiesForRole(req.user?.role);
+  res.status(200).json({
+    success: true,
+    role: req.user?.role,
+    count: capabilities.length,
+    data: capabilities
+  });
+};
+
+// @desc    Universal Cross-Module Search across Guests, Rooms, Active Stays, Reservations, Expenses, Laundry, POS, Staff
+// @route   GET /api/voice-agent/search?q=...
+// @access  Private
+exports.universalVoiceSearch = async (req, res, next) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    if (!q || q.length < 2) {
+      return res.status(400).json({ success: false, message: 'Search query must be at least 2 characters' });
+    }
+    const hostelId = await resolveTargetHostel(req);
+    const hostelFilter = hostelId ? { hostel: new mongoose.Types.ObjectId(hostelId) } : {};
+    const safeRegex = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const isAdmin = ['admin', 'superadmin'].includes(req.user?.role);
+
+    const [guests, rooms, reservations, expenses, laundry, posOrders, staff] = await Promise.all([
+      Guest.find({ ...hostelFilter, $or: [{ fullName: safeRegex }, { phone: safeRegex }, { idNumber: safeRegex }] })
+        .select('fullName phone totalVisits city')
+        .limit(5)
+        .lean(),
+      Room.find({ ...hostelFilter, $or: [{ roomNumber: safeRegex }, { roomType: safeRegex }] })
+        .select('roomNumber roomType price24h isOccupied status housekeepingStatus')
+        .limit(5)
+        .lean(),
+      Reservation.find({
+        ...hostelFilter,
+        $or: [{ guestName: safeRegex }, { guestPhone: safeRegex }, { reservationNumber: safeRegex }]
+      })
+        .select('reservationNumber guestName guestPhone checkInDate status')
+        .sort({ createdAt: -1 })
+        .limit(5)
+        .lean(),
+      Expense.find({ ...hostelFilter, $or: [{ title: safeRegex }, { category: safeRegex }] })
+        .select('title category amount paymentMethod expenseDate')
+        .sort({ expenseDate: -1 })
+        .limit(4)
+        .lean(),
+      LaundryOrder.find({ ...hostelFilter, $or: [{ vendorName: safeRegex }, { orderNumber: safeRegex }] })
+        .select('orderNumber vendorName status totalPiecesSent totalAmount')
+        .sort({ createdAt: -1 })
+        .limit(4)
+        .lean(),
+      RestaurantOrder.find({ ...hostelFilter, $or: [{ orderNumber: safeRegex }, { guestName: safeRegex }, { tableOrRoom: safeRegex }] })
+        .select('orderNumber guestName tableOrRoom totalAmount paymentStatus')
+        .sort({ createdAt: -1 })
+        .limit(4)
+        .lean(),
+      isAdmin
+        ? User.find({
+            ...(hostelId ? { assignedHostel: hostelId } : {}),
+            role: { $in: ['receptionist', 'admin'] },
+            $or: [{ name: safeRegex }, { email: safeRegex }]
+          })
+            .select('name email role isActive')
+            .limit(4)
+            .lean()
+        : Promise.resolve([])
+    ]);
+
+    const totalHits =
+      guests.length + rooms.length + reservations.length + expenses.length + laundry.length + posOrders.length + staff.length;
+
+    res.status(200).json({
+      success: true,
+      query: q,
+      totalHits,
+      data: { guests, rooms, reservations, expenses, laundry, posOrders, staff }
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Month-over-Month Business Intelligence Comparison (This Month vs Last Month)
+// @route   GET /api/voice-agent/compare
+// @access  Private
+exports.compareVoiceMetrics = async (req, res, next) => {
+  try {
+    const hostelId = await resolveTargetHostel(req);
+    const hostelFilter = hostelId ? { hostel: new mongoose.Types.ObjectId(hostelId) } : {};
+
+    const now = new Date();
+    const thisStart = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+    const thisEnd = new Date(now);
+    const lastStart = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0);
+    const lastEnd = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
+
+    const calcPeriod = async (start, end) => {
+      const [pays, exps, stays, food] = await Promise.all([
+        Payment.find({ ...hostelFilter, paymentDate: { $gte: start, $lte: end } }).select('amount').lean(),
+        Expense.find({ ...hostelFilter, expenseDate: { $gte: start, $lte: end } }).select('amount').lean(),
+        Stay.countDocuments({ ...hostelFilter, checkInDate: { $gte: start, $lte: end } }),
+        RestaurantOrder.find({ ...hostelFilter, createdAt: { $gte: start, $lte: end }, paymentStatus: { $ne: 'Cancelled' } }).select('totalAmount').lean()
+      ]);
+      const collected = pays.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+      const expenses = exps.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+      const foodSales = food.reduce((s, f) => s + (Number(f.totalAmount) || 0), 0);
+      return { collected, expenses, netProfit: collected - expenses, checkIns: stays, foodSales };
+    };
+
+    const [thisMonth, lastMonth] = await Promise.all([
+      calcPeriod(thisStart, thisEnd),
+      calcPeriod(lastStart, lastEnd)
+    ]);
+
+    const pctDiff = (curr, prev) => (prev > 0 ? Math.round(((curr - prev) / prev) * 100) : curr > 0 ? 100 : 0);
+
+    res.status(200).json({
+      success: true,
+      data: {
+        thisMonth,
+        lastMonth,
+        growthPct: {
+          collected: pctDiff(thisMonth.collected, lastMonth.collected),
+          netProfit: pctDiff(thisMonth.netProfit, lastMonth.netProfit),
+          checkIns: pctDiff(thisMonth.checkIns, lastMonth.checkIns)
+        }
+      }
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Record an AI Voice OS Audit Log entry
+// @route   POST /api/voice-agent/audit
+// @access  Private
+exports.recordVoiceAudit = async (req, res, next) => {
+  try {
+    const hostelId = await resolveTargetHostel(req);
+    const { rawCommand = '', intent = 'UNKNOWN', action = 'EXECUTE', recordId = '', status = 'success', summary = '', errorDetails = '' } = req.body;
+    const entry = await VoiceAuditLog.create({
+      hostel: hostelId || undefined,
+      user: req.user._id || req.user.id,
+      userName: req.user.name || req.user.email || 'Staff',
+      userRole: req.user.role || 'receptionist',
+      rawCommand: String(rawCommand).slice(0, 300),
+      intent: String(intent).slice(0, 80),
+      action: String(action).slice(0, 80),
+      recordId: String(recordId || '').slice(0, 80),
+      status: ['success', 'failed', 'denied'].includes(status) ? status : 'success',
+      summary: String(summary).slice(0, 500),
+      errorDetails: String(errorDetails).slice(0, 500)
+    });
+    res.status(201).json({ success: true, data: entry });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Fetch recent AI Voice OS Audit Logs (Admin & Superadmin RBAC)
+// @route   GET /api/voice-agent/audit-logs
+// @access  Private (Admin / Superadmin)
+exports.getVoiceAuditLogs = async (req, res, next) => {
+  try {
+    if (!['admin', 'superadmin'].includes(req.user?.role)) {
+      return res.status(403).json({ success: false, message: 'Audit logs are restricted to Admin users' });
+    }
+    const hostelId = await resolveTargetHostel(req);
+    const filter = hostelId ? { hostel: hostelId } : {};
+    const logs = await VoiceAuditLog.find(filter)
+      .sort({ createdAt: -1 })
+      .limit(30)
+      .lean();
+    res.status(200).json({ success: true, count: logs.length, data: logs });
   } catch (err) {
     next(err);
   }
