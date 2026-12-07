@@ -265,9 +265,12 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
     {
       id: 'welcome',
       role: 'agent',
-      text: 'Namaste! Main aapka Smart Hotel Assistant hoon. Boliye: "Room 104 check in karo Rahul 2 din 1800 rupaye 500 UPI", "Room 102 checkout cash", ya "Kitne room khali hain?"'
+      text: 'Namaste! Main NX AI hoon (Llama 3.3 + Gemini powered). Kisi bhi tarah normal baat karein ya command dein — Check-In, Check-Out, Guests/Duration, Reports, ya "Good morning"!'
     }
   ]);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const [aiProviderBadge, setAiProviderBadge] = useState('AI Ready');
 
   // Pending confirmed action card (checkout / extend / payment / checkin)
   const [pendingAction, setPendingAction] = useState(null);
@@ -644,13 +647,88 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
         }
 
         const { rooms, activeStays, reservations } = await loadLiveContext();
-        const parsed = parseHotelVoiceCommand(clean, {
-          rooms,
-          activeStays,
-          hasPendingAction: Boolean(pendingActionRef.current),
-          learnedBrain: overrideBrain || voiceBrain,
-          agentMemory: agentMemoryRef.current
-        });
+
+        // 0A1. PRIMARY REAL LLM BRAIN (Groq Llama 3.3 70B ~250ms -> Gemini Flash -> Local Parser Fallback)
+        let parsed = null;
+        try {
+          const recentHist = (messagesRef.current || [])
+            .slice(-6)
+            .map((m) => ({ role: m.role, text: String(m.text || '').slice(0, 180) }));
+          const aiRes = await axios.post(
+            `${API}/api/voice-agent/interpret`,
+            {
+              transcript: clean,
+              conversationHistory: recentHist,
+              activeFlow: agentMemoryRef.current,
+              hasPendingAction: Boolean(pendingActionRef.current),
+              roomsSummary: rooms.slice(0, 40).map((r) => ({
+                roomNumber: r.roomNumber,
+                isOccupied: Boolean(r.isOccupied),
+                price24h: r.price24h || 0
+              })),
+              activeStaysSummary: activeStays.slice(0, 25).map((s) => ({
+                roomNumber: s.room?.roomNumber || '',
+                guestName: s.guest?.fullName || '',
+                due: Math.max(0, (Number(s.totalAmount) || 0) - (Number(s.paidAmount) || 0))
+              })),
+              voiceLang
+            },
+            { timeout: 6000 }
+          );
+          if (aiRes.data?.success && aiRes.data?.data?.intent) {
+            const d = aiRes.data.data;
+            setAiProviderBadge(aiRes.data.provider?.startsWith('groq') ? '⚡ Llama 3.3' : '✨ Gemini AI');
+            if (d.intent === 'HUMAN_TALK') {
+              parsed = {
+                intent: 'HUMAN_TALK',
+                raw: clean,
+                entities: {
+                  text: d.replyText || d.replyHi || d.replyEn,
+                  hi: d.replyHi || d.replyText,
+                  en: d.replyEn || d.replyText
+                }
+              };
+            } else {
+              // Merge LLM entities with active draft so previously filled fields are never lost!
+              const prevDraft = agentMemoryRef.current?.lastDraft || {};
+              const isSameFlow = agentMemoryRef.current?.lastIntent === d.intent;
+              const e = d.entities || {};
+              const mergedEntities = isSameFlow
+                ? {
+                    ...prevDraft,
+                    ...Object.fromEntries(
+                      Object.entries(e).filter(([, v]) => v !== '' && v !== null && v !== undefined && v !== false && v !== 0)
+                    ),
+                    // Preserve explicit boolean flags properly
+                    isMorningCheckout: Boolean(e.isMorningCheckout || prevDraft.isMorningCheckout),
+                    isBackdated: Boolean(e.isBackdated || prevDraft.isBackdated),
+                    backdatedCheckInIso: e.backdatedCheckInIso || prevDraft.backdatedCheckInIso || '',
+                    backdatedLabel: e.backdatedLabel || prevDraft.backdatedLabel || ''
+                  }
+                : e;
+              parsed = {
+                intent: d.intent,
+                raw: clean,
+                isFollowUp: isSameFlow,
+                isCorrection: Boolean(d.isCorrection),
+                changedFields: d.changedFields || [],
+                entities: mergedEntities
+              };
+            }
+          }
+        } catch (_) {}
+
+        // Offline / Fallback to fast local NLP engine if LLM call failed or timed out
+        if (!parsed) {
+          setAiProviderBadge('Local NLP');
+          parsed = parseHotelVoiceCommand(clean, {
+            rooms,
+            activeStays,
+            hasPendingAction: Boolean(pendingActionRef.current),
+            learnedBrain: overrideBrain || voiceBrain,
+            agentMemory: agentMemoryRef.current
+          });
+        }
 
         // 0A2. Natural Human Talk, Date/Time & Instant Calculator
         if (parsed.intent === 'HUMAN_TALK') {
@@ -1014,6 +1092,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             draft.roomNumber ? { label: 'Room', val: draft.roomNumber, ok: true } : { label: 'Room', val: 'Bolein?', ok: false },
             draft.guestName ? { label: 'Guest', val: draft.guestName, ok: true } : { label: 'Guest Name', val: 'Bolein?', ok: false },
             draft.mobileNumber ? { label: 'Mobile', val: draft.mobileNumber, ok: true } : { label: '10-Digit Mobile', val: 'Bolein?', ok: false },
+            ...(draft.occupants ? [{ label: 'Guests', val: `${draft.occupants} log`, ok: true }] : []),
             { label: 'Duration', val: draft.isMorningCheckout ? `${draft.durationDays || 1}d (10 AM)` : draft.durationHours ? `${draft.durationHours}h` : `${draft.durationDays || 1}d`, ok: true },
             draft.totalAmount ? { label: 'Tariff', val: `₹${draft.totalAmount}`, ok: true } : { label: 'Tariff', val: 'Bolein?', ok: false },
             ...(draft.paidAmount !== null && draft.paidAmount > 0 ? [{ label: 'Advance', val: `₹${draft.paidAmount} (${draft.paymentMethod || 'Cash'})`, ok: true }] : [])
@@ -2095,12 +2174,10 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
                   </div>
                   <div className="min-w-0">
                     <h3 className="text-xs font-black uppercase tracking-wider truncate flex items-center gap-1.5">
-                      <span>Smart Hotel Voice Agent</span>
-                      {voiceBrain && (voiceBrain.totalCommands > 0 || (voiceBrain.phrases?.length || 0) > 0) && (
-                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-black normal-case">
-                          🧠 {voiceBrain.phrases?.length || 0} learned
-                        </span>
-                      )}
+                      <span>NX AI Voice OS</span>
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-black normal-case">
+                        {aiProviderBadge}
+                      </span>
                     </h3>
                     <p className="text-[10px] text-gray-400 font-semibold truncate">
                       Check-In • Check-Out • Dues • Rooms (Alt+V)

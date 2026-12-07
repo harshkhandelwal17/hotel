@@ -667,9 +667,11 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     if (bareSmall) durationDays = bareSmall;
   }
 
-  // Extract Occupants
+  // Extract Occupants (handles BOTH "2 guests/log" AND "guests 2 aaye hain" / "occupants 2"!)
   let occupants = null;
-  const occMatch = norm.match(/\b(\d{1,2})\s*occupants\b/i);
+  const occMatch =
+    normForDuration.match(/\b(\d{1,2})\s*occupants\b/i) ||
+    normForDuration.match(/\boccupants\s*(?:is|are|hain|hai|:)?\s*(\d{1,2})\b/i);
   if (occMatch) occupants = Math.max(1, Number(occMatch[1]));
   else if (/\bcouple\b/i.test(original)) occupants = 2;
   else if (/\bsingle\b/i.test(original)) occupants = 1;
