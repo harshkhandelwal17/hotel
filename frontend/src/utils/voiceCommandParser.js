@@ -33,6 +33,7 @@ const ROMAN_NUMBERS = [
   [/\b(?:teen\s*hazaar|teen\s*hajar|three\s*thousand)\b/gi, '3000'],
   [/\b(?:char\s*hazaar|chaar\s*hajar|four\s*thousand)\b/gi, '4000'],
   [/\b(?:paanch\s*hazaar|panch\s*hajar|five\s*thousand)\b/gi, '5000'],
+  [/\b(?:zero)\b/gi, '0'],
   [/\b(?:ek|one)\b/gi, '1'],
   [/\b(?:do|two)\b/gi, '2'],
   [/\b(?:teen|three)\b/gi, '3'],
@@ -62,6 +63,7 @@ const HINDI_NUMBERS = [
   ['तीन हजार', '3000'], ['तीन हज़ार', '3000'],
   ['चार हजार', '4000'], ['चार हज़ार', '4000'],
   ['पांच हजार', '5000'], ['पाँच हज़ार', '5000'],
+  ['शून्य', '0'], ['जीरो', '0'], ['ज़ीरो', '0'],
   ['एक', '1'], ['दो', '2'], ['तीन', '3'], ['चार', '4'],
   ['पांच', '5'], ['पाँच', '5'], ['छह', '6'], ['छे', '6'],
   ['सात', '7'], ['आठ', '8'], ['नौ', '9'], ['दस', '10']
@@ -81,6 +83,7 @@ export function normalizeSpokenText(raw) {
     .replace(/चेक\s*इन|चेकइन|चेकिंग|चेकीन|चेकन|check[\s-]*in|\bchecking\b/gi, 'checkin')
     .replace(/रूम|रुम|कमरा|कमरे|\bkamra\b|\bkamre\b/gi, 'room')
     .replace(/रुपये|रुपए|रुपया|\brupaye\b|\brupaya\b|\brupees?\b|rs\.?|₹/gi, 'rupees')
+    .replace(/रेट|किराया|किराए|\bkiraya\b|\btariff\b/gi, 'rate')
     .replace(/नकद|नगद|कैश|\bnakad\b/gi, 'cash')
     .replace(/यूपीआई|फोनपे|फोन\s*पे|गूगल\s*पे|पेटीएम|phonepe|gpay|google\s*pay|paytm|online|ऑनलाइन/gi, 'upi')
     .replace(/कार्ड/gi, 'card')
@@ -127,8 +130,10 @@ function extractRoomNumber(norm, knownRooms = []) {
   if (beforeRoom) return beforeRoom[1].toUpperCase();
 
   // 3. Cross-match against actual hotel room numbers (highest accuracy!)
+  // Skip numbers immediately followed by money/duration/occupant units so "500 rupees" never hits Room 500
   if (Array.isArray(knownRooms) && knownRooms.length > 0) {
-    const tokens = norm.toUpperCase().match(/\b[A-Z]?\d{1,4}[A-Z]?\b/g) || [];
+    const unitSafe = norm.replace(/\b\d{1,6}\s*(?:rupees|advance|cash|upi|card|khata|days|hours|occupants|rate)\b/gi, ' ');
+    const tokens = unitSafe.toUpperCase().match(/\b[A-Z]?\d{1,4}[A-Z]?\b/g) || [];
     for (const tok of tokens) {
       const hit = knownRooms.find((r) => String(r.roomNumber || '').toUpperCase() === tok);
       if (hit) return String(hit.roomNumber);
@@ -138,10 +143,13 @@ function extractRoomNumber(norm, knownRooms = []) {
 }
 
 function extractMobile(rawNorm) {
-  // Collapse spaced digit runs like "98765 43210" or "98 76 54 32 10"
-  const collapsed = rawNorm.replace(/(\d)\s+(?=\d)/g, '$1');
-  const m = collapsed.match(/\b(?:91)?([6-9]\d{9})\b/);
-  return m ? m[1] : '';
+  // Match exactly 10 digits starting with 6-9 even with spaces/hyphens (e.g. "98765 43210" before "500 UPI")
+  const m = rawNorm.match(/(?:^|[^\d])(?:\+?91[\s-]*)?([6-9](?:[\s-]?\d){9})(?=\s|$|[^\d])/);
+  if (m) {
+    const digits = m[1].replace(/\D/g, '');
+    if (digits.length === 10) return { mobile: digits, matchedRaw: m[1] };
+  }
+  return { mobile: '', matchedRaw: '' };
 }
 
 function extractGuestName(originalRaw, norm, roomNumber, mobileNumber, activeStays = []) {
@@ -173,8 +181,8 @@ function extractGuestName(originalRaw, norm, roomNumber, mobileNumber, activeSta
   if (mobileNumber) cleaned = cleaned.replace(new RegExp(mobileNumber, 'g'), ' ');
   cleaned = cleaned
     .replace(/\b\d+\b/g, ' ')
-    .replace(/\b(?:room|checkin|checkout|extend|payment|advance|days|hours|occupants|rupees|cash|upi|card|khata|full|paid|half|morning|am|pm|karo|karna|kardo|kar|do|de|dena|hai|hain|ko|ka|ki|ke|me|mein|se|par|for|with|and|the|a|an|please|bhai|bro|sir|madam|new|walkin|walk|in|out|guest|mobile|phone|number|no|rate|tariff|price|total|bill|jama|diya|mila|lelo|lena|batao|dikhao|kholo|check|couple|single|vacant|dues|collection|reservations)\b/gi, ' ')
-    .replace(/(?:करो|करना|करदो|कर|दो|दे|देना|है|हैं|को|का|की|के|में|से|पर|भैया|भाई|सर|जी|नया|नई|एंट्री|गेस्ट|मोबाइल|फोन|नंबर|रेट|किराया|बिल|टोटल|पूरा|आधा|दिया|मिला|लेलो|लेना|बताओ|दिखाओ|खोलो|बुक|आया|आए|जा|रहे|छोड़|कितने|कितना|कौन|सा|आज|कल|और|नाम)/g, ' ')
+    .replace(/\b(?:room|checkin|checkout|extend|payment|advance|days|hours|occupants|rupees|cash|upi|card|khata|full|paid|half|morning|am|pm|karo|karna|kardo|kar|do|de|dena|hai|hain|ko|ka|ki|ke|me|mein|se|par|pe|for|with|and|the|a|an|please|bhai|bro|sir|madam|new|walkin|walk|in|out|guest|mobile|phone|number|no|rate|tariff|price|total|bill|jama|diya|mila|lelo|lena|batao|dikhao|kholo|check|couple|single|vacant|dues|collection|reservations|nahi|nahin|no|haan|ha|han|yes|ok|okay|confirm|done|pakka|theek|thik|proceed|submit|cancel|ruko|stop|mat|reset|sorry|actually|change|update|badlo|badal|likh|set|add|bhi|aur|ab|bas|ya|ye|yeh|iska|unka|unko|zero|koi|baad|denge|naam|name)\b/gi, ' ')
+    .replace(/(?:करो|करना|करदो|कर|दो|दे|देना|है|हैं|को|का|की|के|में|से|पर|भैया|भाई|सर|जी|नया|नई|एंट्री|गेस्ट|मोबाइल|फोन|नंबर|रेट|किराया|बिल|टोटल|पूरा|आधा|दिया|मिला|लेलो|लेना|बताओ|दिखाओ|खोलो|बुक|आया|आए|जा|रहे|छोड़|कितने|कितना|कौन|सा|आज|कल|और|नाम|नहीं|हाँ|हां|ठीक|कन्फर्म|कैंसिल|रुको|मत|बंद|रीसेट|बदलो|बदल|चेंज|लिख|भी|अब|बस|सॉरी|गलत|अरे|जीरो|शून्य|कोई|बाद|देंगे)/g, ' ')
     .replace(/[^A-Za-z\u0900-\u097F\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -263,7 +271,7 @@ function classifyWithLearnedBrain(rawText, hotelBrain) {
 }
 
 /**
- * Main Smart Intent + Entity Parser (Rules + Hotel's Self-Learned Naive-Bayes Model + Multi-Turn Memory)
+ * Main Smart Intent + Entity Parser (Rules + Hotel's Self-Learned Naive-Bayes Model + Generalized Multi-Turn Slot Engine)
  */
 export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   const {
@@ -277,20 +285,17 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   const norm = normalizeSpokenText(original);
   const lower = norm.toLowerCase();
 
-  // 0. Voice Confirmation / Cancellation when an action card is awaiting confirmation
-  if (hasPendingAction) {
-    if (/^(?:haan|ha|han|yes|ok|okay|confirm|done|pakka|theek|thik|kar\s*do|kardo|proceed|submit|हाँ|हां|जी|ठीक|कन्फर्म)/i.test(original.trim())) {
-      return { intent: 'CONFIRM', raw: original, norm };
-    }
-    if (/^(?:nahi|nahin|no|cancel|ruko|stop|mat\s*karo|नहीं|कैंसिल|रुको)/i.test(original.trim())) {
-      return { intent: 'CANCEL', raw: original, norm };
-    }
+  // 0A. Explicit Reset / Start Fresh
+  if (/^(?:reset|start\s*over|naya\s*shuru|naye\s*se|fresh\s*start|clear\s*form|नया\s*शुरू|रीसेट)/i.test(original.trim())) {
+    return { intent: 'RESET_FLOW', raw: original, norm, entities: {} };
   }
 
-  const roomNumber = extractRoomNumber(norm, rooms);
-  const mobileNumber = extractMobile(norm);
-  const paymentMethod = extractPaymentMethod(norm);
-  const guestName = extractGuestName(original, norm, roomNumber, mobileNumber, activeStays);
+  // Extract ALL entities upfront so out-of-order speech & live corrections work everywhere
+  const { mobile: mobileNumber, matchedRaw: mobileRaw } = extractMobile(norm);
+  const normWithoutMobile = mobileRaw ? norm.replace(mobileRaw, ' ') : norm;
+  const roomNumber = extractRoomNumber(normWithoutMobile, rooms);
+  const paymentMethod = extractPaymentMethod(normWithoutMobile);
+  const guestName = extractGuestName(original, normWithoutMobile, roomNumber, mobileNumber, activeStays);
 
   // Extract Duration (days / hours / morning 10 AM)
   let durationDays = null;
@@ -302,6 +307,14 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   const hrsMatch = norm.match(/\b(\d{1,2})\s*hours\b/i);
   if (hrsMatch) durationHours = Math.max(1, Number(hrsMatch[1]));
 
+  // Bare small number when actively answering EXTEND_STAY ("kitne din?") -> treat as durationDays
+  if (durationDays === null && agentMemory?.lastIntent === 'EXTEND_STAY') {
+    const bareSmall = (norm.match(/\b(\d{1,2})\b/g) || [])
+      .map(Number)
+      .find((n) => n >= 1 && n <= 30 && String(n) !== roomNumber);
+    if (bareSmall) durationDays = bareSmall;
+  }
+
   // Extract Occupants
   let occupants = null;
   const occMatch = norm.match(/\b(\d{1,2})\s*occupants\b/i);
@@ -312,41 +325,211 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   // Extract Amounts (Tariff / Total vs Advance / Payment)
   let totalAmount = null;
   let paidAmount = null;
-  const isFullPaid = /\b(?:full\s*paid|full\s*payment|pura\s*(?:jama|paid|payment|diya)|poora\s*(?:jama|paid)|sab\s*jama)\b/i.test(original);
-  const isHalfPaid = /\b(?:half\s*paid|aadha|adha|50\s*%)\b/i.test(original);
+  let explicitTariff = false;
+  const isFullPaid = /\b(?:full\s*paid|full\s*payment|pura\s*(?:jama|paid|payment|diya)|poora\s*(?:jama|paid)|sab\s*jama)\b/i.test(original)
+    || /(?:पूरा\s*(?:जमा|पेमेंट|दिया)|फुल\s*पेड)/.test(original);
+  const isHalfPaid = /\b(?:half\s*paid|aadha|adha|50\s*%)\b/i.test(original)
+    || /(?:आधा\s*(?:जमा|दिया|पेमेंट))/.test(original);
+  const explicitZeroAdvance = /\b(?:0\s*advance|advance\s*0|no\s*advance|koi\s*advance\s*nahi|baad\s*me\s*denge)\b/i.test(norm)
+    || /(?:कोई\s*एडवांस\s*नहीं|बाद\s*में\s*देंगे)/.test(original);
 
   // Explicit advance amount: "500 advance", "advance 500", "500 upi", "500 cash advance"
   const advBefore = norm.match(/\b(\d{2,6})\s*(?:rupees\s*)?(?:cash\s*|upi\s*|card\s*)?advance\b/i);
   const advAfter = norm.match(/\badvance\s*(?:rupees\s*)?(\d{2,6})\b/i);
   const payModeAmt = norm.match(/\b(\d{2,6})\s*(?:rupees\s*)?(?:cash|upi|card)\b/i);
-  const rateAmt = norm.match(/\b(?:rate|tariff|price|total|bill|charge)\s*(?:rupees\s*)?(\d{3,6})\b/i)
-    || norm.match(/\b(\d{3,6})\s*rupees\b/i);
+  const explicitRateAmt = norm.match(/\b(?:rate|price|total|bill|charge)\s*(?:rupees\s*)?(\d{2,6})\b/i);
+  const rupeesAmt = norm.match(/\b(\d{2,6})\s*rupees\b/i);
 
-  if (advBefore) paidAmount = Number(advBefore[1]);
-  else if (advAfter) paidAmount = Number(advAfter[1]);
+  if (explicitZeroAdvance) {
+    paidAmount = 0;
+  } else if (advBefore) {
+    paidAmount = Number(advBefore[1]);
+  } else if (advAfter) {
+    paidAmount = Number(advAfter[1]);
+  }
 
-  if (rateAmt) totalAmount = Number(rateAmt[1]);
+  if (explicitRateAmt) {
+    totalAmount = Number(explicitRateAmt[1]);
+    explicitTariff = true;
+  } else if (rupeesAmt) {
+    const val = Number(rupeesAmt[1]);
+    // If we already have a totalAmount in an active CHECK_IN draft and user says "500 rupaye" with advance/payment context, keep smart
+    if (agentMemory?.lastIntent === 'COLLECT_PAYMENT' || agentMemory?.lastIntent === 'CHECK_OUT') {
+      if (paidAmount === null) paidAmount = val;
+    } else if (!advBefore && !advAfter) {
+      totalAmount = val;
+      explicitTariff = true;
+    }
+  }
 
-  if (!paidAmount && payModeAmt) {
+  if (paidAmount === null && payModeAmt) {
     const val = Number(payModeAmt[1]);
     if (totalAmount && val !== totalAmount) paidAmount = val;
     else if (!totalAmount) paidAmount = val;
   }
 
-  // Generic numeric money extraction fallback (numbers >= 100 that aren't roomNumber or mobile)
-  const moneyNums = (norm.match(/\b\d{3,6}\b/g) || [])
+  // Generic numeric money extraction fallback (numbers >= 50 that aren't roomNumber or mobile)
+  const moneyNums = (normWithoutMobile.match(/\b\d{2,6}\b/g) || [])
     .map(Number)
-    .filter((n) => String(n) !== roomNumber && (!mobileNumber || !mobileNumber.includes(String(n))));
+    .filter((n) => n >= 50 && String(n) !== roomNumber && (!mobileNumber || !mobileNumber.includes(String(n))));
 
-  if (!totalAmount && moneyNums.length > 0) {
-    // If two amounts spoken (e.g. "1800 500"), larger is tariff, smaller is advance
+  if (totalAmount === null && moneyNums.length > 0) {
     if (moneyNums.length >= 2) {
       totalAmount = Math.max(moneyNums[0], moneyNums[1]);
-      if (!paidAmount) paidAmount = Math.min(moneyNums[0], moneyNums[1]);
-    } else if (!paidAmount) {
-      totalAmount = moneyNums[0];
+      explicitTariff = true;
+      if (paidAmount === null) paidAmount = Math.min(moneyNums[0], moneyNums[1]);
+    } else if (paidAmount === null) {
+      if (agentMemory?.lastIntent === 'COLLECT_PAYMENT' || agentMemory?.lastIntent === 'CHECK_OUT') {
+        paidAmount = moneyNums[0];
+      } else {
+        totalAmount = moneyNums[0];
+        explicitTariff = true;
+      }
     }
   }
+
+  const hasAnyEntity = Boolean(
+    roomNumber ||
+    mobileNumber ||
+    paymentMethod ||
+    guestName ||
+    durationDays !== null ||
+    durationHours !== null ||
+    occupants !== null ||
+    totalAmount !== null ||
+    paidAmount !== null ||
+    isFullPaid ||
+    isHalfPaid ||
+    isMorningCheckout ||
+    explicitZeroAdvance
+  );
+
+  // Helper to list what was freshly captured in this utterance (for crisp user feedback)
+  const buildChangedFields = () => {
+    const list = [];
+    if (roomNumber) list.push(`Room ${roomNumber}`);
+    if (guestName) list.push(guestName);
+    if (mobileNumber) list.push(mobileNumber);
+    if (durationDays !== null) list.push(`${durationDays} din`);
+    if (durationHours !== null) list.push(`${durationHours} ghante`);
+    if (isMorningCheckout) list.push('10 AM checkout');
+    if (occupants !== null) list.push(`${occupants} log`);
+    if (explicitTariff && totalAmount !== null) list.push(`Rate ₹${totalAmount}`);
+    if (isFullPaid) list.push('Full Paid');
+    else if (isHalfPaid) list.push('Half Paid');
+    else if (explicitZeroAdvance) list.push('No Advance');
+    else if (paidAmount !== null) list.push(`₹${paidAmount}${paymentMethod ? ` ${paymentMethod}` : ''}`);
+    else if (paymentMethod) list.push(paymentMethod);
+    return list;
+  };
+
+  // 0B. Pure Voice Confirmation / Cancellation when an action card is awaiting confirmation
+  // IMPORTANT: If user speaks a correction like "Nahi room 105 kar do" or "UPI se kar do" (hasAnyEntity === true),
+  // do NOT cancel — fall through to live-update the active flow!
+  if (hasPendingAction && !hasAnyEntity) {
+    if (/^(?:haan|ha|han|yes|ok|okay|confirm|done|pakka|theek|thik|kar\s*do|kardo|proceed|submit|हाँ|हां|जी|ठीक|कन्फर्म)/i.test(original.trim())) {
+      return { intent: 'CONFIRM', raw: original, norm };
+    }
+    if (/^(?:nahi|nahin|no|cancel|ruko|stop|mat\s*karo|नहीं|कैंसिल|रुको)/i.test(original.trim())) {
+      return { intent: 'CANCEL', raw: original, norm };
+    }
+  }
+
+  // Helper to merge new entities into an active multi-turn flow draft
+  const mergeWithActiveFlow = (flowIntent, isCorrection = false) => {
+    const prev = agentMemory?.lastDraft || {};
+    const changedFields = buildChangedFields();
+
+    if (flowIntent === 'CHECK_IN') {
+      const nextRoom = roomNumber || prev.roomNumber || '';
+      const roomChanged = Boolean(roomNumber && roomNumber !== prev.roomNumber);
+      const daysChanged = Boolean(durationDays !== null && durationDays !== prev.durationDays);
+      const nextExplicitTariff = explicitTariff ? true : (roomChanged || daysChanged ? false : Boolean(prev.explicitTariff));
+
+      return {
+        intent: 'CHECK_IN',
+        raw: original,
+        norm,
+        isFollowUp: true,
+        isCorrection,
+        changedFields,
+        entities: {
+          roomNumber: nextRoom,
+          guestName: guestName || prev.guestName || '',
+          mobileNumber: mobileNumber || prev.mobileNumber || '',
+          occupants: occupants !== null ? occupants : (prev.occupants || null),
+          durationDays: durationDays !== null ? durationDays : (durationHours !== null ? 0 : (prev.durationDays ?? 1)),
+          durationHours: durationHours !== null ? durationHours : (durationDays !== null ? 0 : (prev.durationHours || 0)),
+          isMorningCheckout: isMorningCheckout || Boolean(prev.isMorningCheckout),
+          totalAmount: explicitTariff ? totalAmount : (roomChanged || daysChanged ? null : (prev.totalAmount || null)),
+          explicitTariff: nextExplicitTariff,
+          paidAmount: explicitZeroAdvance
+            ? 0
+            : paidAmount !== null
+              ? paidAmount
+              : (isFullPaid || isHalfPaid ? null : (prev.paidAmount ?? null)),
+          isFullPaid: isFullPaid || (Boolean(prev.isFullPaid) && paidAmount === null && !explicitZeroAdvance && !isHalfPaid),
+          isHalfPaid: isHalfPaid || (Boolean(prev.isHalfPaid) && paidAmount === null && !explicitZeroAdvance && !isFullPaid),
+          paymentMethod: paymentMethod || prev.paymentMethod || ''
+        }
+      };
+    }
+
+    if (flowIntent === 'CHECK_OUT') {
+      return {
+        intent: 'CHECK_OUT',
+        raw: original,
+        norm,
+        isFollowUp: true,
+        isCorrection,
+        changedFields,
+        entities: {
+          roomNumber: roomNumber || prev.roomNumber || '',
+          guestName: guestName || prev.guestName || '',
+          paymentMethod: paymentMethod || prev.paymentMethod || 'Cash',
+          paidAmount: paidAmount !== null ? paidAmount : (prev.paidAmount ?? null),
+          isFullPaid: isFullPaid || Boolean(prev.isFullPaid)
+        }
+      };
+    }
+
+    if (flowIntent === 'EXTEND_STAY') {
+      return {
+        intent: 'EXTEND_STAY',
+        raw: original,
+        norm,
+        isFollowUp: true,
+        isCorrection,
+        changedFields,
+        entities: {
+          roomNumber: roomNumber || prev.roomNumber || '',
+          guestName: guestName || prev.guestName || '',
+          durationDays: durationDays !== null ? durationDays : (prev.durationDays ?? null),
+          extensionPayment: paidAmount !== null ? paidAmount : (totalAmount !== null ? totalAmount : (prev.extensionPayment || 0)),
+          paymentMethod: paymentMethod || prev.paymentMethod || 'Cash'
+        }
+      };
+    }
+
+    if (flowIntent === 'COLLECT_PAYMENT') {
+      const nextAmt = paidAmount !== null ? paidAmount : (totalAmount !== null ? totalAmount : (prev.amount || null));
+      return {
+        intent: 'COLLECT_PAYMENT',
+        raw: original,
+        norm,
+        isFollowUp: true,
+        isCorrection,
+        changedFields,
+        entities: {
+          roomNumber: roomNumber || prev.roomNumber || '',
+          guestName: guestName || prev.guestName || '',
+          amount: nextAmt,
+          paymentMethod: paymentMethod || prev.paymentMethod || 'Cash'
+        }
+      };
+    }
+    return null;
+  };
 
   // 1. INTENT: CHECK-OUT
   if (/\bcheckout\b/i.test(lower) || /\b(?:nikal|nikalna|khali\s*karo|khali\s*kar|depart|leaving)\b/i.test(original) || /(?:खाली\s*कर|छोड़\s*रहे|जा\s*रहे|निकल\s*रहे|बिल\s*फाइनल)/.test(original)) {
@@ -354,10 +537,11 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
       intent: 'CHECK_OUT',
       raw: original,
       norm,
+      changedFields: buildChangedFields(),
       entities: {
         roomNumber,
         guestName,
-        paymentMethod: paymentMethod || 'Cash',
+        paymentMethod: paymentMethod || '',
         paidAmount,
         isFullPaid
       }
@@ -370,42 +554,49 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
       intent: 'EXTEND_STAY',
       raw: original,
       norm,
+      changedFields: buildChangedFields(),
       entities: {
         roomNumber,
         guestName,
-        durationDays: durationDays || 1,
+        durationDays: durationDays, // Keep null if user just said "extend karo" so agent asks kitne din!
         extensionPayment: paidAmount || totalAmount || 0,
         paymentMethod: paymentMethod || 'Cash'
       }
     };
   }
 
-  // 3. INTENT: COLLECT PAYMENT (on existing room)
+  // 3. INTENT: COLLECT PAYMENT (on existing room — works even if room OR amount is missing!)
   if (
     (/\bpayment\b|\badvance\b|\bjama\b|\bcollect\b|\breceive\b/i.test(lower)) &&
     !/\bcheckin\b/i.test(lower) &&
-    (roomNumber || guestName) &&
-    (paidAmount || totalAmount)
+    agentMemory?.lastIntent !== 'CHECK_IN' &&
+    agentMemory?.lastIntent !== 'CHECK_OUT' &&
+    agentMemory?.lastIntent !== 'EXTEND_STAY'
   ) {
     return {
       intent: 'COLLECT_PAYMENT',
       raw: original,
       norm,
+      changedFields: buildChangedFields(),
       entities: {
         roomNumber,
         guestName,
-        amount: paidAmount || totalAmount,
+        amount: paidAmount || totalAmount || null,
         paymentMethod: paymentMethod || 'Cash'
       }
     };
   }
 
-  // 4. INTENT: CHECK-IN
+  // 4. INTENT: CHECK-IN (if already inside CHECK_IN, merge so re-saying "check in room 105" preserves guest/mobile!)
   if (/\bcheckin\b/i.test(lower) || /\b(?:room\s*de\s*do|room\s*book|book\s*room|allot|new\s*entry|entry\s*karo)\b/i.test(original) || /(?:एंट्री\s*कर|कमरा\s*देना|कमरा\s*बुक|रूम\s*बुक|रूम\s*दे\s*दो|गेस्ट\s*आया)/.test(original)) {
+    if (agentMemory?.lastIntent === 'CHECK_IN' && agentMemory?.lastDraft) {
+      return mergeWithActiveFlow('CHECK_IN', false);
+    }
     return {
       intent: 'CHECK_IN',
       raw: original,
       norm,
+      changedFields: buildChangedFields(),
       entities: {
         roomNumber,
         guestName,
@@ -415,6 +606,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
         durationHours,
         isMorningCheckout,
         totalAmount,
+        explicitTariff,
         paidAmount,
         isFullPaid,
         isHalfPaid,
@@ -427,7 +619,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   if (/\bvacant\b/i.test(lower) && /\broom\b/i.test(lower)) {
     return { intent: 'QUERY_VACANT', raw: original, norm, entities: {} };
   }
-  if (/\bcollection\b|\bcash\b|\bdrawer\b|\bkamai\b|\bhisab\b/i.test(lower) && !roomNumber) {
+  if (/\bcollection\b|\bdrawer\b|\bkamai\b|\bhisab\b/i.test(lower) && !roomNumber) {
     return { intent: 'QUERY_COLLECTION', raw: original, norm, entities: {} };
   }
   if (/\bdues\b/i.test(lower)) {
@@ -451,34 +643,34 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     if (/\bcheckout\b|\bstays?\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/checkouts', label: 'Active Stays & Checkouts' } };
   }
 
-  // 7. MULTI-TURN FOLLOW-UP SLOT MERGING (Takes priority over fuzzy brain when actively filling Check-In slots!)
-  // If receptionist just started Check-In on Room 104 and now says "Rahul Sharma 9876543210" or "500 UPI advance"
-  if (
-    agentMemory?.lastIntent === 'CHECK_IN' &&
-    agentMemory?.lastDraft &&
-    (guestName || mobileNumber || durationDays || durationHours || occupants || totalAmount || paidAmount || paymentMethod || isFullPaid || isHalfPaid || roomNumber)
-  ) {
-    const prev = agentMemory.lastDraft;
-    return {
-      intent: 'CHECK_IN',
-      raw: original,
-      norm,
-      isFollowUp: true,
-      entities: {
-        roomNumber: roomNumber || prev.roomNumber || '',
-        guestName: guestName || prev.guestName || '',
-        mobileNumber: mobileNumber || prev.mobileNumber || '',
-        occupants: occupants || prev.occupants || null,
-        durationDays: durationDays || prev.durationDays || 1,
-        durationHours: durationHours !== null ? durationHours : (prev.durationHours || 0),
-        isMorningCheckout: isMorningCheckout || Boolean(prev.isMorningCheckout),
-        totalAmount: totalAmount || prev.totalAmount || null,
-        paidAmount: paidAmount !== null ? paidAmount : (isFullPaid || isHalfPaid ? null : prev.paidAmount),
-        isFullPaid,
-        isHalfPaid,
-        paymentMethod: paymentMethod || prev.paymentMethod || ''
-      }
-    };
+  // 7. UNIVERSAL MULTI-TURN FOLLOW-UP & LIVE CORRECTION MERGER (Works for ALL 4 Flows!)
+  // Handles out-of-order slot filling AND corrections on active confirmation cards (e.g., "Nahi room 105", "Rate 2000", "UPI se")
+  const activeFlowIntents = ['CHECK_IN', 'CHECK_OUT', 'EXTEND_STAY', 'COLLECT_PAYMENT'];
+  if (agentMemory?.lastIntent && activeFlowIntents.includes(agentMemory.lastIntent) && hasAnyEntity) {
+    return mergeWithActiveFlow(agentMemory.lastIntent, Boolean(hasPendingAction));
+  }
+
+  // 7B. SMART OCCUPIED-ROOM PAYMENT AUTO-DETECTION (Takes priority over fuzzy Naive-Bayes!)
+  // e.g. "101 800 cash" on an occupied room is unambiguously COLLECT_PAYMENT, never QUERY_COLLECTION
+  if (roomNumber && (paidAmount || totalAmount)) {
+    const occRoom = rooms.find(
+      (r) => String(r.roomNumber || '').toUpperCase() === String(roomNumber).toUpperCase() && r.isOccupied
+    );
+    if (occRoom) {
+      return {
+        intent: 'COLLECT_PAYMENT',
+        raw: original,
+        norm,
+        autoInferred: true,
+        changedFields: buildChangedFields(),
+        entities: {
+          roomNumber,
+          guestName,
+          amount: paidAmount || totalAmount,
+          paymentMethod: paymentMethod || 'Cash'
+        }
+      };
+    }
   }
 
   // 8. SELF-LEARNED HOTEL BRAIN + PRE-TRAINED INDIAN HOTEL CORPUS (Naive-Bayes + Learned Phrases)
@@ -490,23 +682,79 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
       norm,
       learnedMatch: true,
       confidence: learnedHit.confidence,
+      changedFields: buildChangedFields(),
       entities: {
         roomNumber: roomNumber || agentMemory?.lastRoomNumber || '',
         guestName,
         mobileNumber,
         occupants,
-        durationDays: durationDays || (learnedHit.intent === 'EXTEND_STAY' ? 1 : null),
+        durationDays: durationDays || (learnedHit.intent === 'EXTEND_STAY' ? null : null),
         durationHours,
         isMorningCheckout,
         totalAmount,
+        explicitTariff,
         paidAmount,
-        amount: paidAmount || totalAmount || 0,
+        amount: paidAmount || totalAmount || null,
         extensionPayment: paidAmount || totalAmount || 0,
         isFullPaid,
         isHalfPaid,
         paymentMethod: paymentMethod || (learnedHit.intent === 'CHECK_OUT' || learnedHit.intent === 'COLLECT_PAYMENT' ? 'Cash' : '')
       }
     };
+  }
+
+  // 9. SMART INTENTLESS AUTO-DETECTION (No active flow & no explicit keyword — infer directly from spoken entities!)
+  // e.g. "Rahul Sharma 9876543210 room 104" or "Room 104 2 din" -> auto-starts CHECK_IN!
+  // e.g. Occupied "Room 102 500 UPI" -> auto-starts COLLECT_PAYMENT!
+  // e.g. Bare "Room 102" -> QUERY_ROOM if occupied, CHECK_IN if vacant!
+  if (hasAnyEntity) {
+    const matchedRoomObj = roomNumber
+      ? rooms.find((r) => String(r.roomNumber || '').toUpperCase() === String(roomNumber).toUpperCase())
+      : null;
+
+    if (matchedRoomObj?.isOccupied) {
+      if (paidAmount || totalAmount) {
+        return {
+          intent: 'COLLECT_PAYMENT',
+          raw: original,
+          norm,
+          autoInferred: true,
+          changedFields: buildChangedFields(),
+          entities: {
+            roomNumber,
+            guestName,
+            amount: paidAmount || totalAmount,
+            paymentMethod: paymentMethod || 'Cash'
+          }
+        };
+      }
+      return { intent: 'QUERY_ROOM', raw: original, norm, autoInferred: true, entities: { roomNumber } };
+    }
+
+    if (mobileNumber || (matchedRoomObj && !matchedRoomObj.isOccupied) || (guestName && (durationDays || totalAmount || paidAmount || occupants))) {
+      return {
+        intent: 'CHECK_IN',
+        raw: original,
+        norm,
+        autoInferred: true,
+        changedFields: buildChangedFields(),
+        entities: {
+          roomNumber,
+          guestName,
+          mobileNumber,
+          occupants,
+          durationDays,
+          durationHours,
+          isMorningCheckout,
+          totalAmount,
+          explicitTariff,
+          paidAmount,
+          isFullPaid,
+          isHalfPaid,
+          paymentMethod: paymentMethod || ''
+        }
+      };
+    }
   }
 
   return {

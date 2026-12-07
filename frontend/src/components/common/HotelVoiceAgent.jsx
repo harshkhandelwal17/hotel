@@ -173,13 +173,20 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
     }
   ]);
 
-  // Pending confirmed action card (checkout / extend / payment)
+  // Pending confirmed action card (checkout / extend / payment / checkin)
   const [pendingAction, setPendingAction] = useState(null);
   const [executingAction, setExecutingAction] = useState(false);
 
   // Self-learning hotel brain (loaded from MongoDB, upgraded automatically with daily usage & corrections)
   const [voiceBrain, setVoiceBrain] = useState(null);
   const agentMemoryRef = useRef({ lastIntent: null, lastRoomNumber: '', lastDraft: null });
+  const [activeFlowBar, setActiveFlowBar] = useState(null); // { label, slots } for live progress strip
+
+  const clearActiveFlow = useCallback(() => {
+    agentMemoryRef.current = { lastIntent: null, lastRoomNumber: '', lastDraft: null };
+    setActiveFlowBar(null);
+    setPendingAction(null);
+  }, []);
 
   const recognitionRef = useRef(null);
   const messagesEndRef = useRef(null);
@@ -314,8 +321,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             voiceLang,
             voiceSpeakEnabled
           );
-          agentMemoryRef.current = { lastIntent: null, lastRoomNumber: '', lastDraft: null };
-          setPendingAction(null);
+          clearActiveFlow();
           return;
         }
         if (act.type === 'CHECK_OUT') {
@@ -338,7 +344,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             voiceSpeakEnabled
           );
           toast({ message: msg, type: 'success' });
-          setPendingAction(null);
+          clearActiveFlow();
         } else if (act.type === 'EXTEND_STAY') {
           await axios.post(`${API}/api/stays/${act.stay._id}/extend`, {
             newCheckOutDate: act.newCheckOutDate,
@@ -355,7 +361,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             voiceSpeakEnabled
           );
           toast({ message: msg, type: 'success' });
-          setPendingAction(null);
+          clearActiveFlow();
         } else if (act.type === 'COLLECT_PAYMENT') {
           await axios.post(`${API}/api/payments`, {
             stayId: act.stay._id,
@@ -373,7 +379,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             voiceSpeakEnabled
           );
           toast({ message: msg, type: 'success' });
-          setPendingAction(null);
+          clearActiveFlow();
         }
       } catch (err) {
         const errMsg = err.response?.data?.message || err.message || 'Action failed';
@@ -384,7 +390,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
         setExecutingAction(false);
       }
     },
-    [executingAction, pushMsg, toast, voiceLang, voiceSpeakEnabled]
+    [clearActiveFlow, executingAction, location.pathname, navigate, pushMsg, toast, voiceLang, voiceSpeakEnabled]
   );
 
   const handleCommand = useCallback(
@@ -398,8 +404,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
       try {
         // 0. Global hands-free STOP command
         if (/^(?:ruko|stop|band\s*karo|chup|quiet|रुको|बंद\s*करो)$/i.test(clean)) {
-          setPendingAction(null);
-          agentMemoryRef.current = { lastIntent: null, lastRoomNumber: '', lastDraft: null };
+          clearActiveFlow();
           const msg = 'Theek hai, hands-free mic band kar diya hai.';
           pushMsg('agent', msg);
           speakReply('ठीक है, माइक बंद कर दिया है।', 'Okay, microphone stopped.', voiceLang, voiceSpeakEnabled);
@@ -415,13 +420,22 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           agentMemory: agentMemoryRef.current
         });
 
+        // 0B. RESET_FLOW command
+        if (parsed.intent === 'RESET_FLOW') {
+          clearActiveFlow();
+          const msg = '🔄 Sab clear kar diya! Naya command bolein (jaise Check-In, Check-Out, Payment, ya Extend).';
+          pushMsg('agent', msg);
+          speakReply('सब क्लियर कर दिया गया है। अब नया कमांड बोलें।', 'Flow reset. Ready for your next command.', voiceLang, voiceSpeakEnabled, () => { maybeAutoListen(); });
+          return;
+        }
+
         // 1. CONFIRM / CANCEL pending action by voice
         if (parsed.intent === 'CONFIRM' && pendingActionRef.current) {
           await executePendingAction(pendingActionRef.current);
           return;
         }
         if (parsed.intent === 'CANCEL' && pendingActionRef.current) {
-          setPendingAction(null);
+          clearActiveFlow();
           const msg = 'Theek hai, action cancel kar diya gaya.';
           pushMsg('agent', msg);
           speakReply('ठीक है, कैंसिल कर दिया गया है।', 'Action cancelled.', voiceLang, voiceSpeakEnabled);
@@ -517,21 +531,29 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             } catch (_) {}
           }
 
+          const autoRate = matchedRoom?.price24h ? matchedRoom.price24h * Math.max(1, e.durationDays || 1) : null;
+          const resolvedTotal = e.explicitTariff && e.totalAmount
+            ? e.totalAmount
+            : (e.totalAmount || autoRate);
+
           const draft = {
             roomId: matchedRoom?._id || '',
             roomNumber: matchedRoom?.roomNumber || '',
             guestName: resolvedGuestName,
             mobileNumber: e.mobileNumber || '',
             occupants: e.occupants || null,
-            durationDays: e.durationDays || (e.durationHours ? 0 : 1),
+            durationDays: e.durationDays ?? (e.durationHours ? 0 : 1),
             durationHours: e.durationHours || 0,
             isMorningCheckout: Boolean(e.isMorningCheckout),
-            totalAmount: e.totalAmount || (matchedRoom?.price24h ? matchedRoom.price24h * Math.max(1, e.durationDays || 1) : null),
+            totalAmount: resolvedTotal,
+            explicitTariff: Boolean(e.explicitTariff),
             paidAmount: e.isFullPaid
-              ? (e.totalAmount || (matchedRoom?.price24h ? matchedRoom.price24h * Math.max(1, e.durationDays || 1) : null))
-              : e.isHalfPaid && (e.totalAmount || matchedRoom?.price24h)
-                ? Math.round((e.totalAmount || matchedRoom.price24h * Math.max(1, e.durationDays || 1)) / 2)
-                : e.paidAmount,
+              ? resolvedTotal
+              : e.isHalfPaid && resolvedTotal
+                ? Math.round(resolvedTotal / 2)
+                : (e.paidAmount ?? null),
+            isFullPaid: Boolean(e.isFullPaid),
+            isHalfPaid: Boolean(e.isHalfPaid),
             paymentMethod: e.paymentMethod || (e.paidAmount || e.isFullPaid ? 'Cash' : '')
           };
 
@@ -549,12 +571,14 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             draft.mobileNumber ? { label: 'Mobile', val: draft.mobileNumber, ok: true } : { label: '10-Digit Mobile', val: 'Bolein?', ok: false },
             { label: 'Duration', val: draft.isMorningCheckout ? `${draft.durationDays || 1}d (10 AM)` : draft.durationHours ? `${draft.durationHours}h` : `${draft.durationDays || 1}d`, ok: true },
             draft.totalAmount ? { label: 'Tariff', val: `₹${draft.totalAmount}`, ok: true } : { label: 'Tariff', val: 'Bolein?', ok: false },
-            ...(draft.paidAmount ? [{ label: 'Advance', val: `₹${draft.paidAmount} (${draft.paymentMethod || 'Cash'})`, ok: true }] : [])
+            ...(draft.paidAmount !== null && draft.paidAmount > 0 ? [{ label: 'Advance', val: `₹${draft.paidAmount} (${draft.paymentMethod || 'Cash'})`, ok: true }] : [])
           ];
 
           agentMemoryRef.current = { lastIntent: 'CHECK_IN', lastRoomNumber: draft.roomNumber || '', lastDraft: draft };
+          setActiveFlowBar({ label: 'Check-In Draft', slots: filledSlots });
           if (!parsed.isFollowUp) reinforceBrain(clean, 'CHECK_IN', false);
 
+          const captured = (parsed.changedFields || []).slice(0, 4).join(', ');
           const missing = [];
           if (!draft.roomNumber) missing.push('room number');
           if (!draft.guestName) missing.push('guest ka naam');
@@ -573,19 +597,20 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
               paymentMethod: draft.paymentMethod || 'Cash'
             };
             setPendingAction(checkInAct);
-            const msg = `✅ Sab fields fill ho gaye! Room ${draft.roomNumber}, ${draft.guestName}, ₹${draft.totalAmount}. Final Check-In ke liye "Haan" bolein ya Confirm dabaye.`;
+            const prefix = parsed.isCorrection && captured ? `✏️ Update kar diya (${captured})! ` : '✅ Sab details fill ho gayi! ';
+            const msg = `${prefix}Room ${draft.roomNumber}, ${draft.guestName}, ₹${draft.totalAmount}${draft.paidAmount ? `, Adv ₹${draft.paidAmount} (${draft.paymentMethod || 'Cash'})` : ''}. Confirm karne ke liye "Haan" bolein (ya koi detail badalne ke liye seedha bol dein).`;
             pushMsg('agent', msg, { slots: filledSlots });
             speakReply(
-              `सब जानकारी तैयार है। रूम ${draft.roomNumber}, ${draft.guestName}, कुल ${draft.totalAmount} रुपये। कन्फर्म करने के लिए हाँ बोलें।`,
-              `All details are ready for Room ${draft.roomNumber}, ${draft.guestName}, total ${draft.totalAmount} rupees. Say confirm to submit.`,
+              `${parsed.isCorrection ? 'अपडेट कर दिया गया है।' : 'सब जानकारी तैयार है।'} रूम ${draft.roomNumber}, ${draft.guestName}, कुल ${draft.totalAmount} रुपये। कन्फर्म करने के लिए हाँ बोलें।`,
+              `${parsed.isCorrection ? 'Updated.' : 'All details are ready for'} Room ${draft.roomNumber}, ${draft.guestName}, total ${draft.totalAmount} rupees. Say confirm to submit.`,
               voiceLang,
               voiceSpeakEnabled,
               () => { maybeAutoListen(); }
             );
           } else {
-            const nextAsk = missing.slice(0, 2).join(' aur ');
+            setPendingAction(null);
+            const nextAsk = missing.join(', ');
             const hiAsk = missing
-              .slice(0, 2)
               .map((m) =>
                 m === 'room number'
                   ? 'रूम नंबर'
@@ -596,11 +621,12 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
                       : 'रूम का किराया'
               )
               .join(' और ');
-            const msg = `✅ Form fill ho gaya! Ab bas ${nextAsk} bolein (mic apne aap on ho jayega):`;
+            const ackText = captured ? `✓ ${captured} fill kar diya!` : '✓ Check-In shuru kar diya!';
+            const msg = `${ackText} Ab bas ${nextAsk} aur batao (kisi bhi order me bol sakte hain):`;
             pushMsg('agent', msg, { slots: filledSlots });
             speakReply(
-              `रूम ${draft.roomNumber || ''} सेट हो गया है। अब कृपया ${hiAsk} बोलें।`,
-              `Room ${draft.roomNumber || ''} is set. Now please tell me ${missing.slice(0, 2).join(' and ')}.`,
+              `${captured ? 'जानकारी भर दी गई है।' : 'चेक इन शुरू हो गया है।'} अब कृपया ${hiAsk} और बताएं।`,
+              `Got it. Now please tell me ${missing.join(' and ')}.`,
               voiceLang,
               voiceSpeakEnabled,
               () => { maybeAutoListen(); }
@@ -624,20 +650,37 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           return null;
         };
 
-        // 4. CHECK-OUT (with instant confirmation card + voice confirm)
+        // 4. CHECK-OUT (Generalized out-of-order slot filling + live confirmation card)
         if (parsed.intent === 'CHECK_OUT') {
           const e = parsed.entities || {};
           const stay = findActiveStay(e.roomNumber, e.guestName);
+          const coDraft = {
+            roomNumber: stay?.room?.roomNumber || e.roomNumber || '',
+            guestName: stay?.guest?.fullName || e.guestName || '',
+            paymentMethod: e.paymentMethod || 'Cash',
+            paidAmount: e.paidAmount ?? null,
+            isFullPaid: Boolean(e.isFullPaid)
+          };
           if (!stay) {
+            const slots = [
+              { label: 'Action', val: 'Check-Out', ok: true },
+              { label: 'Room / Guest', val: 'Bolein?', ok: false },
+              ...(e.paymentMethod ? [{ label: 'Mode', val: e.paymentMethod, ok: true }] : [])
+            ];
+            agentMemoryRef.current = { lastIntent: 'CHECK_OUT', lastRoomNumber: '', lastDraft: coDraft };
+            setActiveFlowBar({ label: 'Check-Out Draft', slots });
+            setPendingAction(null);
+            const ack = e.paymentMethod ? `✓ ${e.paymentMethod} note kar liya! ` : '';
             const msg = e.roomNumber
-              ? `Room ${e.roomNumber} me abhi koi active guest nahi mila.`
-              : 'Kis room ka checkout karna hai? Kripya room number bolein (jaise "Room 104 checkout cash").';
-            pushMsg('agent', msg);
+              ? `Room ${e.roomNumber} me abhi koi active guest nahi mila. Koi aur room number ya guest ka naam bolein.`
+              : `${ack}Kis room number ya guest ka checkout karna hai?`;
+            pushMsg('agent', msg, { slots });
             speakReply(
-              e.roomNumber ? `रूम ${e.roomNumber} में अभी कोई गेस्ट नहीं है।` : 'किस रूम का चेक आउट करना है? कृपया रूम नंबर बोलें।',
-              e.roomNumber ? `No active guest found in Room ${e.roomNumber}.` : 'Which room should I check out?',
+              e.roomNumber ? `रूम ${e.roomNumber} में अभी कोई गेस्ट नहीं है। सही रूम नंबर बोलें।` : 'किस रूम नंबर या गेस्ट का चेक आउट करना है?',
+              e.roomNumber ? `No active guest found in Room ${e.roomNumber}. Please say the room number.` : 'Which room or guest should I check out?',
               voiceLang,
-              voiceSpeakEnabled
+              voiceSpeakEnabled,
+              () => { maybeAutoListen(); }
             );
             return;
           }
@@ -654,20 +697,21 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             checkoutPayment: payAmt,
             paymentMethod: e.paymentMethod || 'Cash'
           };
+          const slots = [
+            { label: 'Action', val: 'Check-Out', ok: true },
+            { label: 'Room', val: act.roomNumber, ok: true },
+            { label: 'Guest', val: act.guestName, ok: true },
+            { label: 'Balance', val: `₹${balance} (${act.paymentMethod})`, ok: true }
+          ];
           setPendingAction(act);
-          agentMemoryRef.current = { lastIntent: 'CHECK_OUT', lastRoomNumber: act.roomNumber, lastDraft: null };
-          reinforceBrain(clean, 'CHECK_OUT', false);
-          const msg = `Room ${act.roomNumber} (${act.guestName}) ka checkout ready hai. Balance ₹${balance.toLocaleString('en-IN')} (${act.paymentMethod}). Confirm karne ke liye "Haan" bolein ya niche click karein.`;
-          pushMsg('agent', msg, {
-            slots: [
-              { label: 'Action', val: 'Check-Out', ok: true },
-              { label: 'Room', val: act.roomNumber, ok: true },
-              { label: 'Guest', val: act.guestName, ok: true },
-              { label: 'Balance', val: `₹${balance} (${act.paymentMethod})`, ok: true }
-            ]
-          });
+          agentMemoryRef.current = { lastIntent: 'CHECK_OUT', lastRoomNumber: act.roomNumber, lastDraft: { ...coDraft, roomNumber: act.roomNumber, guestName: act.guestName } };
+          setActiveFlowBar({ label: 'Check-Out Ready', slots });
+          if (!parsed.isFollowUp) reinforceBrain(clean, 'CHECK_OUT', false);
+          const prefix = parsed.isCorrection ? '✏️ Update kar diya! ' : '';
+          const msg = `${prefix}Room ${act.roomNumber} (${act.guestName}) ka checkout ready hai. Balance ₹${balance.toLocaleString('en-IN')} (${act.paymentMethod}). Confirm karne ke liye "Haan" bolein (ya mode/amount change bolein).`;
+          pushMsg('agent', msg, { slots });
           speakReply(
-            `रूम ${act.roomNumber}, ${act.guestName}, बकाया ${balance} रुपये ${act.paymentMethod}। चेक आउट कन्फर्म करने के लिए हाँ बोलें।`,
+            `${parsed.isCorrection ? 'अपडेट हो गया।' : ''} रूम ${act.roomNumber}, ${act.guestName}, बकाया ${balance} रुपये ${act.paymentMethod}। चेक आउट कन्फर्म करने के लिए हाँ बोलें।`,
             `Room ${act.roomNumber}, ${act.guestName}, balance ${balance} rupees via ${act.paymentMethod}. Say confirm to check out.`,
             voiceLang,
             voiceSpeakEnabled,
@@ -676,17 +720,46 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           return;
         }
 
-        // 5. EXTEND STAY
+        // 5. EXTEND STAY (Generalized out-of-order slot filling!)
         if (parsed.intent === 'EXTEND_STAY') {
           const e = parsed.entities || {};
           const stay = findActiveStay(e.roomNumber, e.guestName);
-          if (!stay) {
-            const msg = 'Kis active room ko extend karna hai? Room number bolein (jaise "Room 104 ko 1 din extend karo").';
-            pushMsg('agent', msg);
-            speakReply('किस रूम को बढ़ाना है? कृपया रूम नंबर बोलें।', 'Which room should I extend?', voiceLang, voiceSpeakEnabled);
+          const extDraft = {
+            roomNumber: stay?.room?.roomNumber || e.roomNumber || '',
+            guestName: stay?.guest?.fullName || e.guestName || '',
+            durationDays: e.durationDays ?? null,
+            extensionPayment: e.extensionPayment || 0,
+            paymentMethod: e.paymentMethod || 'Cash'
+          };
+          const missingExt = [];
+          if (!stay) missingExt.push('room number ya guest ka naam');
+          if (!extDraft.durationDays) missingExt.push('kitne din badhana hai');
+
+          if (missingExt.length > 0) {
+            const slots = [
+              { label: 'Action', val: 'Extend Stay', ok: true },
+              stay ? { label: 'Room', val: `${stay.room?.roomNumber} (${stay.guest?.fullName})`, ok: true } : { label: 'Room / Guest', val: 'Bolein?', ok: false },
+              extDraft.durationDays ? { label: 'Days', val: `+${extDraft.durationDays}d`, ok: true } : { label: 'Kitne Din', val: 'Bolein?', ok: false },
+              ...(extDraft.extensionPayment > 0 ? [{ label: 'Payment', val: `₹${extDraft.extensionPayment} (${extDraft.paymentMethod})`, ok: true }] : [])
+            ];
+            agentMemoryRef.current = { lastIntent: 'EXTEND_STAY', lastRoomNumber: extDraft.roomNumber, lastDraft: extDraft };
+            setActiveFlowBar({ label: 'Extend Stay Draft', slots });
+            setPendingAction(null);
+            const captured = (parsed.changedFields || []).slice(0, 3).join(', ');
+            const ack = captured ? `✓ ${captured} note kar liya! ` : '';
+            const msg = `${ack}Ab bas ${missingExt.join(' aur ')} batao:`;
+            pushMsg('agent', msg, { slots });
+            speakReply(
+              `${!stay && !extDraft.durationDays ? 'किस रूम को कितने दिन बढ़ाना है?' : !stay ? 'किस रूम नंबर को बढ़ाना है?' : 'कितने दिन बढ़ाना है?'}`,
+              `Please tell me ${missingExt.join(' and ')}.`,
+              voiceLang,
+              voiceSpeakEnabled,
+              () => { maybeAutoListen(); }
+            );
             return;
           }
-          const days = Math.max(1, e.durationDays || 1);
+
+          const days = Math.max(1, extDraft.durationDays || 1);
           const curOut = new Date(stay.expectedCheckOutDate);
           const newOut = new Date(curOut.getTime() + days * 86400000);
           const act = {
@@ -696,14 +769,22 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             guestName: stay.guest?.fullName || 'Guest',
             days,
             newCheckOutDate: newOut.toISOString(),
-            extensionPayment: e.extensionPayment || 0,
-            paymentMethod: e.paymentMethod || 'Cash'
+            extensionPayment: extDraft.extensionPayment || 0,
+            paymentMethod: extDraft.paymentMethod || 'Cash'
           };
+          const slots = [
+            { label: 'Action', val: 'Extend Stay', ok: true },
+            { label: 'Room', val: act.roomNumber, ok: true },
+            { label: 'Guest', val: act.guestName, ok: true },
+            { label: 'Extend', val: `+${days} din`, ok: true }
+          ];
           setPendingAction(act);
-          agentMemoryRef.current = { lastIntent: 'EXTEND_STAY', lastRoomNumber: act.roomNumber, lastDraft: null };
-          reinforceBrain(clean, 'EXTEND_STAY', false);
-          const msg = `Room ${act.roomNumber} (${act.guestName}) ko ${days} din extend karein? Naya checkout: ${format(newOut, 'dd MMM, hh:mm a')}. "Haan" bolein ya Confirm dabaye.`;
-          pushMsg('agent', msg);
+          agentMemoryRef.current = { lastIntent: 'EXTEND_STAY', lastRoomNumber: act.roomNumber, lastDraft: { ...extDraft, roomNumber: act.roomNumber, guestName: act.guestName, durationDays: days } };
+          setActiveFlowBar({ label: 'Extend Ready', slots });
+          if (!parsed.isFollowUp) reinforceBrain(clean, 'EXTEND_STAY', false);
+          const prefix = parsed.isCorrection ? '✏️ Update kar diya! ' : '';
+          const msg = `${prefix}Room ${act.roomNumber} (${act.guestName}) ko ${days} din extend karein? Naya checkout: ${format(newOut, 'dd MMM, hh:mm a')}. "Haan" bolein ya Confirm dabaye.`;
+          pushMsg('agent', msg, { slots });
           speakReply(
             `रूम ${act.roomNumber} को ${days} दिन बढ़ाना है। कन्फर्म करने के लिए हाँ बोलें।`,
             `Extend Room ${act.roomNumber} by ${days} days. Say confirm to proceed.`,
@@ -714,19 +795,47 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           return;
         }
 
-        // 6. COLLECT PAYMENT
+        // 6. COLLECT PAYMENT (Generalized out-of-order slot filling!)
         if (parsed.intent === 'COLLECT_PAYMENT') {
           const e = parsed.entities || {};
           const stay = findActiveStay(e.roomNumber, e.guestName);
-          if (!stay) {
-            const msg = 'Payment kis active room ke liye jama karni hai? Room number bolein.';
-            pushMsg('agent', msg);
-            speakReply('पेमेंट किस रूम में जमा करनी है? रूम नंबर बोलें।', 'Which room is this payment for?', voiceLang, voiceSpeakEnabled);
+          const payDraft = {
+            roomNumber: stay?.room?.roomNumber || e.roomNumber || '',
+            guestName: stay?.guest?.fullName || e.guestName || '',
+            amount: Number(e.amount) || null,
+            paymentMethod: e.paymentMethod || 'Cash'
+          };
+          const missingPay = [];
+          if (!stay) missingPay.push('room number ya guest ka naam');
+          if (!payDraft.amount || payDraft.amount <= 0) missingPay.push('kitna paisa jama karna hai');
+
+          if (missingPay.length > 0) {
+            const slots = [
+              { label: 'Action', val: 'Payment', ok: true },
+              stay ? { label: 'Room', val: `${stay.room?.roomNumber} (${stay.guest?.fullName})`, ok: true } : { label: 'Room / Guest', val: 'Bolein?', ok: false },
+              payDraft.amount ? { label: 'Amount', val: `₹${payDraft.amount} (${payDraft.paymentMethod})`, ok: true } : { label: 'Amount', val: 'Bolein?', ok: false }
+            ];
+            agentMemoryRef.current = { lastIntent: 'COLLECT_PAYMENT', lastRoomNumber: payDraft.roomNumber, lastDraft: payDraft };
+            setActiveFlowBar({ label: 'Payment Draft', slots });
+            setPendingAction(null);
+            const captured = (parsed.changedFields || []).slice(0, 3).join(', ');
+            const ack = captured ? `✓ ${captured} note kar liya! ` : '';
+            const msg = `${ack}Ab bas ${missingPay.join(' aur ')} batao:`;
+            pushMsg('agent', msg, { slots });
+            speakReply(
+              `${!stay && !payDraft.amount ? 'किस रूम में कितना पैसा जमा करना है?' : !stay ? 'किस रूम नंबर के लिए पेमेंट जमा करनी है?' : 'कितना पैसा जमा करना है?'}`,
+              `Please tell me ${missingPay.join(' and ')}.`,
+              voiceLang,
+              voiceSpeakEnabled,
+              () => { maybeAutoListen(); }
+            );
             return;
           }
+
           const balance = Math.max(0, (Number(stay.totalAmount) || 0) - (Number(stay.paidAmount) || 0));
-          const amt = Math.min(balance, Number(e.amount) || 0);
+          const amt = Math.min(balance, Number(payDraft.amount) || 0);
           if (amt <= 0) {
+            clearActiveFlow();
             const msg = `Room ${stay.room?.roomNumber} ka koi balance baki nahi hai (already paid).`;
             pushMsg('agent', msg);
             speakReply(`रूम ${stay.room?.roomNumber} का कोई बकाया नहीं है।`, `Room ${stay.room?.roomNumber} has no pending balance.`, voiceLang, voiceSpeakEnabled);
@@ -739,13 +848,21 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             guestName: stay.guest?.fullName || 'Guest',
             amount: amt,
             balance,
-            paymentMethod: e.paymentMethod || 'Cash'
+            paymentMethod: payDraft.paymentMethod || 'Cash'
           };
+          const slots = [
+            { label: 'Action', val: 'Payment', ok: true },
+            { label: 'Room', val: act.roomNumber, ok: true },
+            { label: 'Guest', val: act.guestName, ok: true },
+            { label: 'Amount', val: `₹${amt} (${act.paymentMethod})`, ok: true }
+          ];
           setPendingAction(act);
-          agentMemoryRef.current = { lastIntent: 'COLLECT_PAYMENT', lastRoomNumber: act.roomNumber, lastDraft: null };
-          reinforceBrain(clean, 'COLLECT_PAYMENT', false);
-          const msg = `Room ${act.roomNumber} (${act.guestName}) me ₹${amt.toLocaleString('en-IN')} (${act.paymentMethod}) jama karein? Confirm karne ke liye "Haan" bolein.`;
-          pushMsg('agent', msg);
+          agentMemoryRef.current = { lastIntent: 'COLLECT_PAYMENT', lastRoomNumber: act.roomNumber, lastDraft: { ...payDraft, roomNumber: act.roomNumber, guestName: act.guestName, amount: amt } };
+          setActiveFlowBar({ label: 'Payment Ready', slots });
+          if (!parsed.isFollowUp) reinforceBrain(clean, 'COLLECT_PAYMENT', false);
+          const prefix = parsed.isCorrection ? '✏️ Update kar diya! ' : '';
+          const msg = `${prefix}Room ${act.roomNumber} (${act.guestName}) me ₹${amt.toLocaleString('en-IN')} (${act.paymentMethod}) jama karein? Confirm karne ke liye "Haan" bolein.`;
+          pushMsg('agent', msg, { slots });
           speakReply(
             `रूम ${act.roomNumber} में ${amt} रुपये ${act.paymentMethod} जमा करने हैं। कन्फर्म करने के लिए हाँ बोलें।`,
             `Collect ${amt} rupees via ${act.paymentMethod} for Room ${act.roomNumber}. Say confirm to proceed.`,
@@ -888,7 +1005,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
         setProcessing(false);
       }
     },
-    [executePendingAction, globalProperty, loadLiveContext, location.pathname, navigate, pushMsg, reinforceBrain, voiceBrain, voiceLang, voiceSpeakEnabled]
+    [clearActiveFlow, executePendingAction, globalProperty, loadLiveContext, location.pathname, navigate, pushMsg, reinforceBrain, voiceBrain, voiceLang, voiceSpeakEnabled]
   );
 
   const handleTeachIntent = async (phrase, intent, label) => {
@@ -1105,11 +1222,42 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
               {/* Built-In Voice Command Word-Mapping Guide */}
               {showGuide && (
                 <div className="px-3.5 py-2.5 bg-indigo-50 border-b border-indigo-200 text-[10.5px] text-indigo-950 space-y-1">
-                  <div className="font-black uppercase tracking-wider text-indigo-800">Kya Bolein → Kahan Bharega:</div>
-                  <div>• <b>"Room 104 check in, 2 din, 1800 rupaye, 500 UPI"</b> → Room + Days + Rate + Advance</div>
-                  <div>• <b>"Rahul Sharma 9876543210"</b> → Guest Name + Mobile (next turn me auto-merge!)</div>
-                  <div>• <b>"Room 104 checkout cash"</b> → Checkout Card + Balance Ready</div>
-                  <div>• <b>"Haan" / "Confirm"</b> → Bina touch kiye final submit • <b>"Ruko"</b> → Stop Mic</div>
+                  <div className="font-black uppercase tracking-wider text-indigo-800">Kisi Bhi Order Me Bolein → Auto-Fill Hoga:</div>
+                  <div>• <b>"Rahul 9876543210, 500 UPI, Room 104, 2 din"</b> → Aage-piche bolne par bhi sahi field me bharega!</div>
+                  <div>• <b>"Nahi room 105 kar do" / "Rate 2000 kar do"</b> → Live edit bina cancel kiye!</div>
+                  <div>• <b>"Checkout UPI se" → "104"</b> ya <b>"500 jama karo" → "Rahul"</b> → Step-by-step smart flow!</div>
+                  <div>• <b>"Haan"</b> → Submit • <b>"Naya shuru karo"</b> → Reset • <b>"Ruko"</b> → Stop Mic</div>
+                </div>
+              )}
+
+              {/* Live Active Flow Progress Strip */}
+              {activeFlowBar && (
+                <div className="px-3 py-2 bg-emerald-50/90 border-b border-emerald-200 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1 flex-wrap min-w-0">
+                    <span className="text-[9.5px] font-black uppercase tracking-wider text-emerald-900 mr-1">
+                      {activeFlowBar.label}:
+                    </span>
+                    {activeFlowBar.slots.map((sl, idx) => (
+                      <span
+                        key={idx}
+                        className={`px-1.5 py-0.5 rounded text-[9.5px] font-black border ${
+                          sl.ok
+                            ? 'bg-white text-emerald-900 border-emerald-300'
+                            : 'bg-amber-100 text-amber-900 border-amber-300'
+                        }`}
+                      >
+                        {sl.ok ? '✓' : '⏳'} {sl.label}: {sl.val}
+                      </span>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={clearActiveFlow}
+                    className="px-2 py-0.5 rounded-lg bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-[9.5px] font-black shrink-0 cursor-pointer"
+                    title="Reset current draft"
+                  >
+                    Reset
+                  </button>
                 </div>
               )}
 
