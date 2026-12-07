@@ -29,6 +29,17 @@ const QUICK_PROMPTS = [
   'Aaj ke arrivals kaun hain?'
 ];
 
+const TEACH_INTENTS = [
+  { intent: 'CHECK_IN', label: 'Check-In' },
+  { intent: 'CHECK_OUT', label: 'Check-Out' },
+  { intent: 'EXTEND_STAY', label: 'Extend' },
+  { intent: 'COLLECT_PAYMENT', label: 'Payment' },
+  { intent: 'QUERY_VACANT', label: 'Vacant Rooms' },
+  { intent: 'QUERY_COLLECTION', label: 'Collection' },
+  { intent: 'QUERY_DUES', label: 'Pending Dues' },
+  { intent: 'QUERY_ARRIVALS', label: 'Arrivals' }
+];
+
 function speakReply(text, lang = 'hi-IN', enabled = true) {
   if (!enabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   try {
@@ -67,10 +78,54 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
   const [pendingAction, setPendingAction] = useState(null);
   const [executingAction, setExecutingAction] = useState(false);
 
+  // Self-learning hotel brain (loaded from MongoDB, upgraded automatically with daily usage & corrections)
+  const [voiceBrain, setVoiceBrain] = useState(null);
+  const agentMemoryRef = useRef({ lastIntent: null, lastRoomNumber: '', lastDraft: null });
+
   const recognitionRef = useRef(null);
   const messagesEndRef = useRef(null);
   const pendingActionRef = useRef(null);
   pendingActionRef.current = pendingAction;
+
+  // Load hotel's self-learned brain when drawer opens or property changes
+  useEffect(() => {
+    if (!isOpen || !user || user.role === 'superadmin' || user.role === 'sales') return;
+    const cacheKey = `voice_brain_${globalProperty}`;
+    const cached = apiCache.get(cacheKey);
+    if (cached) setVoiceBrain(cached);
+    const propQ = globalProperty && globalProperty !== 'all' ? `?hostel=${globalProperty}` : '';
+    axios
+      .get(`${API}/api/voice-agent/brain${propQ}`)
+      .then((res) => {
+        if (res.data?.data) {
+          apiCache.set(cacheKey, res.data.data);
+          setVoiceBrain(res.data.data);
+        }
+      })
+      .catch(() => {});
+  }, [isOpen, globalProperty, user]);
+
+  const reinforceBrain = useCallback(
+    (phrase, intent, isCorrection = false) => {
+      if (!phrase || !intent) return;
+      const body = {
+        phrase,
+        intent,
+        isCorrection,
+        hostel: globalProperty && globalProperty !== 'all' ? globalProperty : undefined
+      };
+      axios
+        .post(`${API}/api/voice-agent/learn`, body)
+        .then((res) => {
+          if (res.data?.data) {
+            apiCache.set(`voice_brain_${globalProperty}`, res.data.data);
+            setVoiceBrain(res.data.data);
+          }
+        })
+        .catch(() => {});
+    },
+    [globalProperty]
+  );
 
   const speechSupported =
     typeof window !== 'undefined' &&
@@ -189,7 +244,9 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
         const parsed = parseHotelVoiceCommand(clean, {
           rooms,
           activeStays,
-          hasPendingAction: Boolean(pendingActionRef.current)
+          hasPendingAction: Boolean(pendingActionRef.current),
+          learnedBrain: voiceBrain,
+          agentMemory: agentMemoryRef.current
         });
 
         // 1. CONFIRM / CANCEL pending action by voice
@@ -291,6 +348,8 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           if (draft.paidAmount) summaryParts.push(`Adv ₹${draft.paidAmount} (${draft.paymentMethod || 'Cash'})`);
 
           const msg = `✅ Check-In form bhar diya: ${summaryParts.join(' • ') || 'Ready!'}. Bas ID scan ya confirm karein.`;
+          agentMemoryRef.current = { lastIntent: 'CHECK_IN', lastRoomNumber: draft.roomNumber || '', lastDraft: draft };
+          if (!parsed.isFollowUp) reinforceBrain(clean, 'CHECK_IN', false);
           pushMsg('agent', msg);
           speakReply(msg, voiceLang, voiceSpeakEnabled);
           return;
@@ -337,6 +396,8 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             paymentMethod: e.paymentMethod || 'Cash'
           };
           setPendingAction(act);
+          agentMemoryRef.current = { lastIntent: 'CHECK_OUT', lastRoomNumber: act.roomNumber, lastDraft: null };
+          reinforceBrain(clean, 'CHECK_OUT', false);
           const msg = `Room ${act.roomNumber} (${act.guestName}) ka checkout ready hai. Balance ₹${balance.toLocaleString('en-IN')} (${act.paymentMethod}). Confirm karne ke liye "Haan" bolein ya niche click karein.`;
           pushMsg('agent', msg);
           speakReply(`Room ${act.roomNumber}, ${act.guestName}, balance ${balance} rupees ${act.paymentMethod}. Confirm karein?`, voiceLang, voiceSpeakEnabled);
@@ -367,6 +428,8 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             paymentMethod: e.paymentMethod || 'Cash'
           };
           setPendingAction(act);
+          agentMemoryRef.current = { lastIntent: 'EXTEND_STAY', lastRoomNumber: act.roomNumber, lastDraft: null };
+          reinforceBrain(clean, 'EXTEND_STAY', false);
           const msg = `Room ${act.roomNumber} (${act.guestName}) ko ${days} din extend karein? Naya checkout: ${format(newOut, 'dd MMM, hh:mm a')}. "Haan" bolein ya Confirm dabaye.`;
           pushMsg('agent', msg);
           speakReply(`Room ${act.roomNumber} ko ${days} din extend karna hai. Confirm karein?`, voiceLang, voiceSpeakEnabled);
@@ -401,6 +464,8 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             paymentMethod: e.paymentMethod || 'Cash'
           };
           setPendingAction(act);
+          agentMemoryRef.current = { lastIntent: 'COLLECT_PAYMENT', lastRoomNumber: act.roomNumber, lastDraft: null };
+          reinforceBrain(clean, 'COLLECT_PAYMENT', false);
           const msg = `Room ${act.roomNumber} (${act.guestName}) me ₹${amt.toLocaleString('en-IN')} (${act.paymentMethod}) jama karein? Confirm karne ke liye "Haan" bolein.`;
           pushMsg('agent', msg);
           speakReply(`Room ${act.roomNumber} me ${amt} rupees ${act.paymentMethod} jama karna hai. Confirm karein?`, voiceLang, voiceSpeakEnabled);
@@ -498,19 +563,38 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           return;
         }
 
-        // 8. UNKNOWN FALLBACK
+        // 8. UNKNOWN FALLBACK — Offer 1-Tap "Teach Agent" so hotel's own brain learns this phrase permanently!
         const helpMsg =
-          'Samajh nahi aaya — try bolein: "Room 104 check in karo Rahul 2 din 1800 rupaye 500 UPI", "Room 102 checkout cash", ya "Kitne room khali hain?"';
-        pushMsg('agent', helpMsg);
-        speakReply('Kripya room number aur check in ya checkout clearly bolein.', voiceLang, voiceSpeakEnabled);
+          'Mujhe yeh naya phrase samajh nahi aaya — niche 1 tap me sikha dein ki iska matlab kya hai, main hamesha ke liye yaad rakh lunga!';
+        pushMsg('agent', helpMsg, { teachPhrase: clean });
+        speakReply('Yeh naya command hai, niche option chun kar mujhe sikha dein.', voiceLang, voiceSpeakEnabled);
       } catch (err) {
         pushMsg('agent', `⚠️ Error: ${err.message}`);
       } finally {
         setProcessing(false);
       }
     },
-    [executePendingAction, globalProperty, loadLiveContext, location.pathname, navigate, pushMsg, voiceLang, voiceSpeakEnabled]
+    [executePendingAction, globalProperty, loadLiveContext, location.pathname, navigate, pushMsg, reinforceBrain, voiceBrain, voiceLang, voiceSpeakEnabled]
   );
+
+  const handleTeachIntent = async (phrase, intent, label) => {
+    try {
+      const body = {
+        phrase,
+        intent,
+        isCorrection: true,
+        hostel: globalProperty && globalProperty !== 'all' ? globalProperty : undefined
+      };
+      const res = await axios.post(`${API}/api/voice-agent/learn`, body);
+      if (res.data?.data) {
+        apiCache.set(`voice_brain_${globalProperty}`, res.data.data);
+        setVoiceBrain(res.data.data);
+      }
+      toast({ message: `🧠 Agent ne "${phrase}" → ${label} seekh liya!`, type: 'success' });
+      pushMsg('agent', `🧠 Seekh liya! Ab "${phrase}" bolne par main hamesha ${label} karunga.`);
+      speakReply(`Seekh liya! Ab main hamesha yaad rakhunga.`, voiceLang, voiceSpeakEnabled);
+    } catch (_) {}
+  };
 
   const stopListening = useCallback(() => {
     try {
@@ -628,8 +712,13 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
                     <Sparkles size={16} />
                   </div>
                   <div className="min-w-0">
-                    <h3 className="text-xs font-black uppercase tracking-wider truncate">
-                      Smart Hotel Voice Agent
+                    <h3 className="text-xs font-black uppercase tracking-wider truncate flex items-center gap-1.5">
+                      <span>Smart Hotel Voice Agent</span>
+                      {voiceBrain && (voiceBrain.totalCommands > 0 || (voiceBrain.phrases?.length || 0) > 0) && (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-black normal-case">
+                          🧠 {voiceBrain.phrases?.length || 0} learned
+                        </span>
+                      )}
                     </h3>
                     <p className="text-[10px] text-gray-400 font-semibold truncate">
                       Check-In • Check-Out • Dues • Rooms (Alt+V)
@@ -694,6 +783,20 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
                         <span>{m.quickLink.label}</span>
                         <ArrowRight size={11} />
                       </button>
+                    )}
+                    {m.teachPhrase && (
+                      <div className="mt-1.5 flex flex-wrap gap-1 max-w-[92%]">
+                        {TEACH_INTENTS.map((ti) => (
+                          <button
+                            key={ti.intent}
+                            type="button"
+                            onClick={() => handleTeachIntent(m.teachPhrase, ti.intent, ti.label)}
+                            className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-600 hover:text-white text-emerald-900 border border-emerald-200 text-[10px] font-black transition-colors cursor-pointer"
+                          >
+                            + {ti.label}
+                          </button>
+                        ))}
+                      </div>
                     )}
                   </div>
                 ))}

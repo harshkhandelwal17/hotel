@@ -155,11 +155,77 @@ function extractGuestName(originalRaw, norm, roomNumber, mobileNumber, activeSta
   return '';
 }
 
+const LEARN_STOP_WORDS = new Set([
+  'hai', 'hain', 'ka', 'ki', 'ke', 'ko', 'me', 'mein', 'se', 'par', 'pe',
+  'the', 'a', 'an', 'is', 'are', 'to', 'of', 'in', 'for', 'please', 'bhai',
+  'bro', 'sir', 'ji', 'karo', 'kar', 'do', 'de', 'dena', 'karna', 'kardo'
+]);
+
+function classifyWithLearnedBrain(rawText, brain) {
+  if (!brain) return null;
+  const cleanLower = String(rawText || '').trim().toLowerCase();
+  if (!cleanLower) return null;
+
+  // 1. Exact or high-overlap phrase match
+  if (Array.isArray(brain.phrases) && brain.phrases.length > 0) {
+    const exact = brain.phrases.find((p) => p.phrase === cleanLower);
+    if (exact?.intent) return { intent: exact.intent, confidence: 1.0, source: 'phrase' };
+  }
+
+  // 2. Naive-Bayes token scoring using hotel's own daily-updated tokenWeights
+  const weights = brain.tokenWeights || {};
+  const tokens = cleanLower
+    .replace(/\b\d+\b/g, ' ')
+    .replace(/[^a-z\u0900-\u097F\s]/g, ' ')
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && !LEARN_STOP_WORDS.has(t));
+
+  if (tokens.length === 0) return null;
+
+  const scores = {};
+  let matchedTokens = 0;
+
+  for (const tok of tokens) {
+    const intentMap = weights[tok];
+    if (!intentMap || typeof intentMap !== 'object') continue;
+    const tokTotal = Object.values(intentMap).reduce((s, v) => s + (Number(v) || 0), 0);
+    if (tokTotal <= 0) continue;
+    matchedTokens++;
+    for (const [intent, cnt] of Object.entries(intentMap)) {
+      scores[intent] = (scores[intent] || 0) + (Number(cnt) || 0) / tokTotal;
+    }
+  }
+
+  if (matchedTokens === 0) return null;
+
+  let bestIntent = null;
+  let bestScore = 0;
+  for (const [intent, sc] of Object.entries(scores)) {
+    const normScore = sc / matchedTokens;
+    if (normScore > bestScore) {
+      bestScore = normScore;
+      bestIntent = intent;
+    }
+  }
+
+  if (bestIntent && bestScore >= 0.55) {
+    return { intent: bestIntent, confidence: Math.round(bestScore * 100) / 100, source: 'model' };
+  }
+  return null;
+}
+
 /**
- * Main Smart Intent + Entity Parser
+ * Main Smart Intent + Entity Parser (Rules + Hotel's Self-Learned Naive-Bayes Model + Multi-Turn Memory)
  */
 export function parseHotelVoiceCommand(rawTranscript, context = {}) {
-  const { rooms = [], activeStays = [], hasPendingAction = false } = context;
+  const {
+    rooms = [],
+    activeStays = [],
+    hasPendingAction = false,
+    learnedBrain = null,
+    agentMemory = null
+  } = context;
   const original = String(rawTranscript || '').trim();
   const norm = normalizeSpokenText(original);
   const lower = norm.toLowerCase();
@@ -336,6 +402,64 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     if (/\broom\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/rooms', label: 'Rooms View' } };
     if (/\bpayment\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/payments', label: 'Payments' } };
     if (/\bcheckout\b|\bstays?\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/checkouts', label: 'Active Stays & Checkouts' } };
+  }
+
+  // 7. SELF-LEARNED HOTEL BRAIN (Naive-Bayes + Learned Phrases)
+  const learnedHit = classifyWithLearnedBrain(original, learnedBrain);
+  if (learnedHit?.intent) {
+    return {
+      intent: learnedHit.intent,
+      raw: original,
+      norm,
+      learnedMatch: true,
+      confidence: learnedHit.confidence,
+      entities: {
+        roomNumber: roomNumber || agentMemory?.lastRoomNumber || '',
+        guestName,
+        mobileNumber,
+        occupants,
+        durationDays: durationDays || (learnedHit.intent === 'EXTEND_STAY' ? 1 : null),
+        durationHours,
+        isMorningCheckout,
+        totalAmount,
+        paidAmount,
+        amount: paidAmount || totalAmount || 0,
+        extensionPayment: paidAmount || totalAmount || 0,
+        isFullPaid,
+        isHalfPaid,
+        paymentMethod: paymentMethod || (learnedHit.intent === 'CHECK_OUT' || learnedHit.intent === 'COLLECT_PAYMENT' ? 'Cash' : '')
+      }
+    };
+  }
+
+  // 8. MULTI-TURN FOLLOW-UP SLOT MERGING (True Conversational Agent Memory!)
+  // If receptionist just started Check-In on Room 104 and now says "Rahul Sharma 2 din 1800 rupaye" or "500 UPI advance"
+  if (
+    agentMemory?.lastIntent === 'CHECK_IN' &&
+    agentMemory?.lastDraft &&
+    (guestName || mobileNumber || durationDays || durationHours || occupants || totalAmount || paidAmount || paymentMethod || isFullPaid || isHalfPaid || roomNumber)
+  ) {
+    const prev = agentMemory.lastDraft;
+    return {
+      intent: 'CHECK_IN',
+      raw: original,
+      norm,
+      isFollowUp: true,
+      entities: {
+        roomNumber: roomNumber || prev.roomNumber || '',
+        guestName: guestName || prev.guestName || '',
+        mobileNumber: mobileNumber || prev.mobileNumber || '',
+        occupants: occupants || prev.occupants || null,
+        durationDays: durationDays || prev.durationDays || 1,
+        durationHours: durationHours !== null ? durationHours : (prev.durationHours || 0),
+        isMorningCheckout: isMorningCheckout || Boolean(prev.isMorningCheckout),
+        totalAmount: totalAmount || prev.totalAmount || null,
+        paidAmount: paidAmount !== null ? paidAmount : (isFullPaid || isHalfPaid ? null : prev.paidAmount),
+        isFullPaid,
+        isHalfPaid,
+        paymentMethod: paymentMethod || prev.paymentMethod || ''
+      }
+    };
   }
 
   return {

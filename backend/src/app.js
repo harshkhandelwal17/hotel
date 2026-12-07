@@ -82,6 +82,7 @@ app.use('/api/rooms', roomRoutes);
 app.use('/api/guests', guestRoutes);
 app.use('/api/stays', stayRoutes);
 app.use('/api/reservations', require('./routes/reservationRoutes'));
+app.use('/api/voice-agent', require('./routes/voiceAgentRoutes'));
 app.use('/api/payments', paymentRoutes);
 app.use('/api/expenses', expenseRoutes);
 app.use('/api/daily-register', dailyRegisterRoutes);
