@@ -180,6 +180,7 @@ const CheckIn = () => {
   const location = useLocation();
   const [prefilledProfile, setPrefilledProfile] = useState(null);
   const [linkedReservation, setLinkedReservation] = useState(null);
+  const [activeReservations, setActiveReservations] = useState([]);
 
   const { user } = useContext(AuthContext) || {};
   const { globalProperty, isCurrentPropertyExpired, activeHostel, hostels } =
@@ -198,6 +199,7 @@ const CheckIn = () => {
       occupants: 1,
       totalAmount: '',
       basePrice: '',
+      priceManuallyEdited: false,
       gstType: 'none',
       gstRate: 12,
       paidAmount: '',
@@ -221,6 +223,7 @@ const CheckIn = () => {
         durationDays: finalDays,
         durationHours: hours,
         isMorningCheckout: saved.isMorningCheckout || false,
+        priceManuallyEdited: Boolean(saved.priceManuallyEdited),
         paidAmount: saved.paidAmount === 0 || saved.paidAmount === '0' ? '' : saved.paidAmount,
         splitBreakdown: saved.splitBreakdown || { cash: '', upi: '', card: '' },
         isBackdated: saved.isBackdated || false,
@@ -335,6 +338,15 @@ const CheckIn = () => {
         const rv = res.data?.data;
         if (!rv || cancelled) return;
 
+        if (!['Confirmed', 'Tentative'].includes(rv.status)) {
+          toast({
+            message: `Reservation #${rv.reservationNumber} is already ${rv.status}`,
+            type: 'info'
+          });
+          navigate('/checkin', { replace: true });
+          return;
+        }
+
         setLinkedReservation(rv);
         const roomIds = Array.isArray(rv.rooms) && rv.rooms.length > 0
           ? rv.rooms.map((rm) => rm?._id || rm)
@@ -350,6 +362,7 @@ const CheckIn = () => {
           }
         } else {
           setIsGroupMode(false);
+          setGroupSelectedRooms([]);
         }
 
         const nights = Math.max(1, Number(rv.nights) || 1);
@@ -364,19 +377,24 @@ const CheckIn = () => {
           room: roomIds[0] || prev.room,
           durationDays: nights,
           durationHours: 0,
+          isMorningCheckout: false,
           occupants: occ,
           totalAmount: String(rv.totalAmount || ''),
           basePrice: rv.gstType === 'exclusive' && preTaxBase > 0 ? String(preTaxBase) : String(rv.totalAmount || ''),
+          priceManuallyEdited: Boolean(rv.totalAmount),
           gstType: rv.gstType || 'none',
           gstRate: rv.gstRate ?? 12,
+          gstTypeManuallyChanged: true,
           paidAmount: Number(rv.advancePaid) > 0 ? String(rv.advancePaid) : '',
           paymentMethod: ['Cash', 'UPI', 'Card', 'Bank Transfer'].includes(rv.paymentMethod) ? rv.paymentMethod : 'UPI'
         }));
 
         const gProfile = rv.guest && typeof rv.guest === 'object' ? rv.guest : {};
+        const rawPhoneDigits = (rv.guestPhone || gProfile.mobileNumber || '').replace(/\D/g, '');
+        const normPhone = rawPhoneDigits.length > 10 ? rawPhoneDigits.slice(-10) : rawPhoneDigits;
         const primaryGuest = {
           fullName: rv.guestName || gProfile.fullName || '',
-          mobileNumber: rv.guestPhone || gProfile.mobileNumber || '',
+          mobileNumber: normPhone,
           idProofType: gProfile.idProofType || rv.idProofType || 'Aadhaar',
           idProofNumber: gProfile.idProofNumber || rv.idProofNumber || '',
           idProofImage: gProfile.idProofImage || '',
@@ -386,6 +404,7 @@ const CheckIn = () => {
           address: rv.guestAddress || gProfile.address || '',
           companyName: rv.companyName || gProfile.companyName || '',
           gstin: rv.gstin || gProfile.gstin || '',
+          ledgerBalance: gProfile.ledgerBalance || 0,
           _id: gProfile._id || null,
           isSearching: false
         };
@@ -432,20 +451,56 @@ const CheckIn = () => {
         (preselectedRoomNo && r.roomNumber === preselectedRoomNo)
       );
       if (matched && (!stayInfo.room || stayInfo.room !== matched._id)) {
+        const resConflict = roomReservationConflictMap[matched._id];
+        if (resConflict) {
+          toast({
+            message: `Room ${matched.roomNumber} is reserved (#${resConflict.reservationNumber}) for ${resConflict.guestName}.`,
+            type: 'error'
+          });
+          return;
+        }
         const days = Math.max(1, Number(stayInfo.durationDays) || 1);
         const autoPrice = (Number(matched.price24h) || 0) * days;
-        setStayInfo(prev => ({
-          ...prev,
-          room: matched._id,
-          totalAmount: autoPrice > 0 ? String(autoPrice) : prev.totalAmount
-        }));
+        setStayInfo(prev => applyAutoTariff({ ...prev, room: matched._id }, autoPrice, true));
         toast({ message: `Room ${matched.roomNumber} selected for check-in`, type: 'success' });
       }
     }
   }, [location.search, rooms]);
 
+  const applyAutoTariff = (prevState, rawBaseAmount, forceUpdate = false) => {
+    const cleanBase = Math.max(0, Number(rawBaseAmount) || 0);
+    if (!forceUpdate && (prevState.priceManuallyEdited || linkedReservation)) {
+      return prevState;
+    }
+    if (cleanBase <= 0) {
+      return prevState;
+    }
+    if (prevState.gstType === 'exclusive') {
+      const rate = Number(prevState.gstRate) || 12;
+      const extraGst = Math.round((cleanBase * rate) / 100);
+      return {
+        ...prevState,
+        basePrice: String(cleanBase),
+        totalAmount: String(cleanBase + extraGst)
+      };
+    }
+    return {
+      ...prevState,
+      basePrice: String(cleanBase),
+      totalAmount: String(cleanBase)
+    };
+  };
+
   const toggleGroupRoom = (room) => {
     if (!room || !room._id || room.isOccupied) return;
+    const resConflict = roomReservationConflictMap[room._id];
+    if (resConflict) {
+      toast({
+        message: `Room ${room.roomNumber} is reserved (#${resConflict.reservationNumber}) for ${resConflict.guestName}. Load it from Expected Arrivals instead.`,
+        type: 'error'
+      });
+      return;
+    }
     const id = room._id;
     setGroupSelectedRooms(prev => {
       const exists = prev.includes(id);
@@ -457,11 +512,7 @@ const CheckIn = () => {
         return sum + (Number(rDoc?.price24h) || 0) * days;
       }, 0);
 
-      setStayInfo(p => ({
-        ...p,
-        room: next[0] || '',
-        totalAmount: total > 0 ? String(total) : p.totalAmount
-      }));
+      setStayInfo(p => applyAutoTariff({ ...p, room: next[0] || '' }, total));
 
       return next;
     });
@@ -513,10 +564,15 @@ const CheckIn = () => {
           globalProperty !== 'all'
             ? `?hostel=${globalProperty}`
             : '';
+        const ampQuery =
+          globalProperty !== 'all'
+            ? `&hostel=${globalProperty}`
+            : '';
 
-        const res = await axios.get(
-          `${API}/api/rooms${propQuery}`
-        );
+        const [res, resvRes] = await Promise.all([
+          axios.get(`${API}/api/rooms${propQuery}`),
+          axios.get(`${API}/api/reservations?status=Active${ampQuery}`).catch(() => ({ data: { data: [] } }))
+        ]);
 
         const allRooms = res.data.data || [];
         apiCache.set(cacheKey, allRooms);
@@ -525,6 +581,7 @@ const CheckIn = () => {
             (room) => room.status === 'Active' && !room.isOccupied
           )
         );
+        setActiveReservations(resvRes.data?.data || []);
       } catch (err) {
         console.error('Failed to load rooms:', err);
 
@@ -614,6 +671,68 @@ const CheckIn = () => {
     expectedOutPreview.setHours(expectedOutPreview.getHours() + hours);
     return format(expectedOutPreview, 'dd MMM, hh:mm a');
   }, [stayInfo.isMorningCheckout, stayInfo.durationDays, stayInfo.durationHours, stayInfo.isBackdated, stayInfo.checkInDate, stayInfo.isAlreadyCheckedOut, stayInfo.actualCheckOutDate]);
+
+  // Live Reservation Conflict Map for Step 1 Room Matrix (locks reserved rooms in normal walk-in check-in)
+  const roomReservationConflictMap = useMemo(() => {
+    const map = {};
+    if (!activeReservations || activeReservations.length === 0) return map;
+
+    const start = (stayInfo.isBackdated && stayInfo.checkInDate) ? new Date(stayInfo.checkInDate) : new Date();
+    if (isNaN(start.getTime())) return map;
+
+    let end;
+    if (stayInfo.isAlreadyCheckedOut && stayInfo.actualCheckOutDate) {
+      end = new Date(stayInfo.actualCheckOutDate);
+    } else if (stayInfo.isMorningCheckout) {
+      end = new Date(start.getTime());
+      const days = Math.max(1, Number(stayInfo.durationDays) || 1);
+      if (start.getHours() < 6) {
+        end.setHours(10, 0, 0, 0);
+      } else {
+        end.setDate(start.getDate() + days);
+        end.setHours(10, 0, 0, 0);
+      }
+    } else {
+      end = new Date(start.getTime());
+      const days = Number(stayInfo.durationDays) || 0;
+      const hours = Number(stayInfo.durationHours) || 0;
+      const effDays = (days === 0 && hours === 0) ? 1 : days;
+      end.setDate(end.getDate() + effDays);
+      end.setHours(end.getHours() + hours);
+    }
+
+    if (isNaN(end.getTime()) || end <= start) return map;
+
+    activeReservations.forEach((rv) => {
+      if (!['Confirmed', 'Tentative'].includes(rv.status)) return;
+      if (linkedReservation && rv._id === linkedReservation._id) return;
+      const rIn = new Date(rv.checkInDate);
+      const rOut = new Date(rv.checkOutDate);
+      if (rIn < end && rOut > start) {
+        const ids = Array.isArray(rv.rooms) && rv.rooms.length > 0
+          ? rv.rooms.map((x) => x?._id || x)
+          : rv.room
+            ? [rv.room?._id || rv.room]
+            : [];
+        ids.filter(Boolean).forEach((id) => {
+          if (!map[id]) map[id] = rv;
+        });
+      }
+    });
+    return map;
+  }, [activeReservations, linkedReservation, stayInfo.isBackdated, stayInfo.checkInDate, stayInfo.isMorningCheckout, stayInfo.durationDays, stayInfo.durationHours, stayInfo.isAlreadyCheckedOut, stayInfo.actualCheckOutDate]);
+
+  const todaysPendingArrivals = useMemo(() => {
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const tomorrowEnd = new Date(todayStart.getTime() + 36 * 3600000);
+    return (activeReservations || []).filter((rv) => {
+      if (!['Confirmed', 'Tentative'].includes(rv.status)) return false;
+      const inD = new Date(rv.checkInDate);
+      const outD = new Date(rv.checkOutDate);
+      return inD <= tomorrowEnd && outD > new Date();
+    });
+  }, [activeReservations]);
 
   // =========================================================
   // IMPORTANT:
@@ -863,8 +982,9 @@ const CheckIn = () => {
     });
 
     try {
+      const propFilter = hostelId ? `&hostel=${encodeURIComponent(hostelId)}` : '';
       const res = await axios.get(
-        `${API}/api/guests?mobile=${mobile}`
+        `${API}/api/guests?mobile=${mobile}${propFilter}`
       );
 
       if (
@@ -943,8 +1063,11 @@ const CheckIn = () => {
     }
   };
 
+  const searchGuestRef = useRef(searchGuest);
+  searchGuestRef.current = searchGuest;
+
   const debouncedSearch = useCallback(
-    debounce(searchGuest, 500),
+    debounce((idx, mob) => searchGuestRef.current(idx, mob), 500),
     []
   );
 
@@ -2077,6 +2200,10 @@ const CheckIn = () => {
         sessionStorage.removeItem('checkin_guests');
         sessionStorage.removeItem('checkin_prefill_guest');
         setPrefilledProfile(null);
+        setLinkedReservation(null);
+        if (location.search.includes('reservationId')) {
+          navigate('/checkin', { replace: true });
+        }
         apiCache.invalidate();
 
         const createdStays = groupRes.data?.data?.stays || [];
@@ -2118,6 +2245,10 @@ const CheckIn = () => {
         'checkin_prefill_guest'
       );
       setPrefilledProfile(null);
+      setLinkedReservation(null);
+      if (location.search.includes('reservationId')) {
+        navigate('/checkin', { replace: true });
+      }
 
       // =====================================================
       // 7. SUCCESS & GUEST REGISTRATION CARD (GRC)
@@ -2162,8 +2293,16 @@ const CheckIn = () => {
   // VALIDATION
   // =========================================================
 
+  const selectedRoomConflict = useMemo(() => {
+    if (isGroupMode) {
+      return groupSelectedRooms.map((id) => roomReservationConflictMap[id]).find(Boolean) || null;
+    }
+    return stayInfo.room ? roomReservationConflictMap[stayInfo.room] || null : null;
+  }, [isGroupMode, groupSelectedRooms, stayInfo.room, roomReservationConflictMap]);
+
   const isStep1Valid =
     (isGroupMode ? groupSelectedRooms.length > 0 : stayInfo.room) &&
+    !selectedRoomConflict &&
     (
       Number(stayInfo.durationDays) > 0 ||
       Number(stayInfo.durationHours) > 0 ||
@@ -2289,7 +2428,7 @@ const CheckIn = () => {
     }
   };
 
-  const handlePriceInput = (val) => {
+  const handlePriceInput = (val, markManual = true) => {
     const num = Number(val) || 0;
     const currentHostel = activeHostel || (typeof selectedRoomDetails?.hostel === 'object' ? selectedRoomDetails.hostel : null);
     const rate = Number(stayInfo.gstRate) || Number(currentHostel?.gstRate) || 12;
@@ -2297,12 +2436,14 @@ const CheckIn = () => {
       const extraGst = Math.round((num * rate) / 100);
       setStayInfo(p => ({
         ...p,
+        priceManuallyEdited: markManual,
         basePrice: val,
         totalAmount: val === '' ? '' : (num + extraGst).toString()
       }));
     } else {
       setStayInfo(p => ({
         ...p,
+        priceManuallyEdited: markManual,
         basePrice: val,
         totalAmount: val
       }));
@@ -2317,6 +2458,10 @@ const CheckIn = () => {
     sessionStorage.removeItem('checkin_guests');
     sessionStorage.removeItem('checkin_prefill_guest');
     setPrefilledProfile(null);
+    setLinkedReservation(null);
+    if (location.search.includes('reservationId')) {
+      navigate('/checkin', { replace: true });
+    }
     
     setIsGroupMode(false);
     setGroupName('');
@@ -2327,16 +2472,26 @@ const CheckIn = () => {
     setStep(1);
     setStayInfo({
       room: '',
-      durationDays: 0,
+      durationDays: 1,
       durationHours: 0,
+      isMorningCheckout: false,
       occupants: 1,
       totalAmount: '',
+      basePrice: '',
+      priceManuallyEdited: false,
+      gstType: 'none',
+      gstRate: 12,
+      gstTypeManuallyChanged: false,
       paidAmount: '',
       paymentMethod: 'Cash',
       splitBreakdown: { cash: '', upi: '', card: '' },
       commissionTo: '',
       commissionPhone: '',
-      commissionAmount: ''
+      commissionAmount: '',
+      isBackdated: false,
+      checkInDate: '',
+      isAlreadyCheckedOut: false,
+      actualCheckOutDate: ''
     });
     setGuests([{
       fullName: '',
@@ -2455,16 +2610,49 @@ const CheckIn = () => {
                       <span className="text-xs font-black">{linkedReservation.guestName}</span>
                     </div>
                     <div className="text-[11px] font-bold text-indigo-200">
-                      {linkedReservation.nights || 1} Night(s) • Total: ₹{Number(linkedReservation.totalAmount || 0).toLocaleString('en-IN')} • Advance Paid: ₹{Number(linkedReservation.advancePaid || 0).toLocaleString('en-IN')}
+                      {linkedReservation.nights || 1} Night(s) • Total: ₹{Number(linkedReservation.totalAmount || 0).toLocaleString('en-IN')} • Advance Pre-filled: ₹{Number(linkedReservation.advancePaid || 0).toLocaleString('en-IN')}
                     </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setLinkedReservation(null)}
+                    onClick={() => {
+                      setLinkedReservation(null);
+                      setStayInfo((p) => ({ ...p, priceManuallyEdited: false }));
+                      if (location.search.includes('reservationId')) {
+                        navigate('/checkin', { replace: true });
+                      }
+                    }}
                     className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-[11px] font-bold cursor-pointer self-start sm:self-auto"
                   >
-                    Unlink
+                    Switch to Walk-In
                   </button>
+                </div>
+              )}
+
+              {/* TODAY'S PENDING RESERVATION ARRIVALS QUICK-LOAD BAR */}
+              {!linkedReservation && todaysPendingArrivals.length > 0 && (
+                <div className="p-3.5 bg-indigo-50/80 border border-indigo-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="text-xs font-black text-indigo-950 shrink-0">
+                    📅 Expected Arrivals ({todaysPendingArrivals.length}):
+                  </div>
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 flex-1">
+                    {todaysPendingArrivals.slice(0, 6).map((rv) => {
+                      const rNum = Array.isArray(rv.rooms) && rv.rooms.length > 1
+                        ? rv.rooms.map((rm) => rm?.roomNumber).filter(Boolean).join('+')
+                        : (rv.room?.roomNumber || '—');
+                      return (
+                        <button
+                          key={rv._id}
+                          type="button"
+                          onClick={() => navigate(`/checkin?reservationId=${rv._id}`)}
+                          className="px-2.5 py-1.5 bg-white hover:bg-indigo-600 hover:text-white text-indigo-950 border border-indigo-200 rounded-xl text-[11px] font-black whitespace-nowrap transition-colors cursor-pointer shadow-2xs"
+                          title={`Click to pre-fill Check-In for ${rv.guestName} (#${rv.reservationNumber})`}
+                        >
+                          Room {rNum} • {rv.guestName} →
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 
@@ -2592,12 +2780,23 @@ const CheckIn = () => {
                         <button
                           type="button"
                           onClick={() => {
-                            setStayInfo(p => ({
-                              ...p,
-                              durationDays: 1,
-                              durationHours: 0,
-                              isMorningCheckout: true
-                            }));
+                            setStayInfo(p => {
+                              const next = {
+                                ...p,
+                                durationDays: 1,
+                                durationHours: 0,
+                                isMorningCheckout: true
+                              };
+                              if (isGroupMode && groupSelectedRooms.length > 0) {
+                                const total = groupSelectedRooms.reduce((sum, rId) => {
+                                  const rDoc = rooms.find(r => r._id === rId);
+                                  return sum + (Number(rDoc?.price24h) || 0);
+                                }, 0);
+                                return applyAutoTariff(next, total);
+                              }
+                              const rDoc = rooms.find(r => r._id === p.room);
+                              return rDoc?.price24h ? applyAutoTariff(next, rDoc.price24h) : next;
+                            });
                           }}
                           className={`px-2.5 py-1 rounded-lg text-xs font-black transition-all shadow-xs ${
                             stayInfo.isMorningCheckout
@@ -2610,7 +2809,20 @@ const CheckIn = () => {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setStayInfo(p => ({ ...p, durationDays: 1, durationHours: 0, isMorningCheckout: false }))}
+                          onClick={() => {
+                            setStayInfo(p => {
+                              const next = { ...p, durationDays: 1, durationHours: 0, isMorningCheckout: false };
+                              if (isGroupMode && groupSelectedRooms.length > 0) {
+                                const total = groupSelectedRooms.reduce((sum, rId) => {
+                                  const rDoc = rooms.find(r => r._id === rId);
+                                  return sum + (Number(rDoc?.price24h) || 0);
+                                }, 0);
+                                return applyAutoTariff(next, total);
+                              }
+                              const rDoc = rooms.find(r => r._id === p.room);
+                              return rDoc?.price24h ? applyAutoTariff(next, rDoc.price24h) : next;
+                            });
+                          }}
                           className={`px-2.5 py-1 rounded-lg text-xs font-black transition-all ${
                             !stayInfo.isMorningCheckout && Number(stayInfo.durationDays) === 1 && (Number(stayInfo.durationHours) === 0 || !stayInfo.durationHours)
                               ? 'bg-black text-white shadow-xs'
@@ -2653,11 +2865,11 @@ const CheckIn = () => {
                                   const rDoc = rooms.find(r => r._id === rId);
                                   return sum + (Number(rDoc?.price24h) || 0) * days;
                                 }, 0);
-                                if (total > 0) updated.totalAmount = String(total);
+                                return total > 0 ? applyAutoTariff(updated, total) : updated;
                               } else if (!isGroupMode && p.room) {
                                 const rDoc = rooms.find(r => r._id === p.room);
                                 if (rDoc?.price24h) {
-                                  updated.totalAmount = String(rDoc.price24h * days);
+                                  return applyAutoTariff(updated, rDoc.price24h * days);
                                 }
                               }
                               return updated;
@@ -2981,13 +3193,22 @@ const CheckIn = () => {
                             (r) => !r.isOccupied && r.roomNumber.toLowerCase() === val.trim().toLowerCase()
                           );
                           if (exactMatch) {
+                            const resConflict = roomReservationConflictMap[exactMatch._id];
+                            if (resConflict) {
+                              toast({
+                                message: `Room ${exactMatch.roomNumber} is reserved (#${resConflict.reservationNumber}) for ${resConflict.guestName}.`,
+                                type: 'error'
+                              });
+                              return;
+                            }
                             setStayInfo((p) => {
-                              const updated = { ...p, room: exactMatch._id };
+                              let updated = { ...p, room: exactMatch._id };
                               if (!Number(updated.durationDays) && !Number(updated.durationHours)) {
                                 updated.durationDays = 1;
                               }
-                              if ((!p.totalAmount || p.totalAmount === '0' || p.totalAmount === 0) && exactMatch.price24h > 0) {
-                                updated.totalAmount = exactMatch.price24h;
+                              const days = Math.max(1, Number(updated.durationDays) || 1);
+                              if (exactMatch.price24h > 0) {
+                                updated = applyAutoTariff(updated, exactMatch.price24h * days);
                               }
                               return updated;
                             });
@@ -3139,49 +3360,66 @@ const CheckIn = () => {
                       const isSingleActive = !isGroupMode && stayInfo.room === room._id;
                       const isGroupActive = isGroupMode && groupSelectedRooms.includes(room._id);
                       const active = isGroupMode ? isGroupActive : isSingleActive;
+                      const resConflict = roomReservationConflictMap[room._id];
                       return (
                         <button
                           key={room._id}
                           type="button"
                           onClick={() => {
                             if (room.isOccupied) return;
+                            if (resConflict) {
+                              toast({
+                                message: `Room ${room.roomNumber} is reserved (#${resConflict.reservationNumber}) for ${resConflict.guestName}. Click Expected Arrivals above to check in this guest.`,
+                                type: 'error'
+                              });
+                              return;
+                            }
                             if (isGroupMode) {
                               toggleGroupRoom(room);
                             } else {
                               setStayInfo((prev) => {
-                                const updated = { ...prev, room: room._id };
+                                let updated = { ...prev, room: room._id };
                                 if (!Number(updated.durationDays) && !Number(updated.durationHours)) {
                                   updated.durationDays = 1;
                                 }
-                                if ((!prev.totalAmount || prev.totalAmount === '0' || prev.totalAmount === 0) && room.price24h > 0) {
-                                  updated.totalAmount = room.price24h;
+                                const days = Math.max(1, Number(updated.durationDays) || 1);
+                                if (room.price24h > 0) {
+                                  updated = applyAutoTariff(updated, room.price24h * days);
                                 }
                                 return updated;
                               });
                             }
                           }}
                           className={`relative p-3.5 sm:p-4 rounded-2xl border-2 text-center transition-all cursor-pointer ${
-                            active
-                              ? isGroupMode
-                                ? 'border-purple-600 bg-purple-600 text-white shadow-xl scale-[1.03]'
-                                : 'border-black bg-black text-white shadow-xl scale-[1.03]'
-                              : 'border-gray-200 hover:border-black bg-white hover:shadow-md'
+                            resConflict
+                              ? 'border-rose-200 bg-rose-50/70 text-gray-500 opacity-85 cursor-not-allowed'
+                              : active
+                                ? isGroupMode
+                                  ? 'border-purple-600 bg-purple-600 text-white shadow-xl scale-[1.03]'
+                                  : 'border-black bg-black text-white shadow-xl scale-[1.03]'
+                                : 'border-gray-200 hover:border-black bg-white hover:shadow-md'
                           }`}
                         >
-                          {active && (
+                          {active && !resConflict && (
                             <CheckCircle2
                               className="absolute top-2 right-2 text-white"
                               size={16}
                             />
                           )}
-                          <h3 className={`font-black text-xl sm:text-2xl font-mono tracking-tight ${active ? 'text-white' : 'text-gray-900'}`}>
+                          <h3 className={`font-black text-xl sm:text-2xl font-mono tracking-tight ${active && !resConflict ? 'text-white' : 'text-gray-900'}`}>
                             {room.roomNumber}
                           </h3>
-                          <div className={`text-[10px] sm:text-[11px] font-bold mt-1 px-1.5 py-0.5 rounded-md inline-block truncate max-w-full ${active ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-600'}`}>
-                            {room.floor ? `Fl.${room.floor}` : ''} {room.roomType ? `• ${room.roomType.replace('Standard ', '')}` : ''}
-                          </div>
+                          {resConflict ? (
+                            <div className="text-[9.5px] font-black mt-1 px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-200 truncate max-w-full">
+                              🔒 {resConflict.guestName?.split(' ')[0] || 'Reserved'}
+                            </div>
+                          ) : (
+                            <div className={`text-[10px] sm:text-[11px] font-bold mt-1 px-1.5 py-0.5 rounded-md inline-block truncate max-w-full ${active ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-600'}`}>
+                              {room.floor ? `Fl.${room.floor}` : ''} {room.roomType ? `• ${room.roomType.replace('Standard ', '')}` : ''}
+                            </div>
+                          )}
                           {room.price24h > 0 && (
-                            <div className={`text-xs sm:text-sm font-black font-mono mt-1 ${active ? 'text-amber-300' : 'text-emerald-700'}`}>
+                            <div className={`text-xs sm:text-sm font-black font-mono mt-1 ${active && !resConflict ? 'text-amber-300' : 'text-emerald-700'}`}>
                               ₹{room.price24h}
                             </div>
                           )}
@@ -3235,6 +3473,25 @@ const CheckIn = () => {
                   )}
                 </div>
 
+                {selectedRoomConflict && (
+                  <div className="p-3 rounded-xl bg-rose-500/20 border border-rose-500/50 text-rose-200 text-xs font-bold space-y-1">
+                    <div className="font-black text-rose-100">
+                      🔒 Reservation Overlap Alert
+                    </div>
+                    <div className="text-[11px] leading-snug">
+                      This room is reserved (#{selectedRoomConflict.reservationNumber}) for{' '}
+                      <span className="font-black text-white">{selectedRoomConflict.guestName}</span> during these dates.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/checkin?reservationId=${selectedRoomConflict._id}`)}
+                      className="mt-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white text-rose-950 text-[10px] font-black cursor-pointer hover:bg-rose-100"
+                    >
+                      Load This Reservation →
+                    </button>
+                  </div>
+                )}
+
                 {stayInfo.isBackdated && (
                   <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-bold space-y-1">
                     <div className="flex items-center gap-1.5 font-black text-amber-200">
@@ -3284,7 +3541,7 @@ const CheckIn = () => {
                         {stayInfo.gstType === 'exclusive' ? 'Base Room Rate' : 'Agreed Total'}
                       </span>
                       {stayInfo.gstType === 'exclusive' && (
-                        <span className="text-[10px] text-blue-400 font-medium">+ 12% GST Extra</span>
+                        <span className="text-[10px] text-blue-400 font-medium">+ {stayInfo.gstRate ?? currentHostel?.gstRate ?? 12}% GST Extra</span>
                       )}
                     </div>
                     <div className="flex items-center gap-1">
@@ -3300,17 +3557,22 @@ const CheckIn = () => {
                   </div>
 
                   {/* Standard rate pill if room has pricing and total is different */}
-                  {selectedRoomDetails?.price24h > 0 && Number(stayInfo.totalAmount) !== selectedRoomDetails.price24h && (
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => handlePriceInput(selectedRoomDetails.price24h.toString())}
-                        className="text-[10px] font-bold text-blue-400 hover:text-blue-300 underline"
-                      >
-                        💡 Set standard tariff: ₹{selectedRoomDetails.price24h}
-                      </button>
-                    </div>
-                  )}
+                  {selectedRoomDetails?.price24h > 0 && !isGroupMode && (() => {
+                    const stdTariff = selectedRoomDetails.price24h * Math.max(1, Number(stayInfo.durationDays) || 1);
+                    const curCompare = stayInfo.gstType === 'exclusive' ? Number(stayInfo.basePrice) : Number(stayInfo.totalAmount);
+                    if (curCompare === stdTariff) return null;
+                    return (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => handlePriceInput(stdTariff.toString(), false)}
+                          className="text-[10px] font-bold text-blue-400 hover:text-blue-300 underline"
+                        >
+                          💡 Set standard tariff: ₹{stdTariff}
+                        </button>
+                      </div>
+                    );
+                  })()}
 
                   {/* RUNTIME GST TAX SLAB & BILLING MODE SELECTOR (Only shown if property has GST enabled in Properties settings) */}
                   {Boolean(currentHostel?.gstEnabled) && (
@@ -3569,6 +3831,7 @@ const CheckIn = () => {
                   totalAmount={Number(stayInfo.paidAmount) || 0}
                   splitBreakdown={stayInfo.splitBreakdown || { cash: '', upi: '', card: '' }}
                   onChangeSplit={(splits) => setStayInfo((p) => ({ ...p, splitBreakdown: splits }))}
+                  allowBankTransfer={Boolean(linkedReservation?.paymentMethod === 'Bank Transfer')}
                   allowWallet={Number(guests[0]?.ledgerBalance) > 0}
                   walletBalance={Number(guests[0]?.ledgerBalance) || 0}
                   allowKhata={true}
@@ -3711,7 +3974,13 @@ const CheckIn = () => {
                   </button>
                   {!isStep1Valid && (
                     <p className="text-[10px] text-gray-500 text-center mt-1.5 font-bold">
-                      {!stayInfo.room ? '👉 Please pick a room' : !stayInfo.totalAmount ? '👉 Please enter agreed price' : ''}
+                      {selectedRoomConflict
+                        ? `🔒 Reserved for ${selectedRoomConflict.guestName} (#${selectedRoomConflict.reservationNumber})`
+                        : !stayInfo.room
+                          ? '👉 Please pick a room'
+                          : !stayInfo.totalAmount
+                            ? '👉 Please enter agreed price'
+                            : ''}
                     </p>
                   )}
                 </div>

@@ -50,6 +50,7 @@ const ReceptionistDashboard = () => {
 
   const [stats, setStats] = useState(null);
   const [recentStays, setRecentStays] = useState([]);
+  const [activeReservations, setActiveReservations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [hostels, setHostels] = useState([]);
@@ -87,6 +88,7 @@ const ReceptionistDashboard = () => {
     if (cached && !showRefreshing) {
       setStats(cached.stats);
       setRecentStays(cached.stays);
+      setActiveReservations(cached.reservations || []);
       setLoading(false);
     } else if (!cached) {
       setLoading(true);
@@ -95,19 +97,22 @@ const ReceptionistDashboard = () => {
     try {
       const propQuery = globalProperty !== 'all' ? `?hostel=${globalProperty}` : '';
       const ampQuery = globalProperty !== 'all' ? `&hostel=${globalProperty}` : '';
-      const [statsRes, staysRes, hostelsRes] = await Promise.all([
+      const [statsRes, staysRes, hostelsRes, resvRes] = await Promise.all([
         axios.get(`${API}/api/reports/dashboard${propQuery}`),
         axios.get(`${API}/api/stays?status=Active${ampQuery}`),
-        axios.get(`${API}/api/hostels`).catch(() => ({ data: { data: [] } }))
+        axios.get(`${API}/api/hostels`).catch(() => ({ data: { data: [] } })),
+        axios.get(`${API}/api/reservations?status=Active${ampQuery}`).catch(() => ({ data: { data: [] } }))
       ]);
       const newStats = statsRes.data.data;
       const newStays = staysRes.data.data || [];
       const hostelList = hostelsRes.data?.data || [];
+      const newReservations = resvRes.data?.data || [];
       setHostels(hostelList);
-      apiCache.set(cacheKey, { stats: newStats, stays: newStays });
+      apiCache.set(cacheKey, { stats: newStats, stays: newStays, reservations: newReservations });
       apiCache.set(`stays_active_${globalProperty}`, newStays);
       setStats(newStats);
       setRecentStays(newStays);
+      setActiveReservations(newReservations);
     } catch (error) {
       console.error(error);
     } finally {
@@ -138,6 +143,18 @@ const ReceptionistDashboard = () => {
   const pendingDuesStays = useMemo(() => {
     return recentStays.filter(s => (Number(s.totalAmount || 0) - Number(s.paidAmount || 0)) > 0);
   }, [recentStays]);
+
+  const expectedArrivals = useMemo(() => {
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const tomorrowEnd = new Date(todayStart.getTime() + 36 * 3600000);
+    return (activeReservations || []).filter((rv) => {
+      if (!['Confirmed', 'Tentative'].includes(rv.status)) return false;
+      const inD = new Date(rv.checkInDate);
+      const outD = new Date(rv.checkOutDate);
+      return inD <= tomorrowEnd && outD > new Date();
+    });
+  }, [activeReservations]);
 
   // Filtered in-house stays based on search & tab
   const filteredStays = useMemo(() => {
@@ -512,6 +529,90 @@ const ReceptionistDashboard = () => {
           )}
         </Link>
       </div>
+
+      {/* ─── Expected Reservation Arrivals Strip ─── */}
+      {expectedArrivals.length > 0 && (
+        <div className="bg-indigo-50/70 rounded-2xl sm:rounded-3xl border border-indigo-200/80 shadow-2xs p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                <CalendarCheck size={16} />
+              </div>
+              <div>
+                <h2 className="text-sm sm:text-base font-black text-indigo-950 uppercase tracking-wide flex items-center gap-2">
+                  <span>{isHindi ? 'आज के आरक्षित आगमन' : 'Expected Arrivals'}</span>
+                  <span className="text-[11px] bg-indigo-600 text-white px-2 py-0.5 rounded-full font-black">
+                    {expectedArrivals.length}
+                  </span>
+                </h2>
+                <p className="text-[11px] text-indigo-700/90 font-semibold">
+                  {isHindi ? 'सीधे 1 क्लिक में Check-In शुरू करें' : 'Confirmed & tentative bookings arriving soon — click to pre-fill Check-In'}
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/reservations"
+              className="text-xs font-black text-indigo-700 hover:text-indigo-950 flex items-center gap-1 bg-white px-3 py-1.5 rounded-xl border border-indigo-200 shadow-2xs"
+            >
+              <span>{isHindi ? 'सभी बुकिंग देखें' : 'All Reservations'}</span>
+              <ChevronRight size={13} />
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+            {expectedArrivals.slice(0, 6).map((rv) => {
+              const roomLabel = Array.isArray(rv.rooms) && rv.rooms.length > 1
+                ? rv.rooms.map((r) => r?.roomNumber).filter(Boolean).join('+')
+                : (rv.room?.roomNumber || '—');
+              const due = Math.max(0, (Number(rv.totalAmount) || 0) - (Number(rv.advancePaid) || 0));
+              const isLateOrToday = isToday(new Date(rv.checkInDate)) || isPast(new Date(rv.checkInDate));
+              return (
+                <div
+                  key={rv._id}
+                  className="bg-white rounded-2xl p-3.5 border border-indigo-100 shadow-2xs flex items-center justify-between gap-3 hover:border-indigo-300 transition-colors"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="px-2 py-0.5 rounded-lg bg-indigo-950 text-white text-[11px] font-black font-mono">
+                        Rm {roomLabel}
+                      </span>
+                      <span className="text-xs font-black text-gray-950 truncate max-w-[140px]">
+                        {rv.guestName}
+                      </span>
+                      <span className={`text-[9px] font-black px-1.5 py-0.5 rounded uppercase ${
+                        rv.status === 'Tentative'
+                          ? 'bg-amber-100 text-amber-800'
+                          : isLateOrToday
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-gray-100 text-gray-700'
+                      }`}>
+                        {rv.status === 'Tentative' ? 'Hold' : isLateOrToday ? 'Due Today' : format(new Date(rv.checkInDate), 'dd MMM')}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-gray-500 font-bold flex items-center gap-2 flex-wrap">
+                      <span>{rv.nights || 1}N</span>
+                      <span>•</span>
+                      <span>{format(new Date(rv.checkInDate), 'dd MMM, hh:mm a')}</span>
+                      {due > 0 ? (
+                        <span className="text-amber-700 font-black">• Bal ₹{due.toLocaleString('en-IN')}</span>
+                      ) : (
+                        <span className="text-emerald-700 font-black">• Paid</span>
+                      )}
+                    </div>
+                  </div>
+                  <Link
+                    to={`/checkin?reservationId=${rv._id}`}
+                    className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[11px] font-black uppercase tracking-wider shrink-0 transition-all active:scale-95 flex items-center gap-1"
+                  >
+                    <span>Check-In</span>
+                    <ChevronRight size={12} />
+                  </Link>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* ─── Active Operations: In-House Guests Section ─── */}
       <div className="bg-white rounded-2xl sm:rounded-3xl border border-gray-200/70 shadow-xs overflow-hidden">
