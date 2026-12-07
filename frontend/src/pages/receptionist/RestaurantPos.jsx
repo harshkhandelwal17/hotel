@@ -261,9 +261,9 @@ export default function RestaurantPos() {
   const fetchActiveStays = async (hostelId = activeHostelId) => {
     if (!hostelId) return;
     try {
-      const res = await axios.get(`${API}/api/stays?status=Active&hostel=${hostelId}`);
+      const res = await axios.get(`${API}/api/stays?hostel=${hostelId}`);
       if (res.data?.data) {
-        setActiveStays(res.data.data);
+        setActiveStays(res.data.data.filter(s => s.status !== 'Checked Out' && s.status !== 'Cancelled'));
       }
     } catch (_) {}
   };
@@ -306,11 +306,12 @@ export default function RestaurantPos() {
     return map;
   }, [openRunningOrders]);
 
-  // Today's Live Sales & POS Stats
+  // Today's Live Sales & POS Stats (IST)
   const todayStats = useMemo(() => {
-    const today = new Date().toISOString().slice(0, 10);
+    const toISTDate = (dt) => new Date(dt).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const today = toISTDate(new Date());
     const todayOrders = orders.filter(o => {
-      const d = o.createdAt ? new Date(o.createdAt).toISOString().slice(0, 10) : '';
+      const d = o.createdAt ? toISTDate(o.createdAt) : '';
       return d === today && o.paymentStatus !== 'Cancelled';
     });
 
@@ -2547,11 +2548,13 @@ export default function RestaurantPos() {
                           </td>
                           <td className="py-2.5 px-3">
                             <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              o.paymentStatus === 'Charged to Room'
-                                ? 'bg-indigo-100 text-indigo-700'
-                                : o.paymentStatus === 'Pending'
-                                  ? 'bg-amber-100 text-amber-800'
-                                  : 'bg-emerald-100 text-emerald-700'
+                              o.paymentStatus === 'Cancelled'
+                                ? 'bg-red-100 text-red-700'
+                                : o.paymentStatus === 'Charged to Room'
+                                  ? 'bg-indigo-100 text-indigo-700'
+                                  : o.paymentStatus === 'Pending'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-emerald-100 text-emerald-700'
                             }`}>
                               {o.paymentStatus} ({o.paymentMethod})
                             </span>
@@ -3081,11 +3084,11 @@ export default function RestaurantPos() {
             </div>
 
             <DynamicUpiQr
-              amount={grandTotal}
+              amount={pendingOrderPayload?.totalAmount ?? grandTotal}
               hostel={currentHostelDoc}
-              guestName={guestName || companyName || 'Restaurant Guest'}
-              roomNumber={effectiveTarget}
-              transactionNote={`POS Bill - ${effectiveTarget}`}
+              guestName={pendingOrderPayload?.guestName || guestName || companyName || 'Restaurant Guest'}
+              roomNumber={pendingOrderPayload?.tableOrRoom || effectiveTarget}
+              transactionNote={`POS Bill - ${pendingOrderPayload?.tableOrRoom || effectiveTarget}`}
             />
 
             <div className="flex items-center gap-2 pt-2">

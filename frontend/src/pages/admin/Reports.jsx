@@ -1171,7 +1171,11 @@ const Reports = () => {
               </div>
             </div>
             <p className="text-[10px] font-bold text-emerald-700 mt-2 truncate">
-              Mix: Rooms {stats.totalCollected > 0 ? Math.round((stats.totalCollected / (stats.totalCollected + restaurantStats.totalFoodSales || 1)) * 100) : 100}% • Food {stats.totalCollected > 0 ? Math.round((restaurantStats.totalFoodSales / (stats.totalCollected + restaurantStats.totalFoodSales || 1)) * 100) : 0}%
+              {(() => {
+                const directFood = (restaurantStats.foodCash || 0) + (restaurantStats.foodUpi || 0) + (restaurantStats.foodCard || 0);
+                const combined = (stats.totalCollected || 0) + directFood || 1;
+                return `Mix: Rooms ${Math.round(((stats.totalCollected || 0) / combined) * 100)}% • Food ${Math.round((directFood / combined) * 100)}%`;
+              })()}
             </p>
           </div>
         ) : (
@@ -2442,22 +2446,27 @@ const Reports = () => {
               </div>
 
               {/* Revenue Mix Progress Bar */}
-              {stats.totalCollected + restaurantStats.totalFoodSales > 0 && (
-                <div className="px-5 py-2.5 bg-orange-50/40 border-b border-orange-100 flex items-center justify-between gap-4 text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-gray-700">Business Revenue Mix:</span>
-                    <span className="inline-flex items-center gap-1 font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200">
-                      🏨 Rooms: {stats.totalCollected > 0 ? Math.round((stats.totalCollected / (stats.totalCollected + restaurantStats.totalFoodSales)) * 100) : 0}% (₹{stats.totalCollected.toLocaleString('en-IN')})
-                    </span>
-                    <span className="inline-flex items-center gap-1 font-bold text-orange-700 bg-orange-50 px-2 py-0.5 rounded border border-orange-200">
-                      🍽️ Food POS: {restaurantStats.totalFoodSales > 0 ? Math.round((restaurantStats.totalFoodSales / (stats.totalCollected + restaurantStats.totalFoodSales)) * 100) : 0}% (₹{restaurantStats.totalFoodSales.toLocaleString('en-IN')})
-                    </span>
+              {(() => {
+                const directFood = (restaurantStats.foodCash || 0) + (restaurantStats.foodUpi || 0) + (restaurantStats.foodCard || 0);
+                const combinedGross = (stats.totalCollected || 0) + directFood;
+                if (combinedGross <= 0) return null;
+                return (
+                  <div className="px-5 py-2.5 bg-orange-50/40 border-b border-orange-100 flex items-center justify-between gap-4 text-xs">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-gray-700">Business Revenue Mix:</span>
+                      <span className="inline-flex items-center gap-1 font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200">
+                        🏨 Rooms: {Math.round(((stats.totalCollected || 0) / combinedGross) * 100)}% (₹{(stats.totalCollected || 0).toLocaleString('en-IN')})
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-bold text-orange-700 bg-orange-50 px-2 py-0.5 rounded border border-orange-200">
+                        🍽️ Food POS (Direct): {Math.round((directFood / combinedGross) * 100)}% (₹{directFood.toLocaleString('en-IN')})
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-black text-gray-900">
+                      Combined Gross: ₹{combinedGross.toLocaleString('en-IN')}
+                    </div>
                   </div>
-                  <div className="text-[11px] font-black text-gray-900">
-                    Combined Gross: ₹{(stats.totalCollected + restaurantStats.totalFoodSales).toLocaleString('en-IN')}
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* Table */}
               <div className="overflow-x-auto">

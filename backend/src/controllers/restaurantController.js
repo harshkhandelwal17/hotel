@@ -314,7 +314,7 @@ exports.createOrder = async (req, res, next) => {
     });
 
     const computedSubtotal = normalizedItems.reduce((sum, it) => sum + it.total, 0);
-    const cleanDiscount = Math.max(0, Number(discount) || 0);
+    const cleanDiscount = Math.min(computedSubtotal, Math.max(0, Number(discount) || 0));
     const cleanTaxPercent = Math.max(0, Number(taxPercent) || 0);
     const taxableAmt = Math.max(0, computedSubtotal - cleanDiscount);
     const rawTax = cleanTaxPercent > 0
@@ -505,7 +505,7 @@ exports.settleOrder = async (req, res, next) => {
     const prevStay = order.stay;
     const prevTotalAmount = Number(order.totalAmount) || 0;
 
-    if (discount !== undefined) order.discount = Math.max(0, Number(discount) || 0);
+    if (discount !== undefined) order.discount = Math.min(order.subtotal || 0, Math.max(0, Number(discount) || 0));
     if (taxPercent !== undefined) order.taxPercent = Math.max(0, Number(taxPercent) || 0);
 
     const taxableAmount = Math.max(0, (order.subtotal || 0) - (order.discount || 0));
@@ -513,9 +513,20 @@ exports.settleOrder = async (req, res, next) => {
     order.taxAmount = rawTax;
     order.totalAmount = Math.round(taxableAmount + rawTax);
 
+    const effectiveGstin = (gstin || order.gstin || '').trim().toUpperCase();
     if (rawTax > 0) {
-      order.cgst = Math.round((rawTax / 2) * 100) / 100;
-      order.sgst = Math.round((rawTax - order.cgst) * 100) / 100;
+      const hotelDoc = await Hostel.findById(order.hostel).select('gstin');
+      const hotelState = (hotelDoc?.gstin || '').trim().slice(0, 2);
+      const guestState = effectiveGstin.slice(0, 2);
+      if (hotelState && guestState && hotelState !== guestState) {
+        order.igst = rawTax;
+        order.cgst = 0;
+        order.sgst = 0;
+      } else {
+        order.cgst = Math.round((rawTax / 2) * 100) / 100;
+        order.sgst = Math.round((rawTax - order.cgst) * 100) / 100;
+        order.igst = 0;
+      }
     } else {
       order.cgst = 0;
       order.sgst = 0;
@@ -572,14 +583,20 @@ exports.settleOrder = async (req, res, next) => {
       }
     }
 
-    // Sync to DailyRegister Food Cash if Cash
-    if (pStatus === 'Paid' && pMethod === 'Cash' && order.totalAmount > 0) {
-      try {
-        const istToday = getTodayIST();
-        let reg = await DailyRegister.findOne({ hostel: order.hostel, date: istToday });
-        if (reg) {
-          const alreadyLogged = reg.entries.some(e => e.bid === order.orderNumber);
-          if (!alreadyLogged) {
+    // Sync to DailyRegister Food Cash if Cash (and clean up stale Cash entry if mode/amount changed)
+    try {
+      const istToday = getTodayIST();
+      const reg = await DailyRegister.findOne({ hostel: order.hostel, date: istToday });
+      if (reg) {
+        const existingIdx = reg.entries.findIndex(e => e.bid === order.orderNumber && e.source === 'restaurant_pos');
+        if (pStatus === 'Paid' && pMethod === 'Cash' && order.totalAmount > 0) {
+          if (existingIdx !== -1) {
+            reg.entries[existingIdx].foodCashAmount = order.totalAmount;
+            reg.entries[existingIdx].roomNo = (order.tableOrRoom || 'CAFE').trim();
+            reg.entries[existingIdx].guestName = `${(order.guestName || 'Walk-in Guest').trim()} (Food)`;
+            reg.lastUpdatedBy = req.user.id;
+            await reg.save();
+          } else {
             const nextSrNo = reg.entries.length > 0
               ? Math.max(...reg.entries.map(e => e.srNo || 0)) + 1
               : 1;
@@ -602,10 +619,14 @@ exports.settleOrder = async (req, res, next) => {
             reg.lastUpdatedBy = req.user.id;
             await reg.save();
           }
+        } else if (existingIdx !== -1) {
+          reg.entries.splice(existingIdx, 1);
+          reg.lastUpdatedBy = req.user.id;
+          await reg.save();
         }
-      } catch (regErr) {
-        console.warn('[RestaurantOrder] DailyRegister Food Cash sync warning:', regErr.message);
       }
+    } catch (regErr) {
+      console.warn('[RestaurantOrder] DailyRegister Food Cash sync warning:', regErr.message);
     }
 
     res.status(200).json({
@@ -653,21 +674,21 @@ exports.addItemsToOrder = async (req, res, next) => {
       order.items = items.map(i => ({
         menuItem: i.menuItem || null,
         name: i.name,
-        price: Number(i.price) || 0,
+        price: Math.max(0, Number(i.price) || 0),
         quantity: Math.max(1, Number(i.quantity) || 1),
-        total: (Number(i.price) || 0) * Math.max(1, Number(i.quantity) || 1),
+        total: Math.round(Math.max(0, Number(i.price) || 0) * Math.max(1, Number(i.quantity) || 1) * 100) / 100,
         notes: (i.notes || '').trim()
       }));
     } else {
       for (const i of items) {
-        const price = Number(i.price) || 0;
+        const price = Math.max(0, Number(i.price) || 0);
         const quantity = Math.max(1, Number(i.quantity) || 1);
         order.items.push({
           menuItem: i.menuItem || null,
           name: i.name,
           price,
           quantity,
-          total: price * quantity,
+          total: Math.round(price * quantity * 100) / 100,
           notes: (i.notes || '').trim()
         });
       }
@@ -690,6 +711,11 @@ exports.addItemsToOrder = async (req, res, next) => {
     if (rawTax > 0) {
       order.cgst = Math.round((rawTax / 2) * 100) / 100;
       order.sgst = Math.round((rawTax - order.cgst) * 100) / 100;
+      order.igst = 0;
+    } else {
+      order.cgst = 0;
+      order.sgst = 0;
+      order.igst = 0;
     }
 
     order.kotPrintedAt = new Date();
@@ -730,9 +756,9 @@ exports.transferOrder = async (req, res, next) => {
       if (!mongoose.Types.ObjectId.isValid(stayId)) {
         return res.status(400).json({ success: false, message: 'Invalid Stay ID' });
       }
-      const validStay = await Stay.findOne({ _id: stayId, hostel: order.hostel }).select('_id');
+      const validStay = await Stay.findOne({ _id: stayId, hostel: order.hostel, status: { $nin: ['Checked Out', 'Cancelled'] } }).select('_id');
       if (!validStay) {
-        return res.status(404).json({ success: false, message: 'Target stay not found in this property' });
+        return res.status(404).json({ success: false, message: 'Active target stay not found in this property' });
       }
     }
 

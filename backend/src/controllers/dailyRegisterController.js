@@ -561,7 +561,10 @@ exports.syncFromSystem = async (req, res, next) => {
           hostel: targetHostel,
           paymentStatus: 'Paid',
           paymentMethod: 'Cash',
-          createdAt: { $gte: dayStart, $lte: dayEnd }
+          $or: [
+            { createdAt: { $gte: dayStart, $lte: dayEnd } },
+            { updatedAt: { $gte: dayStart, $lte: dayEnd } }
+          ]
         })
       : [];
 
