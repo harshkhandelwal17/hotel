@@ -37,8 +37,39 @@ const TEACH_INTENTS = [
   { intent: 'QUERY_VACANT', label: 'Vacant Rooms' },
   { intent: 'QUERY_COLLECTION', label: 'Collection' },
   { intent: 'QUERY_DUES', label: 'Pending Dues' },
-  { intent: 'QUERY_ARRIVALS', label: 'Arrivals' }
+  { intent: 'QUERY_ARRIVALS', label: 'Arrivals' },
+  { intent: 'NAV_RESERVATIONS', label: 'Reservations' },
+  { intent: 'NAV_POS', label: 'Restaurant POS' },
+  { intent: 'NAV_ROOMS', label: 'Rooms' },
+  { intent: 'NAV_REGISTER', label: 'Daily Register' }
 ];
+
+function mergePhraseIntoLocalBrain(prevBrain, phrase, intent) {
+  const cleanPhrase = String(phrase || '').trim().toLowerCase().slice(0, 140);
+  const base = prevBrain || { phrases: [], tokenWeights: {}, intentCounts: {}, totalCommands: 0 };
+  const phrases = [...(base.phrases || [])];
+  const idx = phrases.findIndex((p) => p.phrase === cleanPhrase);
+  if (idx !== -1) {
+    phrases[idx] = { ...phrases[idx], intent, hits: (phrases[idx].hits || 1) + 3 };
+  } else {
+    phrases.push({ phrase: cleanPhrase, intent, hits: 3 });
+  }
+  const tokenWeights = { ...(base.tokenWeights || {}) };
+  const tokens = cleanPhrase
+    .replace(/\b\d+\b/g, ' ')
+    .replace(/[^a-z\u0900-\u097F\s]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 2);
+  for (const tok of tokens) {
+    tokenWeights[tok] = { ...(tokenWeights[tok] || {}), [intent]: ((tokenWeights[tok]?.[intent] || 0) + 3) };
+  }
+  return {
+    ...base,
+    phrases: phrases.slice(-200),
+    tokenWeights,
+    totalCommands: (base.totalCommands || 0) + 1
+  };
+}
 
 function pickBestVoice(lang) {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
@@ -155,19 +186,41 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
   const pendingActionRef = useRef(null);
   pendingActionRef.current = pendingAction;
 
-  // Load hotel's self-learned brain when drawer opens or property changes
+  // Load hotel's self-learned brain from localStorage (0ms) + MongoDB when drawer opens
   useEffect(() => {
     if (!isOpen || !user || user.role === 'superadmin' || user.role === 'sales') return;
     const cacheKey = `voice_brain_${globalProperty}`;
-    const cached = apiCache.get(cacheKey);
-    if (cached) setVoiceBrain(cached);
+    const lsKey = `hotel_voice_brain_${globalProperty}`;
+    let localSaved = apiCache.get(cacheKey);
+    if (!localSaved) {
+      try {
+        const raw = localStorage.getItem(lsKey);
+        if (raw) localSaved = JSON.parse(raw);
+      } catch (_) {}
+    }
+    if (localSaved) setVoiceBrain(localSaved);
+
     const propQ = globalProperty && globalProperty !== 'all' ? `?hostel=${globalProperty}` : '';
     axios
       .get(`${API}/api/voice-agent/brain${propQ}`)
       .then((res) => {
         if (res.data?.data) {
-          apiCache.set(cacheKey, res.data.data);
-          setVoiceBrain(res.data.data);
+          const serverBrain = res.data.data;
+          // Merge localStorage phrases in case offline/local teaches exist
+          const mergedPhrases = [...(serverBrain.phrases || [])];
+          for (const lp of localSaved?.phrases || []) {
+            if (!mergedPhrases.some((p) => p.phrase === lp.phrase)) {
+              mergedPhrases.push(lp);
+            }
+          }
+          const merged = {
+            ...serverBrain,
+            phrases: mergedPhrases.slice(-200),
+            tokenWeights: { ...(localSaved?.tokenWeights || {}), ...(serverBrain.tokenWeights || {}) }
+          };
+          apiCache.set(cacheKey, merged);
+          try { localStorage.setItem(lsKey, JSON.stringify(merged)); } catch (_) {}
+          setVoiceBrain(merged);
         }
       })
       .catch(() => {});
@@ -375,7 +428,21 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           return;
         }
 
-        // 2. NAVIGATION
+        // 2. NAVIGATION (including taught shortcuts)
+        const NAV_MAP = {
+          NAV_RESERVATIONS: { path: '/reservations', label: 'Reservations' },
+          NAV_POS: { path: '/restaurant', label: 'Restaurant POS' },
+          NAV_ROOMS: { path: '/rooms', label: 'Rooms View' },
+          NAV_REGISTER: { path: '/register', label: 'Daily Register' }
+        };
+        if (NAV_MAP[parsed.intent]) {
+          const target = NAV_MAP[parsed.intent];
+          navigate(target.path);
+          const msg = `${target.label} khol diya hai.`;
+          pushMsg('agent', msg);
+          speakReply(`${target.label} खोल दिया गया है।`, `Opened ${target.label}.`, voiceLang, voiceSpeakEnabled);
+          return;
+        }
         if (parsed.intent === 'NAVIGATE' && parsed.entities?.path) {
           navigate(parsed.entities.path);
           const msg = `${parsed.entities.label} khol diya hai.`;
@@ -825,23 +892,30 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
   );
 
   const handleTeachIntent = async (phrase, intent, label) => {
-    try {
-      const body = {
+    // 1. Instantly learn locally (0ms, works even if backend is offline/redeploying)
+    const nextBrain = mergePhraseIntoLocalBrain(voiceBrain, phrase, intent);
+    const cacheKey = `voice_brain_${globalProperty}`;
+    const lsKey = `hotel_voice_brain_${globalProperty}`;
+    apiCache.set(cacheKey, nextBrain);
+    try { localStorage.setItem(lsKey, JSON.stringify(nextBrain)); } catch (_) {}
+    setVoiceBrain(nextBrain);
+
+    toast({ message: `🧠 Agent ne "${phrase}" → ${label} seekh liya!`, type: 'success' });
+    pushMsg('agent', `🧠 Seekh liya! Ab "${phrase}" → ${label} chala raha hoon...`);
+
+    // 2. Sync to MongoDB in background (non-blocking)
+    const backendIntent = intent.startsWith('NAV_') ? 'NAVIGATE' : intent;
+    axios
+      .post(`${API}/api/voice-agent/learn`, {
         phrase,
-        intent,
+        intent: backendIntent,
         isCorrection: true,
         hostel: globalProperty && globalProperty !== 'all' ? globalProperty : undefined
-      };
-      const res = await axios.post(`${API}/api/voice-agent/learn`, body);
-      const updatedBrain = res.data?.data || voiceBrain;
-      if (res.data?.data) {
-        apiCache.set(`voice_brain_${globalProperty}`, res.data.data);
-        setVoiceBrain(res.data.data);
-      }
-      toast({ message: `🧠 Agent ne "${phrase}" → ${label} seekh liya!`, type: 'success' });
-      pushMsg('agent', `🧠 Seekh liya! Ab "${phrase}" → ${label} execute kar raha hoon...`);
-      await handleCommand(phrase, false, updatedBrain);
-    } catch (_) {}
+      })
+      .catch(() => {});
+
+    // 3. Execute immediately using the newly learned brain!
+    await handleCommand(phrase, false, nextBrain);
   };
 
   const stopListening = useCallback(() => {

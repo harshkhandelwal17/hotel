@@ -75,11 +75,11 @@ export function normalizeSpokenText(raw) {
   for (const [hi, num] of HINDI_NUMBERS) {
     s = s.replace(new RegExp(`(^|\\s)${hi}(?=\\s|$|[,.।!?])`, 'g'), `$1${num}`);
   }
-  // Normalize common Hindi / Devanagari / Hinglish hotel phrases
+  // Normalize common Hindi / Devanagari / Hinglish hotel phrases + real Google Hindi STT phonetic variants
   s = s
-    .replace(/चेक\s*आउट|चेकआउट|check[\s-]*out/gi, 'checkout')
-    .replace(/चेक\s*इन|चेकइन|check[\s-]*in/gi, 'checkin')
-    .replace(/रूम|कमरा|कमरे|\bkamra\b|\bkamre\b/gi, 'room')
+    .replace(/चेक\s*आउट|चेकआउट|चेकाउट|check[\s-]*out/gi, 'checkout')
+    .replace(/चेक\s*इन|चेकइन|चेकिंग|चेकीन|चेकन|check[\s-]*in|\bchecking\b/gi, 'checkin')
+    .replace(/रूम|रुम|कमरा|कमरे|\bkamra\b|\bkamre\b/gi, 'room')
     .replace(/रुपये|रुपए|रुपया|\brupaye\b|\brupaya\b|\brupees?\b|rs\.?|₹/gi, 'rupees')
     .replace(/नकद|नगद|कैश|\bnakad\b/gi, 'cash')
     .replace(/यूपीआई|फोनपे|फोन\s*पे|गूगल\s*पे|पेटीएम|phonepe|gpay|google\s*pay|paytm|online|ऑनलाइन/gi, 'upi')
