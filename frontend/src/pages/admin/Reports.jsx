@@ -2410,7 +2410,7 @@ const Reports = () => {
                     </span>
                     <h3 className="text-sm sm:text-base font-black text-gray-950">Restaurant & Food POS Sales Ledger</h3>
                     <span className="px-2 py-0.5 text-[10px] font-black uppercase tracking-wider bg-orange-100 text-orange-800 rounded-md border border-orange-300">
-                      Petpooja Speed POS
+                       Speed POS
                     </span>
                   </div>
                   <p className="text-xs text-gray-500 font-medium mt-1">
@@ -2517,16 +2517,16 @@ const Reports = () => {
                             <td className="px-5 py-3.5">
                               <div className="flex items-center gap-1.5">
                                 <span className={`px-2 py-0.5 text-[10px] font-black uppercase rounded-md border ${
-                                  order.orderType === 'DineIn' ? 'bg-amber-50 text-amber-900 border-amber-200' :
-                                  order.orderType === 'RoomService' ? 'bg-indigo-50 text-indigo-900 border-indigo-200' :
+                                  (order.orderType === 'Dine-In' || order.orderType === 'DineIn') ? 'bg-amber-50 text-amber-900 border-amber-200' :
+                                  (order.orderType === 'Room Service' || order.orderType === 'RoomService') ? 'bg-indigo-50 text-indigo-900 border-indigo-200' :
                                   'bg-emerald-50 text-emerald-900 border-emerald-200'
                                 }`}>
-                                  {order.orderType === 'DineIn' ? `Table ${order.tableNumber || '-'}` :
-                                   order.orderType === 'RoomService' ? `Room ${order.roomNumber || order.stay?.room?.roomNumber || '-'}` :
+                                  {(order.orderType === 'Dine-In' || order.orderType === 'DineIn') ? (order.tableOrRoom || `Table ${order.tableNumber || '-'}`) :
+                                   (order.orderType === 'Room Service' || order.orderType === 'RoomService') ? (order.tableOrRoom || `Room ${order.roomNumber || order.stay?.room?.roomNumber || '-'}`) :
                                    order.orderType || 'Takeaway'}
                                 </span>
                               </div>
-                              {order.orderType === 'RoomService' && (
+                              {(order.orderType === 'Room Service' || order.orderType === 'RoomService') && (
                                 <span className="text-[10px] text-indigo-700 font-bold block mt-0.5">
                                   Room Service
                                 </span>
@@ -2535,9 +2535,9 @@ const Reports = () => {
 
                             {/* Guest Details */}
                             <td className="px-5 py-3.5">
-                              <p className="font-bold text-gray-900 text-xs">{order.customerName || order.guestName || 'Walk-in Guest'}</p>
-                              {order.customerPhone && (
-                                <p className="text-[11px] text-gray-400 font-mono">{order.customerPhone}</p>
+                              <p className="font-bold text-gray-900 text-xs">{order.guestName || order.customerName || 'Walk-in Guest'}</p>
+                              {(order.guestPhone || order.customerPhone) && (
+                                <p className="text-[11px] text-gray-400 font-mono">{order.guestPhone || order.customerPhone}</p>
                               )}
                             </td>
 
