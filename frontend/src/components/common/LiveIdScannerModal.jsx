@@ -194,7 +194,7 @@ const LiveIdScannerModal = ({ isOpen, side = 'front', onClose, onCaptured }) => 
                 Live Smart ID Scanner ({side === 'back' ? 'Back / QR' : 'Front ID'})
               </h3>
               <p className="text-[10px] text-gray-400 font-semibold">
-                Auto-scans Aadhaar QR instantly or click Capture for local text OCR
+                Auto-scans Aadhaar QR instantly or click Capture to attach ID photo
               </p>
             </div>
           </div>

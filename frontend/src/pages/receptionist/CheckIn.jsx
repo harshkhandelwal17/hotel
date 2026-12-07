@@ -43,7 +43,6 @@ import { format, isPast } from 'date-fns';
 import { useToast } from '../../components/ui/Toast';
 import { compressImage } from '../../utils/imageCompression';
 import { scanAadhaarQrFromImage, validateAadhaarNumber } from '../../utils/aadhaarQrHelper';
-import { scanIdCardLocally } from '../../utils/localIdOcr';
 import { autoEnhanceIdDocument, loadImage, canvasToFile, rotateCanvas } from '../../utils/documentEnhancer';
 import DocumentCropModal from '../../components/common/DocumentCropModal';
 import LiveIdScannerModal from '../../components/common/LiveIdScannerModal';
@@ -1181,48 +1180,35 @@ const CheckIn = () => {
   };
 
   /**
-   * Shared in-house OCR helper (100% browser-side Tesseract.js + Indian ID parser).
-   * Runs locally with zero 3rd-party AI APIs; optionally uses /api/ocr/scan-id only if enabled & local missed.
+   * Optional AI Vision OCR helper (only runs when Super Admin has enabled AI Scanner for this property).
+   * Verified Aadhaar QR (100% exact) always runs locally first.
    */
-  const runInHouseOcrScan = async (index, side, localSource, cloudImageUrl) => {
+  const runInHouseOcrScan = async (index, side, _localSource, cloudImageUrl) => {
+    if (!aiOcrEnabled || !cloudImageUrl) return [];
     setScanningOcr({ index, side });
     try {
       const currentGuest = guestsRef.current[index] || {};
-      const localRes = await scanIdCardLocally(localSource || cloudImageUrl, side, currentGuest.idProofType);
-      if (localRes?.success && localRes?.data) {
-        const filled = applyAiOcrDataToGuest(index, side, localRes.data);
-        if (filled.length > 0) {
-          toast({
-            message: `🔍 Smart Local Scan Auto-Filled: ${filled.join(' | ')}`,
-            type: 'success'
-          });
-          return filled;
-        }
-      }
-
-      if (aiOcrEnabled && cloudImageUrl) {
-        const ocrRes = await axios.post(`${API}/api/ocr/scan-id`, {
-          imageUrl: cloudImageUrl,
-          side,
-          hostelId,
-          idProofType: currentGuest.idProofType || 'Aadhaar'
+      const ocrRes = await axios.post(`${API}/api/ocr/scan-id`, {
+        imageUrl: cloudImageUrl,
+        side,
+        hostelId,
+        idProofType: currentGuest.idProofType || 'Aadhaar'
+      });
+      if (ocrRes.data?.success && ocrRes.data?.data) {
+        const filled = applyAiOcrDataToGuest(index, side, ocrRes.data.data);
+        toast({
+          message: filled.length > 0
+            ? `✨ AI Auto-Filled: ${filled.join(' | ')}`
+            : `✨ ${side === 'front' ? 'Front' : 'Back'} ID scanned!`,
+          type: 'success'
         });
-        if (ocrRes.data?.success && ocrRes.data?.data) {
-          const filled = applyAiOcrDataToGuest(index, side, ocrRes.data.data);
-          toast({
-            message: filled.length > 0
-              ? `✨ Smart Scan Auto-Filled: ${filled.join(' | ')}`
-              : `✨ ${side === 'front' ? 'Front' : 'Back'} ID scanned!`,
-            type: 'success'
-          });
-          return filled;
-        }
+        return filled;
       }
       return [];
     } catch (ocrErr) {
       const isAiDisabled = ocrErr?.response?.data?.code === 'AI_OCR_DISABLED';
       if (!isAiDisabled) {
-        console.warn('[CheckIn] Local/OCR notice:', ocrErr?.response?.data?.message || ocrErr?.message);
+        console.warn('[CheckIn] AI OCR notice:', ocrErr?.response?.data?.message || ocrErr?.message);
       }
       return [];
     } finally {
