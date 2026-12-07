@@ -577,6 +577,14 @@ export default function RestaurantPos() {
     setCart([]);
     setDiscountAmount('');
     setOrderNotes('');
+    setCashTendered('');
+    if (orderType !== 'Room Service' || !selectedStayId) {
+      setGuestName('');
+      setGuestPhone('');
+    }
+    if (orderType === 'Quick Counter') {
+      setCustomTableOrRoom('');
+    }
     setIsB2B(false);
     setCompanyName('');
     setGstin('');
@@ -636,7 +644,7 @@ export default function RestaurantPos() {
         orderType,
         tableOrRoom: effectiveTarget,
         stayId: selectedStayId || null,
-        guestName: guestName.trim() || (selectedStayId ? 'In-House Guest' : 'Dine-In Guest'),
+        guestName: guestName.trim() || (selectedStayId ? 'In-House Guest' : orderType === 'Quick Counter' ? 'Walk-in Guest' : 'Dine-In Guest'),
         guestPhone: guestPhone.trim(),
         items: cart.map(i => ({
           menuItem: i._id,
@@ -736,7 +744,7 @@ export default function RestaurantPos() {
         : ('EST-' + Math.floor(1000 + Math.random() * 9000)),
       orderType,
       tableOrRoom: effectiveTarget,
-      guestName: guestName.trim() || (selectedStayId ? 'In-House Guest' : 'Dine-In Guest'),
+      guestName: guestName.trim() || (selectedStayId ? 'In-House Guest' : orderType === 'Quick Counter' ? 'Walk-in Guest' : 'Dine-In Guest'),
       guestPhone: guestPhone.trim(),
       items: cart.map(i => ({ name: i.name, price: i.price, quantity: i.quantity, total: i.price * i.quantity, notes: i.notes })),
       subtotal: cartSubtotal,
@@ -894,8 +902,13 @@ export default function RestaurantPos() {
           paymentMethod: 'UPI',
           discount,
           taxPercent,
+          stayId: selectedStayId || null,
           guestName: pendingOrderPayload.guestName,
-          guestPhone: pendingOrderPayload.guestPhone
+          guestPhone: pendingOrderPayload.guestPhone,
+          isB2B,
+          companyName,
+          gstin,
+          billingAddress
         });
         orderDoc = res.data?.data;
       } else {
@@ -1772,14 +1785,25 @@ export default function RestaurantPos() {
                         key={t.key}
                         type="button"
                         onClick={() => {
+                          const wasRoomService = orderType === 'Room Service';
                           setOrderType(t.key);
                           if (t.key === 'Dine-In') {
                             setCustomTableOrRoom(selectedTable);
+                            if (wasRoomService) {
+                              setSelectedStayId('');
+                              setGuestName('');
+                              setGuestPhone('');
+                            }
                             if (paymentMethod === 'Room Folio') setPaymentMethod('Cash');
                           } else if (t.key === 'Room Service') {
                             if (selectedStayId) handleSelectRoom(selectedStayId);
                           } else {
                             setSelectedStayId('');
+                            setCustomTableOrRoom('');
+                            if (wasRoomService) {
+                              setGuestName('');
+                              setGuestPhone('');
+                            }
                             if (paymentMethod === 'Room Folio') setPaymentMethod('Cash');
                           }
                         }}
@@ -1823,6 +1847,22 @@ export default function RestaurantPos() {
                           );
                         })}
                       </div>
+                      <div className="grid grid-cols-2 gap-1.5 pt-1">
+                        <input
+                          type="text"
+                          value={guestName}
+                          onChange={(e) => setGuestName(e.target.value)}
+                          placeholder={isHindi ? 'ग्राहक का नाम (Optional)' : 'Customer Name (Optional)'}
+                          className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden focus:border-slate-400"
+                        />
+                        <input
+                          type="text"
+                          value={guestPhone}
+                          onChange={(e) => setGuestPhone(e.target.value)}
+                          placeholder={isHindi ? 'मोबाइल (Optional)' : 'Mobile (Optional)'}
+                          className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden focus:border-slate-400 font-mono"
+                        />
+                      </div>
                     </div>
                   )}
 
@@ -1847,20 +1887,29 @@ export default function RestaurantPos() {
                   )}
 
                   {orderType === 'Quick Counter' && (
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1.5">
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={guestName}
+                          onChange={(e) => setGuestName(e.target.value)}
+                          placeholder={isHindi ? 'ग्राहक का नाम (Optional)' : 'Customer Name'}
+                          className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden focus:border-slate-400"
+                        />
+                        <input
+                          type="text"
+                          value={guestPhone}
+                          onChange={(e) => setGuestPhone(e.target.value)}
+                          placeholder={isHindi ? 'मोबाइल (Optional)' : 'Mobile (Optional)'}
+                          className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden focus:border-slate-400 font-mono"
+                        />
+                      </div>
                       <input
                         type="text"
                         value={customTableOrRoom}
                         onChange={(e) => setCustomTableOrRoom(e.target.value)}
-                        placeholder={isHindi ? "टोकन / नाम (e.g. T-10)" : "Token / Tag (e.g. T-10)"}
-                        className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden"
-                      />
-                      <input
-                        type="text"
-                        value={guestPhone}
-                        onChange={(e) => setGuestPhone(e.target.value)}
-                        placeholder={isHindi ? "ग्राहक मोबाइल (Optional)" : "Mobile (Optional)"}
-                        className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden font-mono"
+                        placeholder={isHindi ? 'टोकन / टेकअवे टैग (e.g. T-10, Takeaway)' : 'Token / Tag (e.g. T-10, Takeaway)'}
+                        className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden focus:border-slate-400"
                       />
                     </div>
                   )}
