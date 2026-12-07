@@ -170,8 +170,8 @@ exports.createMenuItem = async (req, res, next) => {
 // @access  Private
 exports.bulkCreateMenuItems = async (req, res, next) => {
   try {
-    const hostelId = await resolveHostelId(req.user, req.body.hostel || req.query.hostel);
-    await authorizeRestaurantAccess(hostelId, req.user, false);
+    const hostelId = await resolveHostelId(req.body.hostel || req.query.hostel, req.user);
+    await authorizeRestaurantAccess(hostelId, req.user, true);
 
     const items = Array.isArray(req.body.items) ? req.body.items : [];
     if (items.length === 0) {

@@ -753,8 +753,21 @@ exports.salesImpersonate = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Target property or user not found' });
     }
 
+    if (targetUser && ['superadmin', 'sales'].includes(targetUser.role)) {
+      return res.status(403).json({ success: false, message: 'Cannot impersonate superadmin or sales accounts' });
+    }
+
     if (hostel && !canManageHostel(req.user, hostel)) {
       return res.status(403).json({ success: false, message: 'Not authorized to access this property or user account' });
+    }
+
+    if (hostel && targetUser && req.user.role !== 'superadmin') {
+      const belongsToHostel =
+        hostel.owner?.toString() === targetUser._id.toString() ||
+        targetUser.hostel?.toString() === hostel._id.toString();
+      if (!belongsToHostel) {
+        return res.status(403).json({ success: false, message: 'Target user does not belong to this property' });
+      }
     }
 
     if (!hostel && targetUser && req.user.role !== 'superadmin') {
