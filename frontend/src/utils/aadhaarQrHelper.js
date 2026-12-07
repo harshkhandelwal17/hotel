@@ -1,5 +1,7 @@
 import jsQR from 'jsqr';
 import * as pako from 'pako';
+import readerWasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url';
+import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 import {
   QRCodeReader,
   DecodeHintType,
@@ -8,6 +10,13 @@ import {
   HybridBinarizer,
   GlobalHistogramBinarizer
 } from '@zxing/library';
+
+// Configure zxing-wasm to load its .wasm binary strictly from our local Vite bundle (zero external CDN)
+prepareZXingModule({
+  overrides: {
+    locateFile: (path, prefix) => (path.endsWith('.wasm') ? readerWasmUrl : prefix + path)
+  }
+});
 
 // ============================================================================
 // VERHOEFF CHECKSUM ALGORITHM FOR AADHAAR VALIDATION
@@ -154,9 +163,17 @@ export function parseAadhaarQrData(rawData, binaryData = null) {
   if (text.includes('PrintLetterBarcodeData') || text.includes('<QPDB') || text.startsWith('<?xml') || text.startsWith('<PrintLetterBarcodeData')) {
     try {
       const getAttr = (name) => {
-        const regex = new RegExp(`\\b${name}="([^"]*)"`, 'i');
+        const regex = new RegExp(`\\b${name}=["']([^"']*)["']`, 'i');
         const match = text.match(regex);
-        return match ? match[1].trim() : '';
+        return match
+          ? match[1]
+              .replace(/&amp;/gi, '&')
+              .replace(/&quot;/gi, '"')
+              .replace(/&apos;|&#39;/gi, "'")
+              .replace(/&lt;/gi, '<')
+              .replace(/&gt;/gi, '>')
+              .trim()
+          : '';
       };
 
       const uid = getAttr('uid') || getAttr('u');
@@ -264,13 +281,18 @@ export function parseAadhaarQrData(rawData, binaryData = null) {
       let currentField = [];
       let photoBytes = null;
 
-      // Read up to 18 0xFF-delimited text fields (supports both legacy 16-field and V2-V5 17-field headers)
+      // Read 0xFF-delimited text fields (16 for Legacy Secure QR, 17 for V2-V5 headers)
+      let expectedFieldCount = 17;
       for (let i = 0; i < decompressed.length; i++) {
         const byte = decompressed[i];
         if (byte === 255) {
+          if (fields.length === 0) {
+            const firstPrefix = new TextDecoder('iso-8859-1').decode(new Uint8Array(currentField)).trim();
+            expectedFieldCount = /^V\d/i.test(firstPrefix) ? 17 : 16;
+          }
           fields.push(new Uint8Array(currentField));
           currentField = [];
-          if (fields.length >= 17) {
+          if (fields.length >= expectedFieldCount) {
             const remaining = decompressed.subarray(i + 1);
             if (remaining.length > 256) {
               photoBytes = remaining.subarray(0, remaining.length - 256);
@@ -545,6 +567,76 @@ function decodeJsQR(canvas, enhanceContrast = false) {
 }
 
 /**
+ * C++ ZXing-WASM QR decoder (superior handling of Version 25-40 UIDAI Secure QRs, perspective tilt, and compressed WhatsApp images)
+ */
+async function decodeZxingWasm(canvas, tryHard = true) {
+  try {
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+    const results = await readBarcodes(imageData, {
+      formats: ['QRCode'],
+      tryHarder: true,
+      tryRotate: true,
+      tryInvert: tryHard,
+      tryDownscale: true,
+      binarizer: 'LocalAverage',
+      maxNumberOfSymbols: 3
+    });
+
+    if (Array.isArray(results)) {
+      for (const r of results) {
+        if (r && (r.text || (r.bytes && r.bytes.length > 0))) {
+          return {
+            text: r.text || '',
+            rawBytes: r.bytes && r.bytes.length > 0 ? new Uint8Array(r.bytes) : null
+          };
+        }
+      }
+    }
+
+    if (tryHard) {
+      const retryResults = await readBarcodes(imageData, {
+        formats: ['QRCode'],
+        tryHarder: true,
+        tryRotate: true,
+        tryInvert: true,
+        tryDownscale: true,
+        tryDenoise: true,
+        binarizer: 'GlobalHistogram',
+        maxNumberOfSymbols: 3
+      });
+      if (Array.isArray(retryResults)) {
+        for (const r of retryResults) {
+          if (r && (r.text || (r.bytes && r.bytes.length > 0))) {
+            return {
+              text: r.text || '',
+              rawBytes: r.bytes && r.bytes.length > 0 ? new Uint8Array(r.bytes) : null
+            };
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[AadhaarQR] zxing-wasm decode notice:', err?.message);
+  }
+  return null;
+}
+
+/**
+ * Shared fast canvas QR decoder for both Live Camera frames and cropped image passes
+ */
+export async function decodeQrFromCanvasFast(canvas, tryHard = false) {
+  if (!canvas || !canvas.width || !canvas.height) return null;
+  const nativeHit = await tryNativeBarcodeDetector(canvas);
+  if (nativeHit) return nativeHit;
+  const wasmHit = await decodeZxingWasm(canvas, tryHard);
+  if (wasmHit) return wasmHit;
+  return decodeZxing(canvas, false) || decodeJsQR(canvas, false);
+}
+
+/**
  * Try hardware-accelerated Native Browser BarcodeDetector if supported (Chrome/macOS/Android/Edge)
  */
 async function tryNativeBarcodeDetector(sourceElement) {
@@ -553,7 +645,7 @@ async function tryNativeBarcodeDetector(sourceElement) {
     const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
     const barcodes = await Promise.race([
       detector.detect(sourceElement),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('BarcodeDetector timeout')), 450))
+      new Promise((_, reject) => setTimeout(() => reject(new Error('BarcodeDetector timeout')), 1500))
     ]);
     if (Array.isArray(barcodes) && barcodes.length > 0) {
       for (const b of barcodes) {
@@ -707,10 +799,11 @@ export async function scanAadhaarQrFromImage(imageSource, options = {}) {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
     if (!rawQr && ctx) {
-      // Optimal max dimension for QR module recognition (prevents memory bloat & sluggish CPU)
-      const MAX_SIDE = 1800;
+      // Optimal canvas bounds for dense Version 25-40 Aadhaar QR modules
+      const MAX_SIDE = 1900;
+      const MIN_CROP_TARGET = 920;
 
-      const drawRegion = (region, scale = 1, angleDeg = 0) => {
+      const drawRegion = (region, scale = 1, angleDeg = 0, upscaleSmall = false) => {
         const sx = Math.round(region.x * originalW);
         const sy = Math.round(region.y * originalH);
         const sw = Math.max(1, Math.round(region.w * originalW));
@@ -718,7 +811,11 @@ export async function scanAadhaarQrFromImage(imageSource, options = {}) {
         let dw = Math.round(sw * scale);
         let dh = Math.round(sh * scale);
         const longest = Math.max(dw, dh);
-        if (longest > MAX_SIDE) {
+        if (upscaleSmall && longest < MIN_CROP_TARGET) {
+          const upFactor = Math.min(3.2, MIN_CROP_TARGET / Math.max(1, longest));
+          dw = Math.round(dw * upFactor);
+          dh = Math.round(dh * upFactor);
+        } else if (longest > MAX_SIDE) {
           const f = MAX_SIDE / longest;
           dw = Math.round(dw * f);
           dh = Math.round(dh * f);
@@ -745,81 +842,74 @@ export async function scanAadhaarQrFromImage(imageSource, options = {}) {
       const FULL = { x: 0, y: 0, w: 1, h: 1 };
       const isPortrait = originalH > originalW * 1.1;
 
-      // Front side: Aadhaar never has a dense QR on the front. Exit in ~20ms.
-      if (side === 'front') {
-        if (drawRegion(FULL, 1, 0)) {
-          rawQr = (await tryNativeBarcodeDetector(canvas)) || decodeZxing(canvas, false);
-        }
-      } else {
-        // Back side: Aadhaar official secure QR is situated on:
-        // - Landscape: Right 60% of card or center
-        // - Portrait: Bottom 60% of card or center
-        const regions = isPortrait
-          ? [
-              FULL,
-              { x: 0.08, y: 0.38, w: 0.84, h: 0.60 }, // Bottom half (portrait Aadhaar QR)
-              { x: 0.12, y: 0.15, w: 0.76, h: 0.70 }  // Center
-            ]
-          : [
-              FULL,
-              { x: 0.35, y: 0.08, w: 0.63, h: 0.85 }, // Right half (landscape Aadhaar QR)
-              { x: 0.15, y: 0.15, w: 0.75, h: 0.75 }  // Center
-            ];
+      // IMPORTANT: Real Indian cut-out/laminated Aadhaar cards VERY OFTEN have the QR on the FRONT right/bottom,
+      // and PVC/new cards have tiny dense QRs in a corner! Scan corner quadrants upscaled on BOTH sides.
+      const regions = isPortrait
+        ? [
+            FULL,
+            { x: 0.05, y: 0.40, w: 0.90, h: 0.58 }, // Bottom half (portrait Aadhaar back/cut-out)
+            { x: 0.35, y: 0.45, w: 0.65, h: 0.55 }, // Bottom-right corner
+            { x: 0.00, y: 0.45, w: 0.65, h: 0.55 }, // Bottom-left corner (rotated portrait)
+            { x: 0.35, y: 0.00, w: 0.65, h: 0.55 }, // Top-right corner
+            { x: 0.12, y: 0.15, w: 0.76, h: 0.70 }  // Center
+          ]
+        : [
+            FULL,
+            { x: 0.42, y: 0.25, w: 0.58, h: 0.75 }, // Bottom-right / Right-lower (most Aadhaar QRs)
+            { x: 0.38, y: 0.00, w: 0.62, h: 0.92 }, // Right half
+            { x: 0.05, y: 0.38, w: 0.90, h: 0.62 }, // Bottom half
+            { x: 0.00, y: 0.00, w: 0.60, h: 0.75 }, // Top-left / Left-half (upside-down card)
+            { x: 0.42, y: 0.00, w: 0.58, h: 0.62 }, // Top-right
+            { x: 0.14, y: 0.12, w: 0.72, h: 0.76 }  // Center
+          ];
 
-        // --------------------------------------------------------------------
-        // TIER 1: LIGHTNING FAST SCAN (Angle 0° - Native BarcodeDetector First)
-        // Takes ~15ms and detects 90%+ of clear photos immediately!
-        // --------------------------------------------------------------------
-        for (const region of regions) {
-          if (!drawRegion(region, 1, 0)) continue;
-          rawQr = await tryNativeBarcodeDetector(canvas);
-          if (rawQr) break;
-          rawQr = decodeZxing(canvas, false) || decodeJsQR(canvas, false);
-          if (rawQr) break;
-        }
+      // TIER 1: Full-image + tight upscaled corner crops via C++ zxing-wasm (auto-handles rotation + invert + dense QRs!)
+      for (let rIdx = 0; rIdx < regions.length; rIdx++) {
+        const region = regions[rIdx];
+        const isSubCrop = rIdx > 0;
+        if (!drawRegion(region, 1, 0, isSubCrop)) continue;
+        rawQr = await tryNativeBarcodeDetector(canvas);
+        if (rawQr) break;
+        rawQr = await decodeZxingWasm(canvas, !isSubCrop || rIdx <= 3);
+        if (rawQr) break;
+        rawQr = decodeZxing(canvas, false) || decodeJsQR(canvas, false);
+        if (rawQr) break;
+      }
 
-        // --------------------------------------------------------------------
-        // TIER 2: ORIENTATION CHECK (90° and 270° for phone camera rotated sideways)
-        // --------------------------------------------------------------------
-        if (!rawQr) {
-          const rotationAngles = isPortrait ? [270, 90] : [90, 270];
-          outerRot:
-          for (const angle of rotationAngles) {
-            for (const region of regions) {
-              await new Promise(resolve => setTimeout(resolve, 0));
-              if (!drawRegion(region, 1, angle)) continue;
-              rawQr = await tryNativeBarcodeDetector(canvas);
-              if (rawQr) break outerRot;
-              rawQr = decodeZxing(canvas, false) || decodeJsQR(canvas, false);
-              if (rawQr) break outerRot;
-            }
-          }
-        }
-
-        // --------------------------------------------------------------------
-        // TIER 3: SMART ENHANCEMENT (For lamination glare, low contrast or shadows)
-        // --------------------------------------------------------------------
-        if (!rawQr) {
-          for (const region of regions) {
+      // TIER 2: Explicitly try 90° & 270° rotated crops (if phone camera / jsQR / BarcodeDetector prefers upright crop)
+      if (!rawQr && side !== 'front') {
+        const rotationAngles = isPortrait ? [270, 90] : [90, 270];
+        outerRot:
+        for (const angle of rotationAngles) {
+          for (let rIdx = 0; rIdx < Math.min(3, regions.length); rIdx++) {
             await new Promise(resolve => setTimeout(resolve, 0));
-            if (!drawRegion(region, 1.15, 0)) continue;
-            applyUnsharpAndNormalize(canvas);
-            rawQr = (await tryNativeBarcodeDetector(canvas)) || decodeZxing(canvas, false) || decodeJsQR(canvas, false) || decodeZxing(canvas, true);
-            if (rawQr) break;
-
-            applyAdaptiveThreshold(canvas, 29, 6);
-            rawQr = decodeZxing(canvas, false) || decodeJsQR(canvas, false);
-            if (rawQr) break;
+            if (!drawRegion(regions[rIdx], 1, angle, rIdx > 0)) continue;
+            rawQr = (await tryNativeBarcodeDetector(canvas)) || decodeZxing(canvas, false) || decodeJsQR(canvas, false);
+            if (rawQr) break outerRot;
           }
         }
+      }
 
-        // --------------------------------------------------------------------
-        // TIER 4: LAST RESORT (180° Inverted)
-        // --------------------------------------------------------------------
-        if (!rawQr) {
-          if (drawRegion(FULL, 1, 180)) {
-            rawQr = (await tryNativeBarcodeDetector(canvas)) || decodeZxing(canvas, false);
-          }
+      // TIER 3: Glare / Shadow / Compression Rescue (Unsharp Mask + Adaptive Threshold + zxing-wasm)
+      if (!rawQr) {
+        const enhanceRegions = regions.slice(0, side === 'front' ? 3 : 5);
+        for (let rIdx = 0; rIdx < enhanceRegions.length; rIdx++) {
+          await new Promise(resolve => setTimeout(resolve, 0));
+          if (!drawRegion(enhanceRegions[rIdx], 1.25, 0, true)) continue;
+          applyUnsharpAndNormalize(canvas);
+          rawQr =
+            (await tryNativeBarcodeDetector(canvas)) ||
+            (await decodeZxingWasm(canvas, true)) ||
+            decodeZxing(canvas, false) ||
+            decodeJsQR(canvas, false);
+          if (rawQr) break;
+
+          applyAdaptiveThreshold(canvas, 29, 6);
+          rawQr =
+            (await decodeZxingWasm(canvas, false)) ||
+            decodeZxing(canvas, false) ||
+            decodeJsQR(canvas, false);
+          if (rawQr) break;
         }
       }
     }

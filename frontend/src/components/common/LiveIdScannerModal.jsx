@@ -1,8 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import jsQR from 'jsqr';
 import { Camera, QrCode, RefreshCw, ShieldCheck, X, Sparkles } from 'lucide-react';
-import { parseAadhaarQrData } from '../../utils/aadhaarQrHelper';
+import { parseAadhaarQrData, decodeQrFromCanvasFast } from '../../utils/aadhaarQrHelper';
 
 function playScanBeep() {
   try {
@@ -45,12 +44,7 @@ const LiveIdScannerModal = ({ isOpen, side = 'front', onClose, onCaptured }) => 
     setQrDetectedHint(false);
 
     let cancelled = false;
-    let detector = null;
-    if (typeof window !== 'undefined' && 'BarcodeDetector' in window) {
-      try {
-        detector = new window.BarcodeDetector({ formats: ['qr_code'] });
-      } catch (_) {}
-    }
+    let scanningBusy = false;
 
     const stopStream = () => {
       if (timerRef.current) {
@@ -72,8 +66,8 @@ const LiveIdScannerModal = ({ isOpen, side = 'front', onClose, onCaptured }) => 
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: { ideal: facingMode },
-            width: { ideal: 1280 },
-            height: { ideal: 720 }
+            width: { ideal: 1920 },
+            height: { ideal: 1080 }
           },
           audio: false
         });
@@ -87,72 +81,65 @@ const LiveIdScannerModal = ({ isOpen, side = 'front', onClose, onCaptured }) => 
           await videoRef.current.play().catch(() => {});
         }
 
-        // Continuous local QR scanner loop
+        // Continuous local QR scanner loop powered by BarcodeDetector + zxing-wasm C++ WASM
         timerRef.current = setInterval(async () => {
-          if (handledRef.current || !videoRef.current || videoRef.current.readyState < 2) return;
+          if (handledRef.current || scanningBusy || !videoRef.current || videoRef.current.readyState < 2) return;
           const video = videoRef.current;
           const vw = video.videoWidth;
           const vh = video.videoHeight;
           if (!vw || !vh) return;
 
-          const canvas = canvasRef.current || document.createElement('canvas');
-          canvasRef.current = canvas;
-          canvas.width = vw;
-          canvas.height = vh;
-          const ctx = canvas.getContext('2d', { willReadFrequently: true });
-          ctx.drawImage(video, 0, 0, vw, vh);
+          scanningBusy = true;
+          try {
+            const canvas = canvasRef.current || document.createElement('canvas');
+            canvasRef.current = canvas;
+            canvas.width = vw;
+            canvas.height = vh;
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            ctx.drawImage(video, 0, 0, vw, vh);
 
-          let rawQr = null;
-          if (detector) {
-            try {
-              const codes = await detector.detect(canvas);
-              if (codes && codes.length > 0 && codes[0].rawValue) {
-                rawQr = { text: codes[0].rawValue, rawBytes: null };
-              }
-            } catch (_) {}
-          }
+            // 1. Scan full-res video frame (BarcodeDetector + zxing-wasm)
+            let rawQr = await decodeQrFromCanvasFast(canvas, false);
 
-          if (!rawQr) {
-            // Downscale slightly for fast pure-JS jsQR fallback
-            const scale = Math.min(1, 720 / Math.max(vw, vh));
-            const sw = Math.round(vw * scale);
-            const sh = Math.round(vh * scale);
-            const scanCanvas = document.createElement('canvas');
-            scanCanvas.width = sw;
-            scanCanvas.height = sh;
-            const sCtx = scanCanvas.getContext('2d', { willReadFrequently: true });
-            sCtx.drawImage(canvas, 0, 0, sw, sh);
-            const imgData = sCtx.getImageData(0, 0, sw, sh);
-            const hit = jsQR(imgData.data, sw, sh, { inversionAttempts: 'dontInvert' });
-            if (hit && hit.data) {
-              rawQr = {
-                text: hit.data,
-                rawBytes: hit.binaryData ? new Uint8Array(hit.binaryData) : null
-              };
-            }
-          }
-
-          if (rawQr && !handledRef.current) {
-            const parsed = parseAadhaarQrData(rawQr.text, rawQr.rawBytes);
-            if (parsed && parsed.fullName) {
-              handledRef.current = true;
-              setQrDetectedHint(true);
-              playScanBeep();
-
-              canvas.toBlob(
-                (blob) => {
-                  stopStream();
-                  if (blob) {
-                    const file = new File([blob], `aadhaar_qr_${Date.now()}.jpg`, { type: 'image/jpeg' });
-                    onCaptured(file, { qrData: parsed });
-                  }
-                },
-                'image/jpeg',
-                0.92
+            // 2. If not found on full frame, scan center guide-box upscaled 1.8x (fixes dense PVC Aadhaar QRs on webcams)
+            if (!rawQr) {
+              const cropCanvas = document.createElement('canvas');
+              const cw = Math.round(vw * 0.72);
+              const ch = Math.round(vh * 0.76);
+              const cx = Math.round((vw - cw) / 2);
+              const cy = Math.round((vh - ch) / 2);
+              cropCanvas.width = Math.min(1600, Math.round(cw * 1.6));
+              cropCanvas.height = Math.min(1200, Math.round(ch * 1.6));
+              cropCanvas.getContext('2d', { willReadFrequently: true }).drawImage(
+                canvas, cx, cy, cw, ch, 0, 0, cropCanvas.width, cropCanvas.height
               );
+              rawQr = await decodeQrFromCanvasFast(cropCanvas, true);
             }
+
+            if (rawQr && !handledRef.current) {
+              const parsed = parseAadhaarQrData(rawQr.text, rawQr.rawBytes);
+              if (parsed && parsed.fullName) {
+                handledRef.current = true;
+                setQrDetectedHint(true);
+                playScanBeep();
+
+                canvas.toBlob(
+                  (blob) => {
+                    stopStream();
+                    if (blob) {
+                      const file = new File([blob], `aadhaar_qr_${Date.now()}.jpg`, { type: 'image/jpeg' });
+                      onCaptured(file, { qrData: parsed });
+                    }
+                  },
+                  'image/jpeg',
+                  0.92
+                );
+              }
+            }
+          } finally {
+            scanningBusy = false;
           }
-        }, 280);
+        }, 320);
       } catch (err) {
         setCameraError(err?.message || 'Could not access camera. Please grant camera permission.');
       }
