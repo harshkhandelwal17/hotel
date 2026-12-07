@@ -91,6 +91,11 @@ export function normalizeSpokenText(raw) {
     .replace(/एडवांस|अडवांस|जमा|\bjama\b/gi, 'advance')
     .replace(/दिन|रात|\bdin\b|\braat\b|\bnights?\b|\bdays?\b/gi, 'days')
     .replace(/घंटे|घंटा|\bghante\b|\bghanta\b|\bhours?\b|\bhrs?\b/gi, 'hours')
+    .replace(/महीने|महीना|महिनों|\bmonths?\b|\bmahine?\b|\bmahina\b/gi, 'months')
+    .replace(/हफ्ते|हफ्ता|सप्ताह|\bweeks?\b|\bhafte\b|\bhafta\b/gi, 'weeks')
+    .replace(/साल|वर्ष|\byears?\b|\bsaal\b/gi, 'years')
+    .replace(/कमाया|कमाई|अर्न|इनकम|प्रॉफिट|मुनाफा|\bearn(?:ed|ing|ings)?\b|\bkamaya\b|\bkamai\b|\bincome\b|\bprofit\b|\brevenue\b/gi, 'earn')
+    .replace(/पुराना|पुरानी|पहले|बैकडेटेड|बैकडेट|\bpuran[aei]?\b|\bpehle\b|\bpahle\b|\bago\b|\bbackdated?\b|\bback\s*date\b/gi, 'backdated')
     .replace(/लोग|व्यक्ति|आदमी|मेहमान|\blog\b|\baadmi\b|\bvyakti\b|\bguests?\b|\bpersons?\b|\bmembers?\b/gi, 'occupants')
     .replace(/बढ़ाओ|बढ़ाना|बढ़ा|एक्सटेंड|\bextend\b/gi, 'extend')
     .replace(/बुकिंग|रिजर्वेशन|\breservations?\b/gi, 'reservations')
@@ -189,7 +194,7 @@ function extractGuestName(originalRaw, norm, roomNumber, mobileNumber, activeSta
   if (mobileNumber) cleaned = cleaned.replace(new RegExp(mobileNumber, 'g'), ' ');
   cleaned = cleaned
     .replace(/\b\d+\b/g, ' ')
-    .replace(/\b(?:room|checkin|checkout|extend|payment|advance|days|hours|occupants|rupees|cash|upi|card|khata|full|paid|half|morning|am|pm|karo|karna|kardo|kar|do|de|dena|hai|hain|ko|ka|ki|ke|me|mein|se|par|pe|for|with|and|the|a|an|please|bhai|bro|sir|madam|new|walkin|walk|in|out|guest|directory|page|tab|list|record|history|mobile|phone|number|no|rate|tariff|price|total|bill|jama|diya|mila|lelo|lena|batao|dikhao|kholo|check|couple|single|vacant|dues|collection|reservations|nahi|nahin|no|haan|ha|han|yes|ok|okay|confirm|done|pakka|theek|thik|proceed|submit|cancel|ruko|stop|mat|reset|sorry|actually|change|update|badlo|badal|likh|set|add|bhi|aur|ab|bas|ya|ye|yeh|iska|unka|unko|zero|koi|baad|denge|naam|name)\b/gi, ' ')
+    .replace(/\b(?:room|checkin|checkout|extend|payment|advance|days|hours|months|weeks|years|earn|backdated|occupants|rupees|cash|upi|card|khata|full|paid|half|morning|am|pm|karo|karna|kardo|kar|do|de|dena|hai|hain|ko|ka|ki|ke|me|mein|se|par|pe|for|with|and|the|a|an|please|bhai|bro|sir|madam|new|walkin|walk|in|out|guest|directory|page|tab|list|record|history|mobile|phone|number|no|rate|tariff|price|total|bill|jama|diya|mila|lelo|lena|batao|dikhao|kholo|check|couple|single|vacant|dues|collection|reservations|nahi|nahin|no|haan|ha|han|yes|ok|okay|confirm|done|pakka|theek|thik|proceed|submit|cancel|ruko|stop|mat|reset|sorry|actually|change|update|badlo|badal|likh|set|add|bhi|aur|ab|bas|ya|ye|yeh|iska|unka|unko|zero|koi|baad|denge|naam|name|kal|yesterday|subah|raat|baje|aaya|tha|entry|booking|mene|maine)\b/gi, ' ')
     .replace(/(?:करो|करना|करदो|कर|दो|दे|देना|है|हैं|को|का|की|के|में|से|पर|भैया|भाई|सर|जी|नया|नई|एंट्री|गेस्ट|मोबाइल|फोन|नंबर|रेट|किराया|बिल|टोटल|पूरा|आधा|दिया|मिला|लेलो|लेना|बताओ|दिखाओ|खोलो|बुक|आया|आए|जा|रहे|छोड़|कितने|कितना|कौन|सा|आज|कल|और|नाम|नहीं|हाँ|हां|ठीक|कन्फर्म|कैंसिल|रुको|मत|बंद|रीसेट|बदलो|बदल|चेंज|लिख|भी|अब|बस|सॉरी|गलत|अरे|जीरो|शून्य|कोई|बाद|देंगे)/g, ' ')
     .replace(/[^A-Za-z\u0900-\u097F\s]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -275,6 +280,111 @@ function classifyWithLearnedBrain(rawText, hotelBrain) {
   return null;
 }
 
+function extractBackdatedCheckIn(norm, original) {
+  const now = new Date();
+  let isBackdated = false;
+  let backdatedDate = null;
+  let backdatedLabel = '';
+  let consumedSpan = '';
+
+  // 1. "2 hours backdated" / "2 hours purana" / "2 ghante pehle"
+  const hrsAgo = norm.match(/\b(\d{1,2})\s*hours\s*backdated\b/i) || norm.match(/\bbackdated\s*(\d{1,2})\s*hours\b/i);
+  if (hrsAgo) {
+    const h = Math.min(72, Math.max(1, Number(hrsAgo[1])));
+    isBackdated = true;
+    backdatedDate = new Date(now.getTime() - h * 3600000);
+    backdatedLabel = `${h}h pehle`;
+    consumedSpan = hrsAgo[0];
+  }
+
+  // 2. "1 days backdated" / "2 din purana" / "1 din pehle"
+  if (!isBackdated) {
+    const daysAgo = norm.match(/\b(\d{1,2})\s*days\s*backdated\b/i) || norm.match(/\bbackdated\s*(\d{1,2})\s*days\b/i);
+    if (daysAgo) {
+      const d = Math.min(30, Math.max(1, Number(daysAgo[1])));
+      isBackdated = true;
+      backdatedDate = new Date(now.getTime() - d * 86400000);
+      backdatedLabel = `${d}d pehle`;
+      consumedSpan = daysAgo[0];
+    }
+  }
+
+  // 3. "kal ka check-in" / "yesterday check-in"
+  if (!isBackdated && /\b(?:kal|yesterday|बीते\s*कल)\b/i.test(original) && /\b(?:checkin|backdated|reservations|entry|booking|aaya|tha)\b/i.test(`${norm} ${original}`)) {
+    isBackdated = true;
+    backdatedDate = new Date(now.getTime() - 86400000);
+    backdatedLabel = 'Kal (Yesterday)';
+  }
+
+  // 4. Explicit past clock time: "subah 10 baje ka" / "raat 9 baje ka"
+  if (!isBackdated) {
+    const baje = original.match(/(?:subah|morning|सुबह)?\s*(\d{1,2})\s*(?:baje|बजे|a\.?m\.?|p\.?m\.?)/i);
+    if (baje && (/\bbackdated\b/i.test(norm) || /\b(?:aaya\s*tha|ka\s*check|ki\s*entry|ka\s*booking)\b/i.test(original))) {
+      let hr = Number(baje[1]);
+      if (/(?:raat|sham|evening|night|p\.?m\.?|रात|शाम)/i.test(original) && hr < 12) hr += 12;
+      if (hr >= 0 && hr <= 23) {
+        const dt = new Date(now);
+        dt.setHours(hr, 0, 0, 0);
+        if (dt > now) dt.setDate(dt.getDate() - 1);
+        isBackdated = true;
+        backdatedDate = dt;
+        backdatedLabel = `${baje[1]} baje`;
+      }
+    }
+  }
+
+  // 5. Generic "backdated check-in" keyword without specific offset -> enable backdated mode defaulting to 1 hour ago
+  if (!isBackdated && /\bbackdated\b/i.test(norm)) {
+    isBackdated = true;
+    backdatedDate = new Date(now.getTime() - 3600000);
+    backdatedLabel = 'Backdated';
+  }
+
+  return {
+    isBackdated,
+    backdatedCheckInIso: backdatedDate ? backdatedDate.toISOString() : '',
+    backdatedLabel,
+    consumedSpan
+  };
+}
+
+function extractTimeRange(norm, original) {
+  const lowerOrig = String(original || '').toLowerCase();
+  const nMonths = norm.match(/\b(\d{1,2})\s*months\b/i);
+  if (nMonths) {
+    const m = Math.max(1, Number(nMonths[1]));
+    return m === 1
+      ? { range: 'last_30_days', months: 1, days: 30, explicit: true }
+      : { range: 'last_n_months', months: m, days: 0, explicit: true };
+  }
+  if (/\b(?:pichle\s*mahine|last\s*month)\b/i.test(original) || /पिछले\s*महीने/.test(original)) {
+    return { range: 'last_month', months: 1, days: 0, explicit: true };
+  }
+  if (/\b(?:is\s*mahine|this\s*month|current\s*month|monthly)\b/i.test(original) || /(?:इस\s*महीने|महीने\s*का)/.test(original)) {
+    return { range: 'this_month', months: 1, days: 0, explicit: true };
+  }
+  const nWeeks = norm.match(/\b(\d{1,2})\s*weeks\b/i);
+  if (nWeeks) {
+    const w = Math.max(1, Number(nWeeks[1]));
+    return { range: 'last_n_days', days: w * 7, months: 0, explicit: true };
+  }
+  if (/\b(?:is\s*hafte|pichle\s*hafte|last\s*week|this\s*week|weekly)\b/i.test(original) || /(?:इस\s*हफ्ते|पिछले\s*हफ्ते)/.test(original)) {
+    return { range: 'last_7_days', days: 7, months: 0, explicit: true };
+  }
+  const nDays = norm.match(/\b(\d{1,3})\s*days\b/i);
+  if (nDays) {
+    const d = Math.max(1, Number(nDays[1]));
+    return { range: 'last_n_days', days: d, months: 0, explicit: true };
+  }
+  if (/\b(?:is\s*saal|this\s*year|yearly|1\s*years)\b/i.test(`${norm} ${lowerOrig}`) || /इस\s*साल/.test(original)) {
+    return { range: 'this_year', days: 0, months: 12, explicit: true };
+  }
+  if (/\b(?:kal|yesterday)\b/i.test(original) || /(?:बीते\s*कल|कल\s*का|कल\s*की)/.test(original)) {
+    return { range: 'yesterday', days: 1, months: 0, explicit: true };
+  }
+  return { range: 'today', days: 1, months: 0, explicit: false };
+}
+
 function matchHospitalityKnowledge(originalRaw) {
   const lower = String(originalRaw || '').toLowerCase();
   const isQuestion = /\b(?:kya|what|kaise|how|kitna|kitni|lagta|explain|matlab|help|madad|batao|features|guide)\b/i.test(lower)
@@ -315,14 +425,20 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   const paymentMethod = extractPaymentMethod(normWithoutMobile);
   const guestName = extractGuestName(original, normWithoutMobile, roomNumber, mobileNumber, activeStays);
 
+  // Extract Backdated Check-In situation FIRST (so "2 hours purana" is NOT misread as stay duration!)
+  const backdatedInfo = extractBackdatedCheckIn(normWithoutMobile, original);
+  const normForDuration = backdatedInfo.consumedSpan
+    ? normWithoutMobile.replace(backdatedInfo.consumedSpan, ' ')
+    : normWithoutMobile;
+
   // Extract Duration (days / hours / morning 10 AM)
   let durationDays = null;
   let durationHours = null;
   const isMorningCheckout = /\b10\s*a\.?m\.?\b|subah\s*10|morning\s*checkout/i.test(original);
 
-  const daysMatch = norm.match(/\b(\d{1,2})\s*days\b/i);
+  const daysMatch = normForDuration.match(/\b(\d{1,2})\s*days\b/i);
   if (daysMatch) durationDays = Math.max(1, Number(daysMatch[1]));
-  const hrsMatch = norm.match(/\b(\d{1,2})\s*hours\b/i);
+  const hrsMatch = normForDuration.match(/\b(\d{1,2})\s*hours\b/i);
   if (hrsMatch) durationHours = Math.max(1, Number(hrsMatch[1]));
 
   // Bare small number when actively answering EXTEND_STAY ("kitne din?") -> treat as durationDays
@@ -419,12 +535,14 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     isFullPaid ||
     isHalfPaid ||
     isMorningCheckout ||
-    explicitZeroAdvance
+    explicitZeroAdvance ||
+    backdatedInfo.isBackdated
   );
 
   // Helper to list what was freshly captured in this utterance (for crisp user feedback)
   const buildChangedFields = () => {
     const list = [];
+    if (backdatedInfo.isBackdated) list.push(`Backdated (${backdatedInfo.backdatedLabel})`);
     if (roomNumber) list.push(`Room ${roomNumber}`);
     if (guestName) list.push(guestName);
     if (mobileNumber) list.push(mobileNumber);
@@ -479,6 +597,9 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
           durationDays: durationDays !== null ? durationDays : (durationHours !== null ? 0 : (prev.durationDays ?? 1)),
           durationHours: durationHours !== null ? durationHours : (durationDays !== null ? 0 : (prev.durationHours || 0)),
           isMorningCheckout: isMorningCheckout || Boolean(prev.isMorningCheckout),
+          isBackdated: backdatedInfo.isBackdated || Boolean(prev.isBackdated),
+          backdatedCheckInIso: backdatedInfo.backdatedCheckInIso || prev.backdatedCheckInIso || '',
+          backdatedLabel: backdatedInfo.backdatedLabel || prev.backdatedLabel || '',
           totalAmount: explicitTariff ? totalAmount : (roomChanged || daysChanged ? null : (prev.totalAmount || null)),
           explicitTariff: nextExplicitTariff,
           paidAmount: explicitZeroAdvance
@@ -605,8 +726,13 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     };
   }
 
-  // 4. INTENT: CHECK-IN (if already inside CHECK_IN, merge so re-saying "check in room 105" preserves guest/mobile!)
-  if (/\bcheckin\b/i.test(lower) || /\b(?:room\s*de\s*do|room\s*book|book\s*room|allot|new\s*entry|entry\s*karo)\b/i.test(original) || /(?:एंट्री\s*कर|कमरा\s*देना|कमरा\s*बुक|रूम\s*बुक|रूम\s*दे\s*दो|गेस्ट\s*आया)/.test(original)) {
+  // 4. INTENT: CHECK-IN (including situational backdated booking/entry like "2 hours purana booking karna hai"!)
+  if (
+    /\bcheckin\b/i.test(lower) ||
+    /\b(?:room\s*de\s*do|room\s*book|book\s*room|allot|new\s*entry|entry\s*karo)\b/i.test(original) ||
+    /(?:एंट्री\s*कर|कमरा\s*देना|कमरा\s*बुक|रूम\s*बुक|रूम\s*दे\s*दो|गेस्ट\s*आया)/.test(original) ||
+    (backdatedInfo.isBackdated && /\b(?:reservations|booking|book|entry|room|guest|karna|karo)\b/i.test(`${lower} ${original}`))
+  ) {
     if (agentMemory?.lastIntent === 'CHECK_IN' && agentMemory?.lastDraft) {
       return mergeWithActiveFlow('CHECK_IN', false);
     }
@@ -623,12 +749,40 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
         durationDays,
         durationHours,
         isMorningCheckout,
+        isBackdated: backdatedInfo.isBackdated,
+        backdatedCheckInIso: backdatedInfo.backdatedCheckInIso,
+        backdatedLabel: backdatedInfo.backdatedLabel,
         totalAmount,
         explicitTariff,
         paidAmount,
         isFullPaid,
         isHalfPaid,
         paymentMethod: paymentMethod || ''
+      }
+    };
+  }
+
+  // 4B. DYNAMIC DATE-RANGE FINANCIAL ANALYTICS ("1 month me kitna earn kiya", "pichle 7 din ka kharcha", "kal ka collection")
+  const timeRange = extractTimeRange(norm, original);
+  if (
+    timeRange.explicit &&
+    !roomNumber &&
+    (/\b(?:earn|collection|expenses|restaurant|hisab|drawer|sales?)\b/i.test(lower) || /(?:कमाया|कमाई|खर्चा|सेल|कलेक्शन|प्रॉफिट)/.test(original))
+  ) {
+    const focus = /\bexpenses\b/i.test(lower)
+      ? 'expenses'
+      : /\brestaurant\b/i.test(lower)
+        ? 'restaurant'
+        : 'earning';
+    return {
+      intent: 'QUERY_ANALYTICS',
+      raw: original,
+      norm,
+      entities: {
+        range: timeRange.range,
+        days: timeRange.days,
+        months: timeRange.months,
+        focus
       }
     };
   }

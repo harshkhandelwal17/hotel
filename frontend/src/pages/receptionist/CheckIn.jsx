@@ -491,6 +491,10 @@ const CheckIn = () => {
           durationDays: draft.durationDays !== null && draft.durationDays !== undefined ? Number(draft.durationDays) : prev.durationDays,
           durationHours: draft.durationHours !== null && draft.durationHours !== undefined ? Number(draft.durationHours) : prev.durationHours,
           isMorningCheckout: Boolean(draft.isMorningCheckout),
+          isBackdated: draft.isBackdated !== undefined ? Boolean(draft.isBackdated) : prev.isBackdated,
+          checkInDate: draft.isBackdated && draft.backdatedCheckInIso
+            ? toDateTimeLocal(new Date(draft.backdatedCheckInIso))
+            : (draft.isBackdated === false ? '' : prev.checkInDate),
           paidAmount: draft.paidAmount !== null && draft.paidAmount !== undefined ? String(draft.paidAmount) : prev.paidAmount,
           paymentMethod: draft.paymentMethod || prev.paymentMethod
         };

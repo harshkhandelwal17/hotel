@@ -415,3 +415,134 @@ exports.autoTrainHotelBrain = async (req, res, next) => {
     next(err);
   }
 };
+
+// @desc    Dynamic Date-Range Financial & Operations Analytics (Today, Yesterday, 7 Days, 1 Month, Last Month, Custom N Days/Months, This Year)
+// @route   GET /api/voice-agent/analytics
+// @access  Private
+exports.getVoiceRangeAnalytics = async (req, res, next) => {
+  try {
+    const hostelId = await resolveTargetHostel(req);
+    const hostelFilter = hostelId ? { hostel: new mongoose.Types.ObjectId(hostelId) } : {};
+
+    const range = String(req.query.range || 'today').toLowerCase();
+    const customDays = Math.min(365, Math.max(1, Number(req.query.days) || 0));
+    const customMonths = Math.min(12, Math.max(1, Number(req.query.months) || 0));
+
+    const now = new Date();
+    let startDate = new Date(now);
+    let endDate = new Date(now);
+    endDate.setHours(23, 59, 59, 999);
+    let labelEn = 'Today';
+    let labelHi = 'आज';
+
+    if (range === 'yesterday') {
+      startDate = new Date(now);
+      startDate.setDate(startDate.getDate() - 1);
+      startDate.setHours(0, 0, 0, 0);
+      endDate = new Date(startDate);
+      endDate.setHours(23, 59, 59, 999);
+      labelEn = 'Yesterday';
+      labelHi = 'कल';
+    } else if (range === 'week' || range === 'last_7_days') {
+      startDate = new Date(now);
+      startDate.setDate(startDate.getDate() - 6);
+      startDate.setHours(0, 0, 0, 0);
+      labelEn = 'Last 7 Days';
+      labelHi = 'पिछले 7 दिन';
+    } else if (range === 'this_month') {
+      startDate = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+      labelEn = 'This Month';
+      labelHi = 'इस महीने';
+    } else if (range === 'last_month') {
+      startDate = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0);
+      endDate = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
+      labelEn = 'Last Month';
+      labelHi = 'पिछले महीने';
+    } else if (range === 'last_30_days') {
+      startDate = new Date(now);
+      startDate.setDate(startDate.getDate() - 29);
+      startDate.setHours(0, 0, 0, 0);
+      labelEn = 'Last 1 Month (30 Days)';
+      labelHi = 'पिछले 1 महीने';
+    } else if (range === 'last_n_months' && customMonths > 0) {
+      startDate = new Date(now);
+      startDate.setMonth(startDate.getMonth() - customMonths);
+      startDate.setHours(0, 0, 0, 0);
+      labelEn = `Last ${customMonths} Month${customMonths > 1 ? 's' : ''}`;
+      labelHi = `पिछले ${customMonths} महीने`;
+    } else if (range === 'last_n_days' && customDays > 0) {
+      startDate = new Date(now);
+      startDate.setDate(startDate.getDate() - (customDays - 1));
+      startDate.setHours(0, 0, 0, 0);
+      labelEn = `Last ${customDays} Days`;
+      labelHi = `पिछले ${customDays} दिन`;
+    } else if (range === 'this_year') {
+      startDate = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0);
+      labelEn = 'This Year';
+      labelHi = 'इस साल';
+    } else {
+      startDate.setHours(0, 0, 0, 0);
+    }
+
+    const [payments, expenses, foodOrders, stays] = await Promise.all([
+      Payment.find({ ...hostelFilter, paymentDate: { $gte: startDate, $lte: endDate } })
+        .select('amount paymentMethod')
+        .lean(),
+      Expense.find({ ...hostelFilter, expenseDate: { $gte: startDate, $lte: endDate } })
+        .select('amount paymentMethod')
+        .lean(),
+      RestaurantOrder.find({
+        ...hostelFilter,
+        createdAt: { $gte: startDate, $lte: endDate },
+        paymentStatus: { $ne: 'Cancelled' }
+      })
+        .select('totalAmount')
+        .lean(),
+      Stay.find({ ...hostelFilter, checkInDate: { $gte: startDate, $lte: endDate } })
+        .select('totalAmount')
+        .lean()
+    ]);
+
+    let cashCollected = 0;
+    let upiCollected = 0;
+    let cardCollected = 0;
+    let totalCollected = 0;
+    for (const p of payments) {
+      const amt = Number(p.amount) || 0;
+      totalCollected += amt;
+      if (p.paymentMethod === 'Cash') cashCollected += amt;
+      else if (p.paymentMethod === 'UPI') upiCollected += amt;
+      else if (p.paymentMethod === 'Card') cardCollected += amt;
+    }
+
+    const totalExpenses = expenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+    const foodSales = foodOrders.reduce((s, o) => s + (Number(o.totalAmount) || 0), 0);
+    const totalBilled = stays.reduce((s, st) => s + (Number(st.totalAmount) || 0), 0);
+    const netProfit = totalCollected - totalExpenses;
+
+    res.status(200).json({
+      success: true,
+      data: {
+        range,
+        labelEn,
+        labelHi,
+        startDate,
+        endDate,
+        totalCollected,
+        cashCollected,
+        upiCollected,
+        cardCollected,
+        paymentCount: payments.length,
+        totalExpenses,
+        expenseCount: expenses.length,
+        foodSales,
+        foodOrdersCount: foodOrders.length,
+        checkInsCount: stays.length,
+        totalBilled,
+        netProfit
+      }
+    });
+  } catch (err) {
+    next(err);
+  }
+};

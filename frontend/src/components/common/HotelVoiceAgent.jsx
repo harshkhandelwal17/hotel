@@ -619,6 +619,9 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             durationDays: e.durationDays ?? (e.durationHours ? 0 : 1),
             durationHours: e.durationHours || 0,
             isMorningCheckout: Boolean(e.isMorningCheckout),
+            isBackdated: Boolean(e.isBackdated),
+            backdatedCheckInIso: e.backdatedCheckInIso || '',
+            backdatedLabel: e.backdatedLabel || '',
             totalAmount: resolvedTotal,
             explicitTariff: Boolean(e.explicitTariff),
             paidAmount: e.isFullPaid
@@ -640,6 +643,15 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           }, 80);
 
           const filledSlots = [
+            ...(draft.isBackdated
+              ? [{
+                  label: 'Backdated',
+                  val: draft.backdatedCheckInIso
+                    ? `${draft.backdatedLabel || 'Past'} (${format(new Date(draft.backdatedCheckInIso), 'dd MMM, hh:mm a')})`
+                    : (draft.backdatedLabel || 'ON'),
+                  ok: true
+                }]
+              : []),
             draft.roomNumber ? { label: 'Room', val: draft.roomNumber, ok: true } : { label: 'Room', val: 'Bolein?', ok: false },
             draft.guestName ? { label: 'Guest', val: draft.guestName, ok: true } : { label: 'Guest Name', val: 'Bolein?', ok: false },
             draft.mobileNumber ? { label: 'Mobile', val: draft.mobileNumber, ok: true } : { label: '10-Digit Mobile', val: 'Bolein?', ok: false },
@@ -959,6 +971,41 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           const msg = voiceLang === 'hi-IN' ? hi : en;
           pushMsg('agent', `💡 ${msg}`);
           speakReply(hi, en, voiceLang, voiceSpeakEnabled);
+          return;
+        }
+
+        if (parsed.intent === 'QUERY_ANALYTICS') {
+          const { range = 'last_30_days', days = 0, months = 0, focus = 'earning' } = parsed.entities || {};
+          const params = new URLSearchParams({ range });
+          if (days) params.set('days', String(days));
+          if (months) params.set('months', String(months));
+          if (globalProperty && globalProperty !== 'all') params.set('hostel', globalProperty);
+          const aRes = await axios.get(`${API}/api/voice-agent/analytics?${params.toString()}`);
+          const d = aRes.data?.data || {};
+          const periodEn = d.labelEn || 'Selected Period';
+          const periodHi = d.labelHi || 'इस अवधि';
+          let msg = '';
+          let hiSpoken = '';
+          let enSpoken = '';
+          if (focus === 'expenses') {
+            msg = `🧾 ${periodEn} ka Kharcha: ₹${(d.totalExpenses || 0).toLocaleString('en-IN')} (${d.expenseCount || 0} entries) • Total Collection: ₹${(d.totalCollected || 0).toLocaleString('en-IN')} • Net Profit: ₹${(d.netProfit || 0).toLocaleString('en-IN')}.`;
+            hiSpoken = `${periodHi} में कुल खर्चा ${d.totalExpenses || 0} रुपये हुआ है। कुल कमाई ${d.totalCollected || 0} रुपये और नेट प्रॉफिट ${d.netProfit || 0} रुपये है।`;
+            enSpoken = `${periodEn} expenses are ${d.totalExpenses || 0} rupees. Total collection is ${d.totalCollected || 0} and net profit is ${d.netProfit || 0} rupees.`;
+          } else if (focus === 'restaurant') {
+            msg = `🍽️ ${periodEn} Restaurant Sales: ₹${(d.foodSales || 0).toLocaleString('en-IN')} (${d.foodOrdersCount || 0} orders) • Overall Hotel Collection: ₹${(d.totalCollected || 0).toLocaleString('en-IN')}.`;
+            hiSpoken = `${periodHi} में रेस्टोरेंट से ${d.foodSales || 0} रुपये की सेल हुई है, कुल ${d.foodOrdersCount || 0} ऑर्डर आए।`;
+            enSpoken = `${periodEn} restaurant sales are ${d.foodSales || 0} rupees from ${d.foodOrdersCount || 0} orders.`;
+          } else {
+            msg =
+              `📊 ${periodEn} Earning Report:\n` +
+              `• Total Collection: ₹${(d.totalCollected || 0).toLocaleString('en-IN')} (Cash ₹${(d.cashCollected || 0).toLocaleString('en-IN')}, UPI ₹${(d.upiCollected || 0).toLocaleString('en-IN')}, Card ₹${(d.cardCollected || 0).toLocaleString('en-IN')})\n` +
+              `• Expenses: ₹${(d.totalExpenses || 0).toLocaleString('en-IN')} • Net Earning (Profit): ₹${(d.netProfit || 0).toLocaleString('en-IN')}\n` +
+              `• Check-Ins: ${d.checkInsCount || 0} • Restaurant POS: ₹${(d.foodSales || 0).toLocaleString('en-IN')}`;
+            hiSpoken = `${periodHi} में आपकी कुल कमाई ${d.totalCollected || 0} रुपये हुई है। खर्चा ${d.totalExpenses || 0} रुपये घटाकर नेट प्रॉफिट ${d.netProfit || 0} रुपये है। कुल ${d.checkInsCount || 0} चेक इन हुए।`;
+            enSpoken = `In ${periodEn}, your total collection is ${d.totalCollected || 0} rupees, expenses ${d.totalExpenses || 0} rupees, and net profit is ${d.netProfit || 0} rupees across ${d.checkInsCount || 0} check-ins.`;
+          }
+          pushMsg('agent', msg, { quickLink: { label: 'Reports Dekho →', to: '/admin/reports' } });
+          speakReply(hiSpoken, enSpoken, voiceLang, voiceSpeakEnabled);
           return;
         }
 

@@ -5,12 +5,14 @@ const {
   getVoiceBrain,
   learnVoiceCommand,
   getHotelLiveSnapshot,
-  autoTrainHotelBrain
+  autoTrainHotelBrain,
+  getVoiceRangeAnalytics
 } = require('../controllers/voiceAgentController');
 
 router.use(protect);
 router.get('/brain', getVoiceBrain);
 router.get('/snapshot', getHotelLiveSnapshot);
+router.get('/analytics', getVoiceRangeAnalytics);
 router.post('/learn', learnVoiceCommand);
 router.post('/auto-train', autoTrainHotelBrain);
 
