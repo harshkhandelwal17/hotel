@@ -798,10 +798,26 @@ exports.interpretVoiceWithAI = async (req, res) => {
         if (tagsRes.ok) {
           const tagsJson = await tagsRes.json();
           const installed = (tagsJson.models || []).map((m) => m.name);
-          chosenModel =
-            installed.length > 0
-              ? preferredModels.find((p) => installed.some((inst) => inst === p || inst.startsWith(p.split(':')[0]))) || installed[0]
-              : '';
+          if (installed.length > 0) {
+            // Exact match first, then family prefix match — ALWAYS return the actual installed model name!
+            let picked = '';
+            for (const pref of preferredModels) {
+              if (installed.includes(pref)) {
+                picked = pref;
+                break;
+              }
+            }
+            if (!picked) {
+              for (const pref of preferredModels) {
+                const hit = installed.find((inst) => inst.startsWith(pref.split(':')[0]));
+                if (hit) {
+                  picked = hit;
+                  break;
+                }
+              }
+            }
+            chosenModel = picked || installed[0];
+          }
         }
         _ollamaProbeCache = { checkedAt: nowMs, model: chosenModel };
       } catch (_) {
@@ -824,37 +840,23 @@ exports.interpretVoiceWithAI = async (req, res) => {
       hour12: true
     });
 
-    const systemPrompt = `You are NX, an ultra-smart, warm, human-like Open-Source AI Voice Operating System for an Indian Hotel / Hostel Management Software (NX Hotel).
-Current IST Date & Time: ${nowIst}.
-User Role: ${req.user?.role || 'receptionist'}.
-Preferred Voice Language: ${voiceLang === 'hi-IN' ? 'Hindi/Hinglish' : 'Indian English'}.
+    const systemPrompt = `You are NX, a fast Hindi/Hinglish/English Hotel Voice AI (${nowIst}, role: ${req.user?.role || 'receptionist'}).
+Return ONLY compact JSON with ONLY non-empty entity fields (omit empty/null fields!).
 
-Analyze the user's natural Hindi / Hinglish / English message (including STT typos like "चेकिंग" for check-in, "gusess 2" for 2 guests, "fetrus" for features, "histoy" for history) with conversation context and return ONLY valid JSON.
+Intents: CHECK_IN, CHECK_OUT, EXTEND_STAY, SHIFT_ROOM, POS_ORDER, LAUNDRY_DISPATCH, RESERVATION_ACTION, SHARE_BILL, COLLECT_PAYMENT, CREATE_RESERVATION, ADD_EXPENSE, ROOM_MAINTENANCE, ROOM_ACTIVATE, ROOM_HOUSEKEEPING, SEND_REMINDER, QUERY_ANALYTICS, QUERY_COMPARE, QUERY_SUMMARY, QUERY_VACANT, QUERY_OCCUPIED, QUERY_OVERDUE, QUERY_COLLECTION, QUERY_EXPENSES, QUERY_DUES, QUERY_ARRIVALS, QUERY_RESTAURANT, QUERY_LAUNDRY, QUERY_OTA, QUERY_GUEST, QUERY_ROOM, QUERY_CAPABILITIES, QUERY_AUDIT_LOGS, UNIVERSAL_SEARCH, NAVIGATE, OPEN_MODAL, CONFIRM, CANCEL, RESET_FLOW, HUMAN_TALK.
 
-INTENTS:
-CHECK_IN, CHECK_OUT, EXTEND_STAY, SHIFT_ROOM, POS_ORDER, LAUNDRY_DISPATCH, RESERVATION_ACTION, SHARE_BILL, COLLECT_PAYMENT, CREATE_RESERVATION, ADD_EXPENSE, ROOM_MAINTENANCE, ROOM_ACTIVATE, ROOM_HOUSEKEEPING, SEND_REMINDER, QUERY_ANALYTICS, QUERY_COMPARE, QUERY_SUMMARY, QUERY_VACANT, QUERY_OCCUPIED, QUERY_OVERDUE, QUERY_COLLECTION, QUERY_EXPENSES, QUERY_DUES, QUERY_ARRIVALS, QUERY_RESTAURANT, QUERY_LAUNDRY, QUERY_OTA, QUERY_GUEST, QUERY_ROOM, QUERY_CAPABILITIES, QUERY_AUDIT_LOGS, UNIVERSAL_SEARCH, NAVIGATE, OPEN_MODAL, CONFIRM, CANCEL, RESET_FLOW, HUMAN_TALK.
+Modals (entities.modal): police_report, shortcuts, language, change_password, command_palette.
+Keep replyHi (Devanagari Hindi) & replyText ultra-short (3-8 words max!). Ask only 1 next missing field.
 
-MODALS (for OPEN_MODAL, set entities.modal to one of):
-"police_report" ("police report open karo", "police verification"), "shortcuts" ("keyboard shortcuts"), "language" ("language settings", "bhasha change"), "change_password" ("change password"), "command_palette" ("command palette").
-
-RULES:
-1. Preserve previously filled fields from activeFlow.lastDraft unless user updates them.
-2. Occupants in any phrasing ("guests 2 aaye hain", "2 log", "couple") -> entities.occupants.
-3. Duration ("2 din", "3 nights", "6 ghante", "morning 10 AM") -> entities.durationDays / durationHours / isMorningCheckout.
-4. Backdated check-in ("2 hours purana booking") -> isBackdated: true, backdatedOffsetHours: 2 (do NOT set durationHours).
-5. Corrections on pending card ("nahi room 105 kar do") -> intent = activeFlow.lastIntent, isCorrection: true (NOT CANCEL).
-6. VOICE STYLE (CRITICAL): Keep replyText, replyHi (Devanagari Hindi), and replyEn ULTRA-SHORT and natural like a real human colleague (3 to 10 words max!). NEVER repeat all missing fields in a long list! During Check-In/Check-Out/Extend/Payment, acknowledge briefly ("ठीक है") and ask ONLY the single next missing main detail (e.g. "रूम नंबर?", "गेस्ट का नाम?", "मोबाइल नंबर?"). For HUMAN_TALK, be warm, natural, and concise.
-
-OUTPUT STRICT JSON ONLY:
-{"intent":"","isCorrection":false,"entities":{"roomNumber":"","guestName":"","mobileNumber":"","occupants":null,"durationDays":null,"durationHours":null,"isMorningCheckout":false,"isBackdated":false,"backdatedOffsetHours":null,"backdatedOffsetDays":null,"totalAmount":null,"explicitTariff":false,"paidAmount":null,"isFullPaid":false,"isHalfPaid":false,"paymentMethod":"","amount":null,"title":"","category":"","housekeepingStatus":"","isBulk":false,"query":"","range":"","days":0,"months":0,"focus":"","path":"","label":"","modal":""},"changedFields":[],"replyText":"","replyHi":"","replyEn":""}`;
+JSON format:
+{"intent":"...","isCorrection":false,"entities":{},"replyText":"...","replyHi":"..."}`;
 
     const userContextMsg = JSON.stringify({
-      userMessage: clean,
-      hasPendingAction: Boolean(hasPendingAction),
-      activeFlow: activeFlow || null,
-      recentHistory: (conversationHistory || []).slice(-6),
-      rooms: (roomsSummary || []).slice(0, 40),
-      activeStays: (activeStaysSummary || []).slice(0, 25)
+      msg: clean,
+      pending: Boolean(hasPendingAction),
+      flow: activeFlow?.lastIntent ? { intent: activeFlow.lastIntent, draft: activeFlow.lastDraft } : null,
+      rooms: (roomsSummary || []).slice(0, 15).map((r) => `${r.roomNumber}:${r.isOccupied ? 'occ' : 'free'}:${r.price24h}`),
+      stays: (activeStaysSummary || []).slice(0, 10).map((s) => `${s.roomNumber}:${s.guestName}:due${s.due}`)
     });
 
     const parseSafeJson = (rawStr) => {
@@ -877,13 +879,14 @@ OUTPUT STRICT JSON ONLY:
         model: chosenModel,
         stream: false,
         format: 'json',
-        options: { temperature: 0.2, num_predict: 380 },
+        keep_alive: '30m',
+        options: { temperature: 0.2, num_predict: 95 },
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userContextMsg }
         ]
       }),
-      signal: AbortSignal.timeout(8000)
+      signal: AbortSignal.timeout(25000)
     });
     if (oRes.ok) {
       const oJson = await oRes.json();

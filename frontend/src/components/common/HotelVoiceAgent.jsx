@@ -733,90 +733,88 @@ export default function HotelVoiceAgent({
 
         const { rooms, activeStays, reservations } = await loadLiveContext();
 
-        // 0A1. PRIMARY REAL LLM BRAIN (Groq Llama 3.3 70B ~250ms -> Gemini Flash -> Local Parser Fallback)
-        let parsed = null;
-        try {
-          const recentHist = (messagesRef.current || [])
-            .slice(-6)
-            .map((m) => ({ role: m.role, text: String(m.text || '').slice(0, 180) }));
-          const aiRes = await axios.post(
-            `${API}/api/voice-agent/interpret`,
-            {
-              transcript: clean,
-              conversationHistory: recentHist,
-              activeFlow: agentMemoryRef.current,
-              hasPendingAction: Boolean(pendingActionRef.current),
-              roomsSummary: rooms.slice(0, 40).map((r) => ({
-                roomNumber: r.roomNumber,
-                isOccupied: Boolean(r.isOccupied),
-                price24h: r.price24h || 0
-              })),
-              activeStaysSummary: activeStays.slice(0, 25).map((s) => ({
-                roomNumber: s.room?.roomNumber || '',
-                guestName: s.guest?.fullName || '',
-                due: Math.max(0, (Number(s.totalAmount) || 0) - (Number(s.paidAmount) || 0))
-              })),
-              voiceLang
-            },
-            { timeout: 6000 }
-          );
-          if (aiRes.data?.success && aiRes.data?.data?.intent) {
-            const d = aiRes.data.data;
-            const prov = String(aiRes.data.provider || '');
-            setAiProviderBadge(prov.startsWith('ollama:') ? `🦙 ${prov.replace(/^ollama:/i, '')}` : 'Open-Source AI');
-            if (d.intent === 'HUMAN_TALK') {
-              parsed = {
-                intent: 'HUMAN_TALK',
-                raw: clean,
-                entities: {
-                  text: d.replyText || d.replyHi || d.replyEn,
-                  hi: d.replyHi || d.replyText,
-                  en: d.replyEn || d.replyText
-                }
-              };
-            } else {
-              // Merge LLM entities with active draft so previously filled fields are never lost!
-              const prevDraft = agentMemoryRef.current?.lastDraft || {};
-              const isSameFlow = agentMemoryRef.current?.lastIntent === d.intent;
-              const e = d.entities || {};
-              const mergedEntities = isSameFlow
-                ? {
-                    ...prevDraft,
-                    ...Object.fromEntries(
-                      Object.entries(e).filter(([, v]) => v !== '' && v !== null && v !== undefined && v !== false && v !== 0)
-                    ),
-                    // Preserve explicit boolean flags properly
-                    isMorningCheckout: Boolean(e.isMorningCheckout || prevDraft.isMorningCheckout),
-                    isBackdated: Boolean(e.isBackdated || prevDraft.isBackdated),
-                    backdatedCheckInIso: e.backdatedCheckInIso || prevDraft.backdatedCheckInIso || '',
-                    backdatedLabel: e.backdatedLabel || prevDraft.backdatedLabel || ''
-                  }
-                : e;
-              parsed = {
-                intent: d.intent,
-                raw: clean,
-                isFollowUp: isSameFlow,
-                isCorrection: Boolean(d.isCorrection),
-                changedFields: d.changedFields || [],
-                aiReplyText: d.replyText || '',
-                aiReplyHi: d.replyHi || '',
-                aiReplyEn: d.replyEn || '',
-                entities: mergedEntities
-              };
-            }
-          }
-        } catch (_) {}
+        // 0A1. INSTANT-FIRST HYBRID ENGINE:
+        // Step 1: Run local Open-Source NLP (<1ms) first for blazing-fast instant hotel commands.
+        // Step 2: If local NLP returns UNKNOWN (any open-ended human question, complex phrasing, or unseen slang),
+        //         automatically escalate to self-hosted Open-Source Ollama (Qwen2.5:3b)!
+        let parsed = parseHotelVoiceCommand(clean, {
+          rooms,
+          activeStays,
+          hasPendingAction: Boolean(pendingActionRef.current),
+          learnedBrain: overrideBrain || voiceBrain,
+          agentMemory: agentMemoryRef.current
+        });
 
-        // Offline / Fallback to fast local NLP engine if LLM call failed or timed out
-        if (!parsed) {
-          setAiProviderBadge('Local NLP');
-          parsed = parseHotelVoiceCommand(clean, {
-            rooms,
-            activeStays,
-            hasPendingAction: Boolean(pendingActionRef.current),
-            learnedBrain: overrideBrain || voiceBrain,
-            agentMemory: agentMemoryRef.current
-          });
+        if (!parsed || parsed.intent === 'UNKNOWN') {
+          try {
+            const recentHist = (messagesRef.current || [])
+              .slice(-4)
+              .map((m) => ({ role: m.role, text: String(m.text || '').slice(0, 120) }));
+            const aiRes = await axios.post(
+              `${API}/api/voice-agent/interpret`,
+              {
+                transcript: clean,
+                conversationHistory: recentHist,
+                activeFlow: agentMemoryRef.current,
+                hasPendingAction: Boolean(pendingActionRef.current),
+                roomsSummary: rooms.slice(0, 15).map((r) => ({
+                  roomNumber: r.roomNumber,
+                  isOccupied: Boolean(r.isOccupied),
+                  price24h: r.price24h || 0
+                })),
+                activeStaysSummary: activeStays.slice(0, 10).map((s) => ({
+                  roomNumber: s.room?.roomNumber || '',
+                  guestName: s.guest?.fullName || '',
+                  due: Math.max(0, (Number(s.totalAmount) || 0) - (Number(s.paidAmount) || 0))
+                })),
+                voiceLang
+              },
+              { timeout: 25000 }
+            );
+            if (aiRes.data?.success && aiRes.data?.data?.intent) {
+              const d = aiRes.data.data;
+              const prov = String(aiRes.data.provider || '');
+              setAiProviderBadge(prov.startsWith('ollama:') ? `🦙 ${prov.replace(/^ollama:/i, '')}` : 'Open-Source AI');
+              if (d.intent === 'HUMAN_TALK') {
+                parsed = {
+                  intent: 'HUMAN_TALK',
+                  raw: clean,
+                  entities: {
+                    text: d.replyText || d.replyHi || d.replyEn,
+                    hi: d.replyHi || d.replyText,
+                    en: d.replyEn || d.replyText
+                  }
+                };
+              } else {
+                const prevDraft = agentMemoryRef.current?.lastDraft || {};
+                const isSameFlow = agentMemoryRef.current?.lastIntent === d.intent;
+                const e = d.entities || {};
+                const mergedEntities = isSameFlow
+                  ? {
+                      ...prevDraft,
+                      ...Object.fromEntries(
+                        Object.entries(e).filter(([, v]) => v !== '' && v !== null && v !== undefined && v !== false && v !== 0)
+                      ),
+                      isMorningCheckout: Boolean(e.isMorningCheckout || prevDraft.isMorningCheckout),
+                      isBackdated: Boolean(e.isBackdated || prevDraft.isBackdated),
+                      backdatedCheckInIso: e.backdatedCheckInIso || prevDraft.backdatedCheckInIso || '',
+                      backdatedLabel: e.backdatedLabel || prevDraft.backdatedLabel || ''
+                    }
+                  : e;
+                parsed = {
+                  intent: d.intent,
+                  raw: clean,
+                  isFollowUp: isSameFlow,
+                  isCorrection: Boolean(d.isCorrection),
+                  changedFields: d.changedFields || [],
+                  aiReplyText: d.replyText || '',
+                  aiReplyHi: d.replyHi || '',
+                  aiReplyEn: d.replyEn || '',
+                  entities: mergedEntities
+                };
+              }
+            }
+          } catch (_) {}
         }
 
         // 0A2. Natural Human Talk, Date/Time & Instant Calculator
