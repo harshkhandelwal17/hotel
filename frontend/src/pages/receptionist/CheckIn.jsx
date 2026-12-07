@@ -2343,6 +2343,25 @@ const CheckIn = () => {
     return true;
   });
 
+  const voiceSubmitRef = useRef(null);
+  voiceSubmitRef.current = () => {
+    if (!loading && isStep1Valid && isStep2Valid) {
+      handleSubmit();
+    } else if (!isStep1Valid) {
+      setStep(1);
+      toast({ message: 'Please complete Room & Tariff before submitting', type: 'error' });
+    } else if (!isStep2Valid) {
+      setStep(2);
+      toast({ message: 'Guest Name & 10-digit Mobile are required to complete Check-In', type: 'error' });
+    }
+  };
+
+  useEffect(() => {
+    const onVoiceSubmit = () => voiceSubmitRef.current?.();
+    window.addEventListener('voiceCheckInSubmit', onVoiceSubmit);
+    return () => window.removeEventListener('voiceCheckInSubmit', onVoiceSubmit);
+  }, []);
+
   const handleSelectGstRate = (newRate) => {
     const rateNum = Number(newRate);
     const currentHostel = activeHostel || (typeof selectedRoomDetails?.hostel === 'object' ? selectedRoomDetails.hostel : null);
