@@ -5,6 +5,7 @@ import { AuthContext } from '../../context/AuthContext';
 import { Home, Users, Bed, LogOut, Bell, PlusCircle, Building, CreditCard, BarChart3, Hexagon, ShieldCheck, Menu, X, ShieldAlert, LayoutGrid, CalendarCheck, Volume2, VolumeX, Phone, BellRing, ChevronDown, Shirt, Keyboard, Search, Globe, CheckCheck, CheckCircle2, Smartphone, Sparkles, MessageSquare, Trash2, KeyRound, BookOpen, UtensilsCrossed, Layers } from 'lucide-react';
 import GlobalSearch from '../common/GlobalSearch';
 import CommandPalette from '../common/CommandPalette';
+import HotelVoiceAgent from '../common/HotelVoiceAgent';
 import ShortcutsModal from '../common/ShortcutsModal';
 import LanguageSettingsModal from '../common/LanguageSettingsModal';
 import ChangePasswordModal from '../common/ChangePasswordModal';
@@ -1807,6 +1808,9 @@ const AppLayout = ({ children }) => {
         onClose={() => setShowChangePasswordModal(false)}
         user={user}
       />
+
+      {/* Smart Hotel Voice Assistant Agent */}
+      <HotelVoiceAgent globalProperty={globalProperty} user={user} />
       
     </div>
   );

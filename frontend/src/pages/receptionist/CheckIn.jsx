@@ -473,6 +473,73 @@ const CheckIn = () => {
     }
   }, [location.search, rooms]);
 
+  // Apply structured Voice Assistant Check-In drafts seamlessly
+  useEffect(() => {
+    const applyVoiceDraft = (draft) => {
+      if (!draft || typeof draft !== 'object') return;
+      sessionStorage.removeItem('voice_checkin_draft');
+
+      setLinkedReservation(null);
+      setIsGroupMode(false);
+      setGroupSelectedRooms([]);
+
+      setStayInfo((prev) => {
+        const next = {
+          ...prev,
+          room: draft.roomId || prev.room,
+          occupants: draft.occupants ? Math.max(1, Number(draft.occupants)) : prev.occupants,
+          durationDays: draft.durationDays !== null && draft.durationDays !== undefined ? Number(draft.durationDays) : prev.durationDays,
+          durationHours: draft.durationHours !== null && draft.durationHours !== undefined ? Number(draft.durationHours) : prev.durationHours,
+          isMorningCheckout: Boolean(draft.isMorningCheckout),
+          paidAmount: draft.paidAmount !== null && draft.paidAmount !== undefined ? String(draft.paidAmount) : prev.paidAmount,
+          paymentMethod: draft.paymentMethod || prev.paymentMethod
+        };
+        if (draft.totalAmount !== null && draft.totalAmount !== undefined && Number(draft.totalAmount) > 0) {
+          return applyAutoTariff(next, Number(draft.totalAmount), true);
+        }
+        return next;
+      });
+
+      if (draft.guestName || draft.mobileNumber) {
+        setGuests((prev) => {
+          const updated = [...prev];
+          if (!updated[0]) {
+            updated[0] = { fullName: '', mobileNumber: '', idProofType: 'Aadhaar', idProofNumber: '', _id: null, isSearching: false };
+          }
+          updated[0] = {
+            ...updated[0],
+            fullName: draft.guestName || updated[0].fullName,
+            mobileNumber: draft.mobileNumber || updated[0].mobileNumber
+          };
+          return updated;
+        });
+
+        if (draft.mobileNumber && draft.mobileNumber.length === 10) {
+          setTimeout(() => {
+            searchGuestRef.current?.(0, draft.mobileNumber);
+          }, 120);
+        }
+      }
+
+      if (draft.roomId && (draft.guestName || draft.mobileNumber) && Number(draft.totalAmount) > 0) {
+        setStep(2);
+      } else {
+        setStep(1);
+      }
+    };
+
+    try {
+      const savedDraft = sessionStorage.getItem('voice_checkin_draft');
+      if (savedDraft) {
+        applyVoiceDraft(JSON.parse(savedDraft));
+      }
+    } catch (_) {}
+
+    const onVoiceFill = (e) => applyVoiceDraft(e?.detail);
+    window.addEventListener('voiceCheckInFill', onVoiceFill);
+    return () => window.removeEventListener('voiceCheckInFill', onVoiceFill);
+  }, []);
+
   const applyAutoTariff = (prevState, rawBaseAmount, forceUpdate = false) => {
     const cleanBase = Math.max(0, Number(rawBaseAmount) || 0);
     if (!forceUpdate && (prevState.priceManuallyEdited || linkedReservation)) {
