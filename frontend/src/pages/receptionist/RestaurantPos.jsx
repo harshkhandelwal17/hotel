@@ -586,16 +586,22 @@ export default function RestaurantPos() {
   // ⌨️ FAST DISH CODE / KEYBOARD SEARCH
   const handleSearchKeyDown = (e) => {
     if (e.key === 'Enter' && searchQuery.trim()) {
-      const q = searchQuery.trim().toUpperCase();
+      const raw = searchQuery.trim();
+      const mulMatch = raw.match(/^(\d+)\*(.+)$/);
+      const qty = mulMatch ? Math.max(1, parseInt(mulMatch[1], 10)) : 1;
+      const q = (mulMatch ? mulMatch[2] : raw).trim().toUpperCase();
+
       // Match exact itemCode or single filtered item
       const exactCode = menuItems.find(it => (it.itemCode || '').toUpperCase() === q && it.isAvailable);
       if (exactCode) {
-        addToCart(exactCode);
+        for (let k = 0; k < qty; k++) addToCart(exactCode);
         setSearchQuery('');
         return;
       }
-      if (filteredMenuItems.length === 1 && filteredMenuItems[0].isAvailable) {
-        addToCart(filteredMenuItems[0]);
+      const nameMatches = menuItems.filter(it => it.isAvailable && it.name.toLowerCase().includes(q.toLowerCase()));
+      if ((mulMatch && nameMatches.length === 1) || (!mulMatch && filteredMenuItems.length === 1 && filteredMenuItems[0].isAvailable)) {
+        const target = mulMatch ? nameMatches[0] : filteredMenuItems[0];
+        for (let k = 0; k < qty; k++) addToCart(target);
         setSearchQuery('');
         return;
       }
