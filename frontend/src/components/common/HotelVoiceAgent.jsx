@@ -721,6 +721,9 @@ export default function HotelVoiceAgent({
                 isFollowUp: isSameFlow,
                 isCorrection: Boolean(d.isCorrection),
                 changedFields: d.changedFields || [],
+                aiReplyText: d.replyText || '',
+                aiReplyHi: d.replyHi || '',
+                aiReplyEn: d.replyEn || '',
                 entities: mergedEntities
               };
             }
@@ -1187,36 +1190,42 @@ export default function HotelVoiceAgent({
               paymentMethod: draft.paymentMethod || 'Cash'
             };
             setPendingAction(checkInAct);
-            const prefix = parsed.isCorrection && captured ? `✏️ Update kar diya (${captured})! ` : '✅ Sab details fill ho gayi! ';
-            const msg = `${prefix}Room ${draft.roomNumber}, ${draft.guestName}, ₹${draft.totalAmount}${draft.paidAmount ? `, Adv ₹${draft.paidAmount} (${draft.paymentMethod || 'Cash'})` : ''}. Confirm karne ke liye "Haan" bolein (ya koi detail badalne ke liye seedha bol dein).`;
+            const msg = parsed.isCorrection
+              ? `✏️ Update ho gaya: Room ${draft.roomNumber}, ${draft.guestName}, ₹${draft.totalAmount}. Confirm?`
+              : `✅ Ready: Room ${draft.roomNumber}, ${draft.guestName}, ₹${draft.totalAmount}${draft.paidAmount ? ` (Adv ₹${draft.paidAmount})` : ''}. Confirm karein?`;
             pushMsg('agent', msg, { slots: filledSlots });
             speakReply(
-              `${parsed.isCorrection ? 'अपडेट कर दिया गया है।' : 'सब जानकारी तैयार है।'} रूम ${draft.roomNumber}, ${draft.guestName}, कुल ${draft.totalAmount} रुपये। कन्फर्म करने के लिए हाँ बोलें।`,
-              `${parsed.isCorrection ? 'Updated.' : 'All details are ready for'} Room ${draft.roomNumber}, ${draft.guestName}, total ${draft.totalAmount} rupees. Say confirm to submit.`,
+              parsed.isCorrection
+                ? `अपडेट हो गया। कन्फर्म करूँ?`
+                : `रूम ${draft.roomNumber}, ${draft.guestName}, ${draft.totalAmount} रुपये। कन्फर्म करूँ?`,
+              parsed.isCorrection
+                ? 'Updated. Confirm?'
+                : `Room ${draft.roomNumber}, ${draft.guestName}, ${draft.totalAmount} rupees. Confirm?`,
               voiceLang,
               voiceSpeakEnabled,
               () => { maybeAutoListen(); }
             );
           } else {
             setPendingAction(null);
-            const nextAsk = missing.join(', ');
-            const hiAsk = missing
-              .map((m) =>
-                m === 'room number'
-                  ? 'रूम नंबर'
-                  : m === 'guest ka naam'
-                    ? 'गेस्ट का नाम'
-                    : m === '10-digit mobile number'
-                      ? '10 अंकों का मोबाइल नंबर'
-                      : 'रूम का किराया'
-              )
-              .join(' और ');
-            const ackText = captured ? `✓ ${captured} fill kar diya!` : '✓ Check-In shuru kar diya!';
-            const msg = `${ackText} Ab bas ${nextAsk} aur batao (kisi bhi order me bol sakte hain):`;
+            // Ask ONLY the single next missing main detail in a crisp 3-5 word natural human prompt!
+            const nextOne = missing[0];
+            const promptMap = {
+              'room number': { text: 'Room number?', hi: 'रूम नंबर?', en: 'Room number?' },
+              'guest ka naam': { text: 'Guest ka naam?', hi: 'गेस्ट का नाम?', en: 'Guest name?' },
+              '10-digit mobile number': { text: 'Mobile number?', hi: 'मोबाइल नंबर?', en: 'Mobile number?' },
+              'room rate': { text: 'Room rate?', hi: 'किराया कितना?', en: 'Room rate?' }
+            };
+            const ask = promptMap[nextOne] || { text: `${nextOne}?`, hi: `${nextOne}?`, en: `${nextOne}?` };
+            const useAiShort = parsed.aiReplyHi && parsed.aiReplyHi.length <= 75;
+            const msg = useAiShort && parsed.aiReplyText
+              ? parsed.aiReplyText
+              : captured
+                ? `✓ ${captured} — ${ask.text}`
+                : ask.text;
             pushMsg('agent', msg, { slots: filledSlots });
             speakReply(
-              `${captured ? 'जानकारी भर दी गई है।' : 'चेक इन शुरू हो गया है।'} अब कृपया ${hiAsk} और बताएं।`,
-              `Got it. Now please tell me ${missing.join(' and ')}.`,
+              useAiShort ? parsed.aiReplyHi : (captured ? `ठीक है, ${ask.hi}` : ask.hi),
+              useAiShort && parsed.aiReplyEn ? parsed.aiReplyEn : (captured ? `Got it. ${ask.en}` : ask.en),
               voiceLang,
               voiceSpeakEnabled,
               () => { maybeAutoListen(); }
