@@ -2420,13 +2420,17 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
                                         ? 'Confirm Housekeeping'
                                         : 'Confirm Payment'}
                       </span>
-                      <span className="text-[11px] font-black text-gray-900 bg-white px-2 py-0.5 rounded-lg border border-amber-200">
-                        Room {pendingAction.roomNumber}
-                      </span>
+                      {pendingAction.roomNumber && (
+                        <span className="text-[11px] font-black text-gray-900 bg-white px-2 py-0.5 rounded-lg border border-amber-200">
+                          Room {pendingAction.roomNumber}
+                        </span>
+                      )}
                     </div>
 
                     <div className="text-xs font-bold text-gray-800 space-y-1">
-                      <div>Guest: <span className="font-black">{pendingAction.guestName}</span>{pendingAction.mobileNumber ? ` (${pendingAction.mobileNumber})` : ''}</div>
+                      {pendingAction.guestName && (
+                        <div>Guest: <span className="font-black">{pendingAction.guestName}</span>{pendingAction.mobileNumber ? ` (${pendingAction.mobileNumber})` : ''}</div>
+                      )}
                       {pendingAction.type === 'CHECK_IN_SUBMIT' && (
                         <div className="flex items-center justify-between">
                           <span>Tariff: ₹{pendingAction.totalAmount.toLocaleString('en-IN')}</span>
@@ -2453,10 +2457,40 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
                           Collect ₹{pendingAction.amount.toLocaleString('en-IN')} via {pendingAction.paymentMethod}
                         </div>
                       )}
+                      {pendingAction.type === 'ADD_EXPENSE' && (
+                        <div className="space-y-0.5">
+                          <div>{pendingAction.title} <span className="text-gray-500">({pendingAction.category})</span></div>
+                          <div className="font-black text-rose-700">
+                            ₹{Number(pendingAction.amount || 0).toLocaleString('en-IN')} ({pendingAction.paymentMethod})
+                          </div>
+                        </div>
+                      )}
+                      {pendingAction.type === 'CREATE_RESERVATION' && (
+                        <div>
+                          {format(new Date(pendingAction.checkInDate), 'dd MMM')} • {pendingAction.durationDays}d
+                          {pendingAction.advanceAmount > 0 ? ` • Adv ₹${pendingAction.advanceAmount} (${pendingAction.paymentMethod})` : ''}
+                        </div>
+                      )}
+                      {pendingAction.type === 'SEND_REMINDER' && (
+                        <div className="text-emerald-800">
+                          {pendingAction.targets?.length === 1
+                            ? `WhatsApp reminder for ₹${pendingAction.targets[0].due.toLocaleString('en-IN')} pending`
+                            : `Bulk WhatsApp reminders for ${pendingAction.targets?.length || 0} guests`}
+                        </div>
+                      )}
+                      {pendingAction.type === 'ROOM_MAINTENANCE' && (
+                        <div className="text-amber-900">Put Room {pendingAction.roomNumber} under Maintenance</div>
+                      )}
+                      {pendingAction.type === 'ROOM_ACTIVATE' && (
+                        <div className="text-emerald-800">Resolve Maintenance & set Room {pendingAction.roomNumber} Active</div>
+                      )}
+                      {pendingAction.type === 'ROOM_HOUSEKEEPING' && (
+                        <div className="text-indigo-900">Set Housekeeping Status → {pendingAction.housekeepingStatus}</div>
+                      )}
                     </div>
 
                     {/* Payment Method Quick Toggle on Card */}
-                    {(pendingAction.type === 'CHECK_OUT' || pendingAction.type === 'COLLECT_PAYMENT') && (
+                    {(pendingAction.type === 'CHECK_OUT' || pendingAction.type === 'COLLECT_PAYMENT' || pendingAction.type === 'ADD_EXPENSE') && (
                       <div className="flex items-center gap-1">
                         {['Cash', 'UPI', 'Card'].map((pm) => (
                           <button

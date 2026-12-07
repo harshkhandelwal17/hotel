@@ -743,6 +743,9 @@ exports.getVoiceAuditLogs = async (req, res, next) => {
   }
 };
 
+// 30-second in-memory Ollama probe cache (0ms latency when offline, skips /api/tags roundtrip when online)
+let _ollamaProbeCache = { checkedAt: 0, model: '' };
+
 // @desc    100% Open-Source Self-Hosted LLM Brain (Local Ollama: Qwen2.5 / Llama3.2 / Gemma / Mistral)
 //          ZERO 3rd-party cloud AI APIs, ZERO API keys, ₹0 cost!
 //          Auto-discovers installed Ollama open-source model; falls back instantaneously to local NLP if Ollama is not running.
@@ -779,23 +782,35 @@ exports.interpretVoiceWithAI = async (req, res) => {
       'mistral:latest'
     ].filter(Boolean);
 
-    // Quick 700ms probe to see if self-hosted Ollama is running and which open-source model is installed
+    // Use 30s cached Ollama status so there is ZERO lag when offline and 1 fewer roundtrip when online
     let chosenModel = '';
-    try {
-      const tagsRes = await fetch(`${ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(700) });
-      if (!tagsRes.ok) {
-        return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Ollama not running' });
+    const nowMs = Date.now();
+    if (nowMs - _ollamaProbeCache.checkedAt < 30000) {
+      chosenModel = _ollamaProbeCache.model;
+      if (!chosenModel) {
+        return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Ollama offline (cached)' });
       }
-      const tagsJson = await tagsRes.json();
-      const installed = (tagsJson.models || []).map((m) => m.name);
-      if (installed.length === 0) {
-        return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'No Ollama model installed' });
+    } else {
+      try {
+        const tagsRes = await fetch(`${ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(700) });
+        if (!tagsRes.ok) {
+          _ollamaProbeCache = { checkedAt: nowMs, model: '' };
+          return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Ollama not running' });
+        }
+        const tagsJson = await tagsRes.json();
+        const installed = (tagsJson.models || []).map((m) => m.name);
+        chosenModel =
+          installed.length > 0
+            ? preferredModels.find((p) => installed.some((inst) => inst === p || inst.startsWith(p.split(':')[0]))) || installed[0]
+            : '';
+        _ollamaProbeCache = { checkedAt: nowMs, model: chosenModel };
+        if (!chosenModel) {
+          return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'No Ollama model installed' });
+        }
+      } catch (_) {
+        _ollamaProbeCache = { checkedAt: nowMs, model: '' };
+        return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Ollama offline — using local NLP' });
       }
-      chosenModel =
-        preferredModels.find((p) => installed.some((inst) => inst === p || inst.startsWith(p.split(':')[0]))) ||
-        installed[0];
-    } catch (_) {
-      return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Ollama offline — using local NLP' });
     }
 
     const nowIst = new Date().toLocaleString('en-IN', {
