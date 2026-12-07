@@ -526,12 +526,42 @@ function matchHumanSmallTalkAndUtility(originalRaw, norm) {
     };
   }
 
-  // 4. Greetings & Natural Human Small Talk
-  if (/^(?:hello|hi|hey|namaste|namaskar|good\s*(?:morning|afternoon|evening)|हेलो|हैलो|नमस्ते|नमस्कार|हाय|सुप्रभात)(?:\s+(?:nx|bhai|bro|sir|agent|ji))?[!.?]*$/i.test(raw)) {
+  // 4. Greetings & Natural Human Small Talk (contextual to Morning / Afternoon / Evening / Namaste)
+  if (/^(?:good\s*morning|gm|सुप्रभात)(?:\s+(?:nx|bhai|bro|sir|agent|ji))?[!.?]*$/i.test(raw)) {
     return {
       intent: 'HUMAN_TALK',
       entities: {
-        text: '🙏 Namaste! Main NX Smart Hotel Assistant hoon — bataiye kya madad karoon? (Check-In, Check-Out, Collection, Rooms, ya koi bhi sawaal!)',
+        text: '☀️ Good morning! Subah ki shuruaat mast ho — bataiye aaj hotel me kya kaam karein?',
+        hi: 'गुड मॉर्निंग! सुबह की शुरुआत शानदार हो। बताइए आज होटल में क्या मदद करूँ?',
+        en: 'Good morning! Wishing you a great day ahead. How can I help you at the hotel today?'
+      }
+    };
+  }
+  if (/^(?:good\s*afternoon|ga)(?:\s+(?:nx|bhai|bro|sir|agent|ji))?[!.?]*$/i.test(raw)) {
+    return {
+      intent: 'HUMAN_TALK',
+      entities: {
+        text: '🌤️ Good afternoon! Bataiye abhi kaunsa kaam handle karoon?',
+        hi: 'गुड आफ्टरनून! बताइए अभी कौन सा काम करना है?',
+        en: 'Good afternoon! What can I help you with right now?'
+      }
+    };
+  }
+  if (/^(?:good\s*evening|ge)(?:\s+(?:nx|bhai|bro|sir|agent|ji))?[!.?]*$/i.test(raw)) {
+    return {
+      intent: 'HUMAN_TALK',
+      entities: {
+        text: '🌆 Good evening! Bataiye shaam ka kaunsa kaam karwana hai — check-in, collection, ya summary?',
+        hi: 'गुड इवनिंग! बताइए शाम का कौन सा काम करना है?',
+        en: 'Good evening! How can I assist you this evening?'
+      }
+    };
+  }
+  if (/^(?:hello|hi|hey|namaste|namaskar|हेलो|हैलो|नमस्ते|नमस्कार|हाय)(?:\s+(?:nx|bhai|bro|sir|agent|ji))?[!.?]*$/i.test(raw)) {
+    return {
+      intent: 'HUMAN_TALK',
+      entities: {
+        text: '🙏 Namaste! Main NX Open-Source Assistant hoon — bataiye kya madad karoon?',
         hi: 'नमस्ते! मैं एनएक्स स्मार्ट होटल असिस्टेंट हूँ। बताइए क्या मदद करूँ?',
         en: 'Hello! I am your NX Smart Hotel Assistant. How can I help you today?'
       }

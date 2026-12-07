@@ -265,12 +265,12 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
     {
       id: 'welcome',
       role: 'agent',
-      text: 'Namaste! Main NX AI hoon (Llama 3.3 + Gemini powered). Kisi bhi tarah normal baat karein ya command dein — Check-In, Check-Out, Guests/Duration, Reports, ya "Good morning"!'
+      text: 'Namaste! Main NX Open-Source AI hoon (100% self-hosted, zero 3rd-party API). Kisi bhi tarah normal baat karein ya command dein — Check-In, Check-Out, Guests/Duration, Reports, ya "Good morning"!'
     }
   ]);
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
-  const [aiProviderBadge, setAiProviderBadge] = useState('AI Ready');
+  const [aiProviderBadge, setAiProviderBadge] = useState('Open-Source AI');
 
   // Pending confirmed action card (checkout / extend / payment / checkin)
   const [pendingAction, setPendingAction] = useState(null);
@@ -677,7 +677,8 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           );
           if (aiRes.data?.success && aiRes.data?.data?.intent) {
             const d = aiRes.data.data;
-            setAiProviderBadge(aiRes.data.provider?.startsWith('groq') ? '⚡ Llama 3.3' : '✨ Gemini AI');
+            const modelTag = String(aiRes.data.provider || '').replace(/^ollama:/i, '');
+            setAiProviderBadge(modelTag ? `🦙 ${modelTag}` : 'Open-Source LLM');
             if (d.intent === 'HUMAN_TALK') {
               parsed = {
                 intent: 'HUMAN_TALK',
@@ -728,6 +729,39 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             learnedBrain: overrideBrain || voiceBrain,
             agentMemory: agentMemoryRef.current
           });
+        }
+
+        // 0A2. Natural Human Talk, Date/Time & Instant Calculator
+        if (parsed.intent === 'HUMAN_TALK') {
+          const { text, hi, en } = parsed.entities || {};
+          pushMsg('agent', text || hi || en);
+          const isBye = /\b(?:bye|goodbye|alvida|good\s*night)\b|बाय|शुभ\s*रात्रि/i.test(clean);
+          if (isBye) manualMicPausedRef.current = true;
+          speakAndListen(hi, en, !isBye);
+          return;
+        }
+
+        // 0A3. Live App Features & Capabilities Discovery ("kitne features hain is app me")
+        if (parsed.intent === 'QUERY_CAPABILITIES') {
+          let caps = [];
+          try {
+            const cRes = await axios.get(`${API}/api/voice-agent/capabilities`);
+            caps = cRes.data?.data || [];
+          } catch (_) {}
+          const modules = [...new Set(caps.map((c) => c.module))];
+          const msg =
+            `✨ NX AI Voice OS me kul ${caps.length || 21} smart features hain (${modules.length || 10} modules me):\n` +
+            `• Front Desk: Walk-in & Backdated Check-In, Check-Out, Stay Extend, Reservations\n` +
+            `• Finance & BI: Payments, Expenses, Pending Dues, 1-Month/Custom Earning Analytics, Month Comparison\n` +
+            `• Operations: Rooms, Maintenance, Housekeeping, Restaurant POS, Laundry, OTA Sync\n` +
+            `• Smart Tools: Universal Search, WhatsApp Reminders, Guest Directory, Audit Logs, Date/Time & Calculator!`;
+          pushMsg('agent', msg);
+          speakAndListen(
+            `इस ऐप में कुल ${caps.length || 21} स्मार्ट फीचर्स हैं: वॉइस चेक इन और बैकडेटेड एंट्री, चेक आउट, स्टे एक्सटेंड, रिजर्वेशन, पेमेंट और खर्चा एंट्री, मंथली कमाई रिपोर्ट, रूम मेंटेनेंस, रेस्टोरेंट पीओएस, लॉन्ड्री, व्हाट्सएप रिमाइंडर और यूनिवर्सल सर्च।`,
+            `This app has ${caps.length || 21} smart voice capabilities across front desk, finance, reports, restaurant POS, laundry, room maintenance, WhatsApp reminders, and universal search.`,
+            true
+          );
+          return;
         }
 
         // 0A2. Natural Human Talk, Date/Time & Instant Calculator

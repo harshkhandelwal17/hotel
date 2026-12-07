@@ -743,9 +743,9 @@ exports.getVoiceAuditLogs = async (req, res, next) => {
   }
 };
 
-// @desc    Real LLM AI Brain (Groq Llama-3.3-70B primary ~250ms + Google Gemini Flash fallback)
-//          Understands ANY natural Hindi/Hinglish/English human conversation, out-of-order slots,
-//          occupants ("guests 2 aaye hain"), duration, backdated check-ins, and all 21 software operations!
+// @desc    100% Open-Source Self-Hosted LLM Brain (Local Ollama: Qwen2.5 / Llama3.2 / Gemma / Mistral)
+//          ZERO 3rd-party cloud AI APIs, ZERO API keys, ₹0 cost!
+//          Auto-discovers installed Ollama open-source model; falls back instantaneously to local NLP if Ollama is not running.
 // @route   POST /api/voice-agent/interpret
 // @access  Private
 exports.interpretVoiceWithAI = async (req, res) => {
@@ -765,10 +765,37 @@ exports.interpretVoiceWithAI = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Transcript required' });
     }
 
-    const groqKey = process.env.GROQ_API_KEY;
-    const geminiKey = process.env.GEMINI_API_KEY;
-    if (!groqKey && !geminiKey) {
-      return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'No LLM API key configured' });
+    const ollamaUrl = (process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+    const preferredModels = [
+      process.env.OLLAMA_MODEL,
+      'qwen2.5:7b',
+      'qwen2.5:3b',
+      'qwen2.5:latest',
+      'llama3.2:3b',
+      'llama3.2:latest',
+      'llama3.1:8b',
+      'gemma3:4b',
+      'gemma2:2b',
+      'mistral:latest'
+    ].filter(Boolean);
+
+    // Quick 700ms probe to see if self-hosted Ollama is running and which open-source model is installed
+    let chosenModel = '';
+    try {
+      const tagsRes = await fetch(`${ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(700) });
+      if (!tagsRes.ok) {
+        return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Ollama not running' });
+      }
+      const tagsJson = await tagsRes.json();
+      const installed = (tagsJson.models || []).map((m) => m.name);
+      if (installed.length === 0) {
+        return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'No Ollama model installed' });
+      }
+      chosenModel =
+        preferredModels.find((p) => installed.some((inst) => inst === p || inst.startsWith(p.split(':')[0]))) ||
+        installed[0];
+    } catch (_) {
+      return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Ollama offline — using local NLP' });
     }
 
     const nowIst = new Date().toLocaleString('en-IN', {
@@ -782,96 +809,26 @@ exports.interpretVoiceWithAI = async (req, res) => {
       hour12: true
     });
 
-    const systemPrompt = `You are NX, an ultra-smart, warm, human-like AI Voice Operating System for an Indian Hotel / Hostel Management Software (NX Hotel).
+    const systemPrompt = `You are NX, an ultra-smart, warm, human-like Open-Source AI Voice Operating System for an Indian Hotel / Hostel Management Software (NX Hotel).
 Current IST Date & Time: ${nowIst}.
 User Role: ${req.user?.role || 'receptionist'}.
 Preferred Voice Language: ${voiceLang === 'hi-IN' ? 'Hindi/Hinglish' : 'Indian English'}.
 
-YOUR JOB:
-Analyze the user's natural spoken Hindi / Hinglish / English message (which may contain voice-to-text typos like "चेकिंग" for check-in, "gusess 2" for 2 guests, "fetrus" for features, "histoy" for history) along with the conversation context and active draft, and return ONLY a single valid JSON object.
+Analyze the user's natural Hindi / Hinglish / English message (including STT typos like "चेकिंग" for check-in, "gusess 2" for 2 guests, "fetrus" for features, "histoy" for history) with conversation context and return ONLY valid JSON.
 
-AVAILABLE INTENTS (pick the single best one):
-- CHECK_IN: Start or continue filling a guest Check-In (walk-in or backdated). Use this ALSO when activeFlow.lastIntent is "CHECK_IN" and user provides ANY check-in detail like guests/occupants ("guests 2 aaye hain", "couple hai"), duration ("2 din", "6 ghante", "morning 10 AM"), room number, name, mobile, rate, advance, payment mode, or correction ("nahi room 105 kar do").
-- CHECK_OUT: Check out an occupied room/guest (or continue active CHECK_OUT flow / correction).
-- EXTEND_STAY: Extend an active guest's stay by N days (or continue active EXTEND_STAY flow).
-- COLLECT_PAYMENT: Record cash/UPI/card payment on an active occupied room.
-- CREATE_RESERVATION: Create a new future/advance booking/reservation.
-- ADD_EXPENSE: Record a hotel expense (e.g. "500 bijli ka kharcha cash se").
-- ROOM_MAINTENANCE: Put a room under maintenance.
-- ROOM_ACTIVATE: Resolve maintenance / make room active.
-- ROOM_HOUSEKEEPING: Mark room Clean, Dirty, or Cleaning.
-- SEND_REMINDER: Send WhatsApp payment reminder to a guest (or bulk "sabko"). Resolve pronouns like "usko/uska" from activeFlow/conversationHistory!
-- QUERY_ANALYTICS: Financial report for ANY date range ("1 month me kitna earn kiya", "pichle 7 din ka kharcha", "kal ka collection", "is mahine ki restaurant sale"). Set range: "today"|"yesterday"|"last_7_days"|"this_month"|"last_month"|"last_30_days"|"last_n_days"|"last_n_months"|"this_year", days, months, focus: "earning"|"expenses"|"restaurant".
-- QUERY_COMPARE: Compare this month vs last month.
-- QUERY_SUMMARY: Full hotel daily overview / briefing.
-- QUERY_VACANT: Vacant / available rooms.
-- QUERY_OCCUPIED: Occupied rooms / occupancy % / in-house guest count.
-- QUERY_OVERDUE: Overdue checkouts / today's departures.
-- QUERY_COLLECTION: Today's cash/UPI/drawer collection.
-- QUERY_EXPENSES: Today's expenses.
-- QUERY_DUES: Pending dues (overall or for a specific guest like "Rahul ka kitna baaki hai").
-- QUERY_ARRIVALS: Today's expected reservation arrivals.
-- QUERY_RESTAURANT: Today's restaurant POS sales & kitchen orders.
-- QUERY_LAUNDRY: Pending laundry batches / clothes at dhobi.
-- QUERY_OTA: OTA sync status (MakeMyTrip/Goibibo/Booking.com).
-- QUERY_GUEST: Lookup a specific guest's history by name or mobile.
-- QUERY_ROOM: Specific room's current status/guest/bill.
-- QUERY_CAPABILITIES: User asks what features/modules this app or AI has.
-- QUERY_AUDIT_LOGS: Admin asks to see AI voice audit logs.
-- UNIVERSAL_SEARCH: Search across all modules for a name/phone/keyword.
-- NAVIGATE: Open a screen. Allowed paths: "/dashboard", "/checkin", "/checkouts", "/rooms", "/reservations", "/payments", "/laundry", "/guests", "/register", "/restaurant", "/ota-sync", "/admin/reports", "/admin/staff", "/admin/rooms", "/admin/hostels". ("history open karo" -> "/register", "guest history" -> "/guests", "payment history" -> "/payments").
-- CONFIRM: ONLY when hasPendingAction is true AND user is purely confirming ("haan", "yes", "confirm", "ok", "kar do") WITHOUT changing any field.
-- CANCEL: ONLY when hasPendingAction is true AND user is purely cancelling ("nahi", "cancel", "mat karo") WITHOUT giving a correction.
-- RESET_FLOW: User wants to start fresh / clear draft ("naya shuru karo", "reset").
-- HUMAN_TALK: Any natural human conversation, greeting ("good morning", "kaise ho", "kya chal raha hai"), date/time question, math calculation, hospitality advice, or general question! Write a warm, natural, genuinely human reply in replyText (Hinglish), replyHi (natural Devanagari Hindi for TTS), and replyEn (English). NEVER sound robotic or repetitive!
+INTENTS:
+CHECK_IN, CHECK_OUT, EXTEND_STAY, COLLECT_PAYMENT, CREATE_RESERVATION, ADD_EXPENSE, ROOM_MAINTENANCE, ROOM_ACTIVATE, ROOM_HOUSEKEEPING, SEND_REMINDER, QUERY_ANALYTICS, QUERY_COMPARE, QUERY_SUMMARY, QUERY_VACANT, QUERY_OCCUPIED, QUERY_OVERDUE, QUERY_COLLECTION, QUERY_EXPENSES, QUERY_DUES, QUERY_ARRIVALS, QUERY_RESTAURANT, QUERY_LAUNDRY, QUERY_OTA, QUERY_GUEST, QUERY_ROOM, QUERY_CAPABILITIES, QUERY_AUDIT_LOGS, UNIVERSAL_SEARCH, NAVIGATE, CONFIRM, CANCEL, RESET_FLOW, HUMAN_TALK.
 
-CRITICAL SLOT EXTRACTION RULES:
-1. For CHECK_IN, ALWAYS preserve previously filled fields from activeFlow.lastDraft UNLESS the user is updating/changing them!
-2. Understand occupants in ANY phrasing: "guests 2 aaye hain", "2 log hain", "do aadmi", "couple", "3 guests", "ek akela hai" -> set entities.occupants (integer).
-3. Understand duration in ANY phrasing: "2 din", "3 nights", "6 ghante", "subah 10 baje tak" (isMorningCheckout: true) -> set entities.durationDays or entities.durationHours.
-4. Understand backdated check-in: "2 hours purana booking/check-in" -> isBackdated: true, backdatedOffsetHours: 2 (do NOT set durationHours to 2!). "kal ka backdated check-in" -> isBackdated: true, backdatedOffsetDays: 1.
-5. Understand corrections on pending card: If hasPendingAction is true and user says "nahi room 105 kar do" or "guests 3 kar do", set intent to activeFlow.lastIntent and isCorrection: true (do NOT return CANCEL!).
-6. Match room numbers against Rooms Context when possible.
+RULES:
+1. Preserve previously filled fields from activeFlow.lastDraft unless user updates them.
+2. Occupants in any phrasing ("guests 2 aaye hain", "2 log", "couple") -> entities.occupants.
+3. Duration ("2 din", "3 nights", "6 ghante", "morning 10 AM") -> entities.durationDays / durationHours / isMorningCheckout.
+4. Backdated check-in ("2 hours purana booking") -> isBackdated: true, backdatedOffsetHours: 2 (do NOT set durationHours).
+5. Corrections on pending card ("nahi room 105 kar do") -> intent = activeFlow.lastIntent, isCorrection: true (NOT CANCEL).
+6. For HUMAN_TALK (greetings like "good morning", general chat, date/time, math, advice), write warm natural replies in replyText (Hinglish), replyHi (Devanagari Hindi), replyEn (English).
 
-OUTPUT STRICT JSON ONLY (no markdown, no explanation):
-{
-  "intent": "STRING",
-  "isCorrection": false,
-  "entities": {
-    "roomNumber": "",
-    "guestName": "",
-    "mobileNumber": "",
-    "occupants": null,
-    "durationDays": null,
-    "durationHours": null,
-    "isMorningCheckout": false,
-    "isBackdated": false,
-    "backdatedOffsetHours": null,
-    "backdatedOffsetDays": null,
-    "totalAmount": null,
-    "explicitTariff": false,
-    "paidAmount": null,
-    "isFullPaid": false,
-    "isHalfPaid": false,
-    "paymentMethod": "",
-    "amount": null,
-    "title": "",
-    "category": "",
-    "housekeepingStatus": "",
-    "isBulk": false,
-    "query": "",
-    "range": "",
-    "days": 0,
-    "months": 0,
-    "focus": "",
-    "path": "",
-    "label": ""
-  },
-  "changedFields": [],
-  "replyText": "",
-  "replyHi": "",
-  "replyEn": ""
-}`;
+OUTPUT STRICT JSON ONLY:
+{"intent":"","isCorrection":false,"entities":{"roomNumber":"","guestName":"","mobileNumber":"","occupants":null,"durationDays":null,"durationHours":null,"isMorningCheckout":false,"isBackdated":false,"backdatedOffsetHours":null,"backdatedOffsetDays":null,"totalAmount":null,"explicitTariff":false,"paidAmount":null,"isFullPaid":false,"isHalfPaid":false,"paymentMethod":"","amount":null,"title":"","category":"","housekeepingStatus":"","isBulk":false,"query":"","range":"","days":0,"months":0,"focus":"","path":"","label":""},"changedFields":[],"replyText":"","replyHi":"","replyEn":""}`;
 
     const userContextMsg = JSON.stringify({
       userMessage: clean,
@@ -889,92 +846,38 @@ OUTPUT STRICT JSON ONLY (no markdown, no explanation):
         .trim();
       const first = cleaned.indexOf('{');
       const last = cleaned.lastIndexOf('}');
-      if (first !== -1 && last !== -1) {
-        return JSON.parse(cleaned.slice(first, last + 1));
-      }
+      if (first !== -1 && last !== -1) return JSON.parse(cleaned.slice(first, last + 1));
       return JSON.parse(cleaned);
     };
 
-    let aiResult = null;
-    let provider = '';
+    const oRes = await fetch(`${ollamaUrl}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: chosenModel,
+        stream: false,
+        format: 'json',
+        options: { temperature: 0.2, num_predict: 380 },
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userContextMsg }
+        ]
+      }),
+      signal: AbortSignal.timeout(8000)
+    });
 
-    // 1. PRIMARY: Groq Llama 3.3 70B Versatile (Ultra-fast ~250ms, human-level Hindi/Hinglish/English!)
-    if (groqKey) {
-      const groqModels = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
-      for (const model of groqModels) {
-        try {
-          const gRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${groqKey}`
-            },
-            body: JSON.stringify({
-              model,
-              temperature: 0.2,
-              max_tokens: 450,
-              response_format: { type: 'json_object' },
-              messages: [
-                { role: 'system', content: systemPrompt },
-                { role: 'user', content: userContextMsg }
-              ]
-            }),
-            signal: AbortSignal.timeout(4500)
-          });
-          if (gRes.ok) {
-            const gJson = await gRes.json();
-            const content = gJson.choices?.[0]?.message?.content;
-            if (content) {
-              aiResult = parseSafeJson(content);
-              provider = `groq:${model}`;
-              break;
-            }
-          }
-        } catch (err) {
-          console.warn(`[VoiceAI] Groq ${model} failed:`, err.message);
-        }
-      }
+    if (!oRes.ok) {
+      return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Ollama error' });
     }
 
-    // 2. FALLBACK: Google Gemini Flash (if Groq fails or hits rate limit)
-    if (!aiResult && geminiKey) {
-      const geminiModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-lite-latest'];
-      for (const model of geminiModels) {
-        try {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
-          const gemRes = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: `${systemPrompt}\n\nINPUT CONTEXT:\n${userContextMsg}` }] }],
-              generationConfig: {
-                temperature: 0.2,
-                maxOutputTokens: 450,
-                responseMimeType: 'application/json'
-              }
-            }),
-            signal: AbortSignal.timeout(5500)
-          });
-          if (gemRes.ok) {
-            const gemJson = await gemRes.json();
-            const content = gemJson.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (content) {
-              aiResult = parseSafeJson(content);
-              provider = `gemini:${model}`;
-              break;
-            }
-          }
-        } catch (err) {
-          console.warn(`[VoiceAI] Gemini ${model} failed:`, err.message);
-        }
-      }
-    }
+    const oJson = await oRes.json();
+    const content = oJson.message?.content;
+    const aiResult = content ? parseSafeJson(content) : null;
 
     if (!aiResult || !aiResult.intent) {
-      return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'LLM unavailable' });
+      return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Invalid JSON from Ollama' });
     }
 
-    // Compute exact backdatedCheckInIso server-side if LLM detected a backdated offset
     const ent = aiResult.entities || {};
     if (ent.isBackdated && !ent.backdatedCheckInIso) {
       const now = new Date();
@@ -994,7 +897,7 @@ OUTPUT STRICT JSON ONLY (no markdown, no explanation):
 
     return res.status(200).json({
       success: true,
-      provider,
+      provider: `ollama:${chosenModel}`,
       data: {
         intent: aiResult.intent,
         isCorrection: Boolean(aiResult.isCorrection),
@@ -1006,7 +909,6 @@ OUTPUT STRICT JSON ONLY (no markdown, no explanation):
       }
     });
   } catch (err) {
-    console.warn('[VoiceAI] interpretVoiceWithAI error:', err.message);
     return res.status(200).json({ success: false, fallbackToLocal: true, reason: err.message });
   }
 };
