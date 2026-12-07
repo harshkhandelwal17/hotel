@@ -43,8 +43,10 @@ import { format, isPast } from 'date-fns';
 import { useToast } from '../../components/ui/Toast';
 import { compressImage } from '../../utils/imageCompression';
 import { scanAadhaarQrFromImage, validateAadhaarNumber } from '../../utils/aadhaarQrHelper';
+import { scanIdCardLocally } from '../../utils/localIdOcr';
 import { autoEnhanceIdDocument, loadImage, canvasToFile, rotateCanvas } from '../../utils/documentEnhancer';
 import DocumentCropModal from '../../components/common/DocumentCropModal';
+import LiveIdScannerModal from '../../components/common/LiveIdScannerModal';
 import { apiCache } from '../../utils/apiCache';
 import GuestRegistrationCardModal from '../../components/reception/GuestRegistrationCardModal';
 import BrokersDirectoryModal from '../../components/common/BrokersDirectoryModal';
@@ -102,6 +104,11 @@ const CheckIn = () => {
     index: 0,
     side: 'front',
     imageSrc: ''
+  });
+  const [liveScannerState, setLiveScannerState] = useState({
+    isOpen: false,
+    index: 0,
+    side: 'front'
   });
   const guestsRef = useRef([]);
   // Keep ORIGINAL full-resolution ID photos so QR re-scan never works on a compressed copy
@@ -1162,7 +1169,9 @@ const CheckIn = () => {
       if (aiData.pincode && (side === 'back' || !g.pincode)) {
         g.pincode = aiData.pincode;
       }
-      if (!g.idProofType) {
+      if (aiData.idProofType && !g.isAadhaarVerified) {
+        g.idProofType = aiData.idProofType;
+      } else if (!g.idProofType) {
         g.idProofType = 'Aadhaar';
       }
       updated[guestIdx] = g;
@@ -1171,10 +1180,61 @@ const CheckIn = () => {
     return filled;
   };
 
+  /**
+   * Shared in-house OCR helper (100% browser-side Tesseract.js + Indian ID parser).
+   * Runs locally with zero 3rd-party AI APIs; optionally uses /api/ocr/scan-id only if enabled & local missed.
+   */
+  const runInHouseOcrScan = async (index, side, localSource, cloudImageUrl) => {
+    setScanningOcr({ index, side });
+    try {
+      const currentGuest = guestsRef.current[index] || {};
+      const localRes = await scanIdCardLocally(localSource || cloudImageUrl, side, currentGuest.idProofType);
+      if (localRes?.success && localRes?.data) {
+        const filled = applyAiOcrDataToGuest(index, side, localRes.data);
+        if (filled.length > 0) {
+          toast({
+            message: `🔍 Smart Local Scan Auto-Filled: ${filled.join(' | ')}`,
+            type: 'success'
+          });
+          return filled;
+        }
+      }
+
+      if (aiOcrEnabled && cloudImageUrl) {
+        const ocrRes = await axios.post(`${API}/api/ocr/scan-id`, {
+          imageUrl: cloudImageUrl,
+          side,
+          hostelId,
+          idProofType: currentGuest.idProofType || 'Aadhaar'
+        });
+        if (ocrRes.data?.success && ocrRes.data?.data) {
+          const filled = applyAiOcrDataToGuest(index, side, ocrRes.data.data);
+          toast({
+            message: filled.length > 0
+              ? `✨ Smart Scan Auto-Filled: ${filled.join(' | ')}`
+              : `✨ ${side === 'front' ? 'Front' : 'Back'} ID scanned!`,
+            type: 'success'
+          });
+          return filled;
+        }
+      }
+      return [];
+    } catch (ocrErr) {
+      const isAiDisabled = ocrErr?.response?.data?.code === 'AI_OCR_DISABLED';
+      if (!isAiDisabled) {
+        console.warn('[CheckIn] Local/OCR notice:', ocrErr?.response?.data?.message || ocrErr?.message);
+      }
+      return [];
+    } finally {
+      setScanningOcr({ index: null, side: null });
+    }
+  };
+
   const handleImageUpload = async (
     index,
     file,
-    side = 'front'
+    side = 'front',
+    precomputedQrData = null
   ) => {
     if (!file) return;
 
@@ -1186,7 +1246,14 @@ const CheckIn = () => {
     // Back side holds the official Aadhaar QR; front side is uploaded instantly.
     // =========================================================
     let qrScanPromise = Promise.resolve(null);
-    if (side === 'back') {
+    if (precomputedQrData) {
+      applyAadhaarQrData(index, precomputedQrData);
+      qrScanPromise = Promise.resolve({ success: true, data: precomputedQrData });
+      toast({
+        message: `🛡️ Verified Aadhaar QR Detected! Auto-filled details for ${precomputedQrData.fullName}.`,
+        type: 'success'
+      });
+    } else if (side === 'back') {
       setScanningQr({ index, side: 'back' });
       qrScanPromise = scanAadhaarQrFromImage(file, { side: 'back' })
         .catch((err) => {
@@ -1271,36 +1338,10 @@ const CheckIn = () => {
       const qrProcessed = Boolean(qrRes && qrRes.success && qrRes.data);
 
       // =========================================================
-      // STEP 3: OPTIONAL AI VISION OCR (Only when enabled by Super Admin)
+      // STEP 3: IN-HOUSE LOCAL OCR FALLBACK (Zero 3rd-party AI needed)
       // =========================================================
-      if (!qrProcessed && aiOcrEnabled) {
-        setScanningOcr({ index, side });
-        try {
-          const currentGuest = guestsRef.current[index] || {};
-          const ocrRes = await axios.post(`${API}/api/ocr/scan-id`, {
-            imageUrl: resolvedUrl || uploadedUrl,
-            side,
-            hostelId,
-            idProofType: currentGuest.idProofType || 'Aadhaar'
-          });
-
-          if (ocrRes.data && ocrRes.data.success && ocrRes.data.data) {
-            const filled = applyAiOcrDataToGuest(index, side, ocrRes.data.data);
-            toast({
-              message: filled.length > 0
-                ? `✨ AI Auto-Filled: ${filled.join(' | ')}`
-                : `✨ ${side === 'front' ? 'Front' : 'Back'} ID scanned successfully with AI!`,
-              type: 'success'
-            });
-          }
-        } catch (ocrErr) {
-          const isAiDisabled = ocrErr?.response?.data?.code === 'AI_OCR_DISABLED';
-          if (!isAiDisabled) {
-            console.warn('[CheckIn] AI OCR notice:', ocrErr?.response?.data?.message || ocrErr.message);
-          }
-        } finally {
-          setScanningOcr({ index: null, side: null });
-        }
+      if (!qrProcessed) {
+        await runInHouseOcrScan(index, side, file, resolvedUrl || uploadedUrl);
       }
 
     } catch (err) {
@@ -1364,40 +1405,14 @@ const CheckIn = () => {
         });
       } else {
         setScanningQr({ index: null, side: null });
-        if (aiOcrEnabled) {
-          setScanningOcr({ index: guestIdx, side: sideName });
-          try {
-            const cloudImageSrc = (!preferredLocalSrc || preferredLocalSrc.startsWith('blob:'))
-              ? getFullImageUrl(imageSrc || (sideName === 'front' ? curGuest.idProofImage : curGuest.idProofImageBack))
-              : preferredLocalSrc;
-            const ocrRes = await axios.post(`${API}/api/ocr/scan-id`, {
-              imageUrl: cloudImageSrc,
-              side: sideName,
-              hostelId,
-              idProofType: curGuest.idProofType || 'Aadhaar'
-            });
-
-            if (ocrRes.data && ocrRes.data.success && ocrRes.data.data) {
-              const filledFields = applyAiOcrDataToGuest(guestIdx, sideName, ocrRes.data.data);
-              toast({
-                message: filledFields.length > 0
-                  ? `✨ AI Card text scanned! Auto-filled: ${filledFields.join(', ')}`
-                  : '✨ ID photo scanned successfully with AI!',
-                type: 'success'
-              });
-              return;
-            }
-          } catch (ocrErr) {
-            console.warn('AI OCR fallback error in manual scan:', ocrErr);
-          } finally {
-            setScanningOcr({ index: null, side: null });
-          }
-        }
+        const cloudImageSrc = (!preferredLocalSrc || preferredLocalSrc.startsWith('blob:'))
+          ? getFullImageUrl(imageSrc || (sideName === 'front' ? curGuest.idProofImage : curGuest.idProofImageBack))
+          : preferredLocalSrc;
+        const filledFields = await runInHouseOcrScan(guestIdx, sideName, originalFile || preferredLocalSrc, cloudImageSrc);
+        if (filledFields.length > 0) return;
 
         toast({
-          message: aiOcrEnabled
-            ? (res?.message || 'No readable Aadhaar QR code or clear text found in this photo.')
-            : 'No Aadhaar QR found. (AI Scanner is off in Super Admin - please enter details manually)',
+          message: res?.message || 'No readable Aadhaar QR code or clear text found in this photo.',
           type: 'info'
         });
       }
@@ -1529,37 +1544,14 @@ const CheckIn = () => {
           message: `🛡️ Verified Aadhaar QR Detected on cropped card! Auto-filled for ${qrRes.data.fullName}.`,
           type: 'success'
         });
-      } else if (aiOcrEnabled) {
-        // Fallback to AI OCR scan
-        setScanningOcr({ index, side });
-        try {
-          const currentGuest = guestsRef.current[index] || {};
-          const ocrRes = await axios.post(`${API}/api/ocr/scan-id`, {
-            imageUrl: croppedDataUrl || resolvedUrl,
-            side,
-            hostelId,
-            idProofType: currentGuest.idProofType || 'Aadhaar'
-          });
-
-          if (ocrRes.data?.success && ocrRes.data?.data) {
-            const filled = applyAiOcrDataToGuest(index, side, ocrRes.data.data);
-            toast({
-              message: filled.length > 0
-                ? `✨ Cropped card scanned with AI! Auto-filled: ${filled.join(', ')}`
-                : `✨ Cropped ${side === 'front' ? 'Front' : 'Back'} card enhanced & scanned!`,
-              type: 'success'
-            });
-          }
-        } catch (ocrErr) {
-          console.warn('[CheckIn] Crop AI OCR notice:', ocrErr?.message);
-        } finally {
-          setScanningOcr({ index: null, side: null });
-        }
       } else {
-        toast({
-          message: `✨ Enhanced & Cleaned ${side === 'front' ? 'Front' : 'Back'} ID Card successfully!`,
-          type: 'success'
-        });
+        const filled = await runInHouseOcrScan(index, side, croppedFile, croppedDataUrl || resolvedUrl);
+        if (!filled.length) {
+          toast({
+            message: `✨ Enhanced & Cleaned ${side === 'front' ? 'Front' : 'Back'} ID Card successfully!`,
+            type: 'success'
+          });
+        }
       }
     } catch (err) {
       toast({
@@ -1619,29 +1611,9 @@ const CheckIn = () => {
             type: 'success'
           });
           return;
-        } else if (aiOcrEnabled) {
-          setScanningOcr({ index: guestIdx, side });
-          try {
-            const ocrRes = await axios.post(`${API}/api/ocr/scan-id`, {
-              imageUrl: rotDataUrl || newUrl,
-              side,
-              hostelId,
-              idProofType: curGuest.idProofType || 'Aadhaar'
-            });
-            if (ocrRes.data?.success && ocrRes.data?.data) {
-              const filled = applyAiOcrDataToGuest(guestIdx, side, ocrRes.data.data);
-              toast({
-                message: filled.length > 0
-                  ? `✨ Rotated 90° & AI Auto-Filled: ${filled.join(', ')}`
-                  : `Rotated ${side.toUpperCase()} ID 90°!`,
-                type: 'success'
-              });
-              return;
-            }
-          } catch (_) {
-          } finally {
-            setScanningOcr({ index: null, side: null });
-          }
+        } else {
+          const filled = await runInHouseOcrScan(guestIdx, side, res.file, rotDataUrl || newUrl);
+          if (filled.length > 0) return;
         }
       }
 
@@ -1675,6 +1647,22 @@ const CheckIn = () => {
       if (mediaId) {
         axios.put(`${API}/api/whatsapp/mark-used/${mediaId}`).catch(() => {});
         setWaRecentMedia(prev => prev.map(m => m._id === mediaId ? { ...m, status: 'used' } : m));
+
+        // Auto-fill guest mobile from WhatsApp sender number & trigger returning-guest lookup!
+        const mediaObj = waRecentMedia.find(m => m._id === mediaId);
+        const rawSender = (mediaObj?.senderPhone || '').replace(/\D/g, '');
+        const isLidSender = rawSender.length > 13 || rawSender.startsWith('155');
+        const clean10 = !isLidSender && rawSender.length >= 10 ? rawSender.slice(-10) : '';
+        if (clean10 && !(guestsRef.current[index]?.mobileNumber || '').trim()) {
+          setGuests(prev => {
+            const updated = [...prev];
+            if (updated[index] && !updated[index].mobileNumber) {
+              updated[index] = { ...updated[index], mobileNumber: clean10 };
+            }
+            return updated;
+          });
+          searchGuest(index, clean10);
+        }
       }
 
       toast({ message: `Image attached from WhatsApp to ${side === 'front' ? 'Front ID' : 'Back ID'}!`, type: 'success' });
@@ -1698,32 +1686,9 @@ const CheckIn = () => {
         setScanningQr({ index: null, side: null });
       }
 
-      // 2. Run AI OCR scan as fallback (only if enabled for property)
-      if (!qrProcessed && aiOcrEnabled) {
-        setScanningOcr({ index, side });
-        try {
-          const currentGuest = guestsRef.current[index] || {};
-          const ocrRes = await axios.post(`${API}/api/ocr/scan-id`, {
-            imageUrl: resolvedUrl || imageUrl,
-            side,
-            hostelId,
-            idProofType: currentGuest.idProofType || 'Aadhaar'
-          });
-
-          if (ocrRes.data && ocrRes.data.success && ocrRes.data.data) {
-            const filled = applyAiOcrDataToGuest(index, side, ocrRes.data.data);
-            toast({
-              message: filled.length > 0
-                ? `✨ AI Auto-Filled from WhatsApp: ${filled.join(', ')}`
-                : '✨ AI Auto-Filled Details from WhatsApp Image!',
-              type: 'success'
-            });
-          }
-        } catch (ocrErr) {
-          console.warn('WhatsApp AI OCR fallback notice:', ocrErr?.message);
-        } finally {
-          setScanningOcr({ index: null, side: null });
-        }
+      // 2. Run in-house browser OCR fallback automatically (zero 3rd-party AI required!)
+      if (!qrProcessed) {
+        await runInHouseOcrScan(index, side, resolvedUrl || imageUrl, resolvedUrl || imageUrl);
       }
     } catch (err) {
       console.error('Failed to attach WhatsApp image:', err);
@@ -4565,16 +4530,6 @@ const CheckIn = () => {
                       }
                       className="w-full px-5 py-4 bg-gray-50 border-2 border-gray-100 rounded-2xl focus:border-black focus:ring-0 outline-none font-black text-lg text-gray-900 transition-colors"
                     />
-                    {roomSearchQuery && (
-                      <button
-                        type="button"
-                        onClick={() => setRoomSearchQuery('')}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-black cursor-pointer"
-                        title="Clear room search"
-                      >
-                        <X size={14} />
-                      </button>
-                    )}
                   </div>
 
                   {/* ID & DEMOGRAPHICS: ID TYPE, ID NUMBER (WITH VERHOEFF CHECK), GENDER & DOB */}
@@ -4595,6 +4550,7 @@ const CheckIn = () => {
                         className="w-full px-4 py-4 bg-gray-50 border-2 border-gray-100 rounded-2xl focus:border-black focus:ring-0 outline-none font-bold text-sm text-gray-900 transition-colors"
                       >
                         <option>Aadhaar</option>
+                        <option value="PAN">PAN Card</option>
                         <option>Passport</option>
                         <option>DL</option>
                         <option>Voter ID</option>
@@ -4700,7 +4656,7 @@ const CheckIn = () => {
                       {!guest.idProofImage ? (
                         <>
                           <div 
-                            className="grid grid-cols-2 gap-2"
+                            className="grid grid-cols-3 gap-2"
                             onDragOver={(e) => e.preventDefault()}
                             onDrop={(e) => {
                               e.preventDefault();
@@ -4708,6 +4664,18 @@ const CheckIn = () => {
                               if (f) handleImageUpload(index, f, 'front');
                             }}
                           >
+                            <button
+                              type="button"
+                              onClick={() => setLiveScannerState({ isOpen: true, index, side: 'front' })}
+                              className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 bg-emerald-50/70 hover:bg-emerald-100 border border-emerald-200 hover:border-emerald-500 rounded-2xl cursor-pointer transition-all group text-emerald-800"
+                              title="Open Live Webcam / Camera Scanner"
+                            >
+                              <QrCode size={18} className="text-emerald-600 transition-colors" />
+                              <span className="text-[11px] font-black uppercase tracking-wider">
+                                Live Cam
+                              </span>
+                            </button>
+
                             <label
                               htmlFor={`cam-front-${index}`}
                               className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 bg-gray-50 hover:bg-gray-100 border border-gray-200 hover:border-black rounded-2xl cursor-pointer transition-all group text-gray-600 hover:text-black"
@@ -4878,7 +4846,7 @@ const CheckIn = () => {
                       {!guest.idProofImageBack ? (
                         <>
                           <div 
-                            className="grid grid-cols-2 gap-2"
+                            className="grid grid-cols-3 gap-2"
                             onDragOver={(e) => e.preventDefault()}
                             onDrop={(e) => {
                               e.preventDefault();
@@ -4886,6 +4854,18 @@ const CheckIn = () => {
                               if (f) handleImageUpload(index, f, 'back');
                             }}
                           >
+                            <button
+                              type="button"
+                              onClick={() => setLiveScannerState({ isOpen: true, index, side: 'back' })}
+                              className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 bg-emerald-50/70 hover:bg-emerald-100 border border-emerald-200 hover:border-emerald-500 rounded-2xl cursor-pointer transition-all group text-emerald-800"
+                              title="Live Auto Aadhaar QR Scanner"
+                            >
+                              <QrCode size={18} className="text-emerald-600 transition-colors" />
+                              <span className="text-[11px] font-black uppercase tracking-wider">
+                                Live QR
+                              </span>
+                            </button>
+
                             <label
                               htmlFor={`cam-back-${index}`}
                               className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 bg-gray-50 hover:bg-gray-100 border border-gray-200 hover:border-black rounded-2xl cursor-pointer transition-all group text-gray-600 hover:text-black"
@@ -5859,6 +5839,18 @@ const CheckIn = () => {
         imageSrc={cropModalData.imageSrc}
         title={`Clean & Enhance ${cropModalData.side === 'front' ? 'Front' : 'Back'} ID Card`}
         onApply={handleApplyCropResult}
+      />
+
+      {/* 🎥 IN-HOUSE LIVE CAMERA AUTO-QR & ID SCANNER */}
+      <LiveIdScannerModal
+        isOpen={liveScannerState.isOpen}
+        side={liveScannerState.side}
+        onClose={() => setLiveScannerState(s => ({ ...s, isOpen: false }))}
+        onCaptured={(file, scanMeta) => {
+          const { index, side } = liveScannerState;
+          setLiveScannerState(s => ({ ...s, isOpen: false }));
+          handleImageUpload(index, file, side, scanMeta?.qrData || null);
+        }}
       />
 
     </div>
