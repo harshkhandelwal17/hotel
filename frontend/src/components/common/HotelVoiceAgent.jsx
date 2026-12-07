@@ -1413,6 +1413,7 @@ export default function HotelVoiceAgent({
             guestName: resolvedGuestName,
             mobileNumber: e.mobileNumber || '',
             occupants: e.occupants || null,
+            occupantsConfirmed: Boolean(e.occupantsConfirmed || e.occupants),
             durationDays: e.durationDays ?? (e.durationHours ? 0 : 1),
             durationHours: e.durationHours || 0,
             isMorningCheckout: Boolean(e.isMorningCheckout),
@@ -1426,6 +1427,13 @@ export default function HotelVoiceAgent({
               : e.isHalfPaid && resolvedTotal
                 ? Math.round(resolvedTotal / 2)
                 : (e.paidAmount ?? null),
+            paymentConfirmed: Boolean(
+              e.paymentConfirmed ||
+              e.isFullPaid ||
+              e.isHalfPaid ||
+              (e.paidAmount !== null && e.paidAmount !== undefined) ||
+              e.paymentMethod
+            ),
             isFullPaid: Boolean(e.isFullPaid),
             isHalfPaid: Boolean(e.isHalfPaid),
             paymentMethod: e.paymentMethod || (e.paidAmount || e.isFullPaid ? 'Cash' : '')
@@ -1449,25 +1457,49 @@ export default function HotelVoiceAgent({
                   ok: true
                 }]
               : []),
+            draft.occupantsConfirmed
+              ? { label: 'Guests', val: `${draft.occupants} log`, ok: true }
+              : { label: 'Guests', val: 'Kitne?', ok: false },
             draft.roomNumber ? { label: 'Room', val: draft.roomNumber, ok: true } : { label: 'Room', val: 'Bolein?', ok: false },
-            draft.guestName ? { label: 'Guest', val: draft.guestName, ok: true } : { label: 'Guest Name', val: 'Bolein?', ok: false },
-            draft.mobileNumber ? { label: 'Mobile', val: draft.mobileNumber, ok: true } : { label: '10-Digit Mobile', val: 'Bolein?', ok: false },
-            ...(draft.occupants ? [{ label: 'Guests', val: `${draft.occupants} log`, ok: true }] : []),
             { label: 'Duration', val: draft.isMorningCheckout ? `${draft.durationDays || 1}d (10 AM)` : draft.durationHours ? `${draft.durationHours}h` : `${draft.durationDays || 1}d`, ok: true },
             draft.totalAmount ? { label: 'Tariff', val: `₹${draft.totalAmount}`, ok: true } : { label: 'Tariff', val: 'Bolein?', ok: false },
-            ...(draft.paidAmount !== null && draft.paidAmount > 0 ? [{ label: 'Advance', val: `₹${draft.paidAmount} (${draft.paymentMethod || 'Cash'})`, ok: true }] : [])
+            draft.paymentConfirmed
+              ? {
+                  label: 'Payment',
+                  val: draft.isFullPaid
+                    ? `Full ₹${draft.paidAmount || draft.totalAmount || 0} (${draft.paymentMethod || 'Cash'})`
+                    : draft.paidAmount > 0
+                      ? `Adv ₹${draft.paidAmount} (${draft.paymentMethod || 'Cash'})`
+                      : '₹0 (Baad me)',
+                  ok: true
+                }
+              : { label: 'Payment', val: 'Kitna?', ok: false },
+            draft.guestName ? { label: 'Guest', val: draft.guestName, ok: true } : { label: 'Guest Name', val: 'Step 2', ok: false },
+            draft.mobileNumber ? { label: 'Mobile', val: draft.mobileNumber, ok: true } : { label: 'Mobile', val: 'Step 2', ok: false }
           ];
 
-          agentMemoryRef.current = { lastIntent: 'CHECK_IN', lastRoomNumber: draft.roomNumber || '', lastDraft: draft };
+          // Exact Check-In Step 1 (Guests -> Room -> Payment -> Rate) -> Step 2 (Guest Name -> Mobile) order!
+          const missing = [];
+          if (!draft.occupantsConfirmed && !draft.occupants) missing.push({ key: 'occupants', label: 'kitne guests' });
+          if (!draft.roomNumber) missing.push({ key: 'room', label: 'room number' });
+          if (!draft.totalAmount && draft.roomNumber) missing.push({ key: 'rate', label: 'room rate' });
+          if (!draft.paymentConfirmed && draft.paidAmount === null && !draft.isFullPaid && !draft.isHalfPaid) {
+            missing.push({ key: 'payment', label: 'payment' });
+          }
+          if (!draft.guestName) missing.push({ key: 'guestName', label: 'guest ka naam' });
+          if (!draft.mobileNumber || draft.mobileNumber.length !== 10) missing.push({ key: 'mobileNumber', label: 'mobile number' });
+
+          const nextMissing = missing[0] || null;
+          agentMemoryRef.current = {
+            lastIntent: 'CHECK_IN',
+            lastRoomNumber: draft.roomNumber || '',
+            lastAskedSlot: nextMissing ? nextMissing.key : '',
+            lastDraft: draft
+          };
           setActiveFlowBar({ label: 'Check-In Draft', slots: filledSlots });
           if (!parsed.isFollowUp) reinforceBrain(clean, 'CHECK_IN', false);
 
           const captured = (parsed.changedFields || []).slice(0, 4).join(', ');
-          const missing = [];
-          if (!draft.roomNumber) missing.push('room number');
-          if (!draft.guestName) missing.push('guest ka naam');
-          if (!draft.mobileNumber || draft.mobileNumber.length !== 10) missing.push('10-digit mobile number');
-          if (!draft.totalAmount) missing.push('room rate');
 
           if (missing.length === 0) {
             const checkInAct = {
@@ -1483,7 +1515,7 @@ export default function HotelVoiceAgent({
             setPendingAction(checkInAct);
             const msg = parsed.isCorrection
               ? `✏️ Update ho gaya: Room ${draft.roomNumber}, ${draft.guestName}, ₹${draft.totalAmount}. Confirm?`
-              : `✅ Ready: Room ${draft.roomNumber}, ${draft.guestName}, ₹${draft.totalAmount}${draft.paidAmount ? ` (Adv ₹${draft.paidAmount})` : ''}. Confirm karein?`;
+              : `✅ Ready: Room ${draft.roomNumber}, ${draft.guestName}, ₹${draft.totalAmount}${draft.paidAmount ? ` (Paid ₹${draft.paidAmount})` : ''}. Confirm karein?`;
             pushMsg('agent', msg, { slots: filledSlots });
             speakReply(
               parsed.isCorrection
@@ -1498,15 +1530,30 @@ export default function HotelVoiceAgent({
             );
           } else {
             setPendingAction(null);
-            // Ask ONLY the single next missing main detail in a crisp 3-5 word natural human prompt!
-            const nextOne = missing[0];
+            const step1JustFinished =
+              draft.occupantsConfirmed &&
+              draft.roomNumber &&
+              draft.totalAmount &&
+              draft.paymentConfirmed &&
+              nextMissing.key === 'guestName';
+
             const promptMap = {
-              'room number': { text: 'Room number?', hi: 'रूम नंबर?', en: 'Room number?' },
-              'guest ka naam': { text: 'Guest ka naam?', hi: 'गेस्ट का नाम?', en: 'Guest name?' },
-              '10-digit mobile number': { text: 'Mobile number?', hi: 'मोबाइल नंबर?', en: 'Mobile number?' },
-              'room rate': { text: 'Room rate?', hi: 'किराया कितना?', en: 'Room rate?' }
+              occupants: { text: 'Kitne guests hain?', hi: 'कितने गेस्ट हैं?', en: 'How many guests?' },
+              room: { text: 'Kaun sa room number?', hi: 'कौन सा रूम नंबर?', en: 'Which room number?' },
+              rate: { text: 'Room rate kitna hai?', hi: 'किराया कितना?', en: 'Room rate?' },
+              payment: {
+                text: 'Payment kitna hua ya full paid?',
+                hi: 'पेमेंट कितना हुआ या फुल पेड?',
+                en: 'How much payment or full paid?'
+              },
+              guestName: {
+                text: step1JustFinished ? 'Step 1 done! Ab Guest ka naam?' : 'Guest ka naam?',
+                hi: step1JustFinished ? 'अब गेस्ट का नाम?' : 'गेस्ट का नाम?',
+                en: step1JustFinished ? 'Step 1 done. Guest name?' : 'Guest name?'
+              },
+              mobileNumber: { text: 'Mobile number?', hi: 'मोबाइल नंबर?', en: 'Mobile number?' }
             };
-            const ask = promptMap[nextOne] || { text: `${nextOne}?`, hi: `${nextOne}?`, en: `${nextOne}?` };
+            const ask = promptMap[nextMissing.key] || { text: `${nextMissing.label}?`, hi: `${nextMissing.label}?`, en: `${nextMissing.label}?` };
             const useAiReply = Boolean(parsed.aiReplyHi && parsed.aiReplyHi.length >= 2 && parsed.aiReplyHi.length <= 160);
             const msg = useAiReply && parsed.aiReplyText
               ? parsed.aiReplyText
@@ -1515,8 +1562,8 @@ export default function HotelVoiceAgent({
                 : ask.text;
             pushMsg('agent', msg, { slots: filledSlots });
             speakReply(
-              useAiReply ? parsed.aiReplyHi : (captured ? `ठीक है, ${ask.hi}` : ask.hi),
-              useAiReply && parsed.aiReplyEn ? parsed.aiReplyEn : (captured ? `Got it. ${ask.en}` : ask.en),
+              useAiReply ? parsed.aiReplyHi : (captured && !step1JustFinished ? `ठीक है, ${ask.hi}` : ask.hi),
+              useAiReply && parsed.aiReplyEn ? parsed.aiReplyEn : (captured && !step1JustFinished ? `Got it. ${ask.en}` : ask.en),
               voiceLang,
               voiceSpeakEnabled,
               () => { maybeAutoListen(); }
@@ -2358,20 +2405,46 @@ export default function HotelVoiceAgent({
     }
   }, [handleCommand, speechSupported, stopWakeListener, toast, voiceLang]);
 
-  // Auto-start listening when the Voice Panel opens (if Auto ON), and clean up timer when closed
+  // Unbreakable Always-On Mic Watchdog while Voice Panel is open (never drops silently!)
   useEffect(() => {
-    if (isOpen && autoListen && speechSupported && !isListening && !manualMicPausedRef.current) {
-      const t = setTimeout(() => {
-        if (isOpenRef.current && autoListenRef.current && !manualMicPausedRef.current && !isListeningRef.current) {
-          startListeningRef.current?.();
-        }
-      }, 280);
-      return () => clearTimeout(t);
+    if (!isOpen || !autoListen || !speechSupported) {
+      if (!isOpen && openMicRestartTimerRef.current) {
+        clearTimeout(openMicRestartTimerRef.current);
+        openMicRestartTimerRef.current = null;
+      }
+      return;
     }
-    if (!isOpen && openMicRestartTimerRef.current) {
-      clearTimeout(openMicRestartTimerRef.current);
-      openMicRestartTimerRef.current = null;
-    }
+
+    const startTimer = setTimeout(() => {
+      if (
+        isOpenRef.current &&
+        autoListenRef.current &&
+        !manualMicPausedRef.current &&
+        !isListeningRef.current &&
+        !_globalSpeakingRef.current
+      ) {
+        startListeningRef.current?.();
+      }
+    }, 280);
+
+    const watchdog = setInterval(() => {
+      if (
+        isOpenRef.current &&
+        autoListenRef.current &&
+        !manualMicPausedRef.current &&
+        !isListeningRef.current &&
+        !processingRef.current &&
+        !_globalSpeakingRef.current &&
+        !(typeof window !== 'undefined' && window.speechSynthesis?.speaking)
+      ) {
+        startListeningRef.current?.();
+      }
+    }, 1200);
+
+    return () => {
+      clearTimeout(startTimer);
+      clearInterval(watchdog);
+    };
   }, [isOpen, autoListen, speechSupported]);
 
   startListeningRef.current = startListening;

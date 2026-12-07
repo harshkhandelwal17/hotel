@@ -525,7 +525,15 @@ const CheckIn = () => {
         }
       }
 
-      if (draft.roomId && (draft.guestName || draft.mobileNumber) && Number(draft.totalAmount) > 0) {
+      // Smooth Step-1 -> Step-2 screen choreography:
+      // Stay on Step 1 while filling Guests -> Room -> Payment; glide to Step 2 as soon as Step 1 is ready or Guest details arrive!
+      const step1Ready = Boolean(
+        draft.roomId &&
+        Number(draft.totalAmount) > 0 &&
+        (draft.occupantsConfirmed || draft.occupants) &&
+        draft.paymentConfirmed
+      );
+      if (step1Ready || (draft.roomId && (draft.guestName || draft.mobileNumber) && Number(draft.totalAmount) > 0)) {
         setStep(2);
       } else {
         setStep(1);

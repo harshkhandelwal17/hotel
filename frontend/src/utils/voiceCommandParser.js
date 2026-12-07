@@ -82,7 +82,7 @@ export function normalizeSpokenText(raw) {
     .replace(/चेक\s*आउट|चेकआउट|चेकाउट|check[\s-]*out/gi, 'checkout')
     .replace(/चेक\s*इन|चेकइन|चेकिंग|चेकीन|चेकन|check[\s-]*in|\bchecking\b/gi, 'checkin')
     .replace(/रूम|रुम|कमरा|कमरे|\bkamra\b|\bkamre\b/gi, 'room')
-    .replace(/रुपये|रुपए|रुपया|\brupaye\b|\brupaya\b|\brupees?\b|rs\.?|₹/gi, 'rupees')
+    .replace(/रुपये|रुपए|रुपया|\brupaye\b|\brupaya\b|\brupees?\b|\brs\.?(?=\s|\d|$)|₹/gi, 'rupees')
     .replace(/रेट|किराया|किराए|\bkiraya\b|\btariff\b/gi, 'rate')
     .replace(/नकद|नगद|कैश|\bnakad\b/gi, 'cash')
     .replace(/यूपीआई|फोनपे|फोन\s*पे|गूगल\s*पे|पेटीएम|phonepe|gpay|google\s*pay|paytm|online|ऑनलाइन/gi, 'upi')
@@ -734,6 +734,12 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   else if (/\bcouple\b/i.test(original)) occupants = 2;
   else if (/\b(?:single|akela|akele)\b/i.test(original) || /(?:अकेला|अकेले)/.test(original)) occupants = 1;
 
+  // Contextual Bare-Answer Resolution during active CHECK_IN (e.g. agent asked "Kitne guests?" and user says "2" or "1")
+  const askedSlot = agentMemory?.lastAskedSlot || '';
+  if (agentMemory?.lastIntent === 'CHECK_IN' && askedSlot === 'occupants' && occupants === null) {
+    const bareOcc = (normWithoutMobile.match(/\b(\d{1,2})\b/g) || []).map(Number).find((n) => n >= 1 && n <= 20);
+    if (bareOcc) occupants = bareOcc;
+  }
   // Extract Amounts (Tariff / Total vs Advance / Payment)
   let totalAmount = null;
   let paidAmount = null;
@@ -742,8 +748,8 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     || /(?:पूरा\s*(?:जमा|पेमेंट|दिया)|फुल\s*पेड)/.test(original);
   const isHalfPaid = /\b(?:half\s*paid|aadha|adha|50\s*%)\b/i.test(original)
     || /(?:आधा\s*(?:जमा|दिया|पेमेंट))/.test(original);
-  const explicitZeroAdvance = /\b(?:0\s*advance|advance\s*0|no\s*advance|koi\s*advance\s*nahi|baad\s*me\s*denge)\b/i.test(norm)
-    || /(?:कोई\s*एडवांस\s*नहीं|बाद\s*में\s*देंगे)/.test(original);
+  const explicitZeroAdvance = /\b(?:0\s*advance|advance\s*0|no\s*advance|koi\s*advance\s*nahi|baad\s*me\s*denge|baad\s*me|kuch\s*nahi|abhi\s*nahi|unpaid|zero)\b/i.test(norm)
+    || /(?:कोई\s*एडवांस\s*नहीं|बाद\s*में\s*देंगे|कुछ\s*नहीं|अभी\s*नहीं|जीरो|नहीं\s*दिया)/.test(original);
 
   // Explicit advance amount: "500 advance", "advance 500", "500 upi", "500 cash advance"
   const advBefore = norm.match(/\b(\d{2,6})\s*(?:rupees\s*)?(?:cash\s*|upi\s*|card\s*)?advance\b/i);
@@ -780,12 +786,21 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     else if (!totalAmount) paidAmount = val;
   }
 
+  if (agentMemory?.lastIntent === 'CHECK_IN' && askedSlot === 'payment' && paidAmount === null && !isFullPaid && !isHalfPaid && !explicitZeroAdvance) {
+    if (/^(?:nahi|nahin|no|na|zero|baad\s*me|नहीं|जीरो)$/i.test(original.trim())) {
+      paidAmount = 0;
+    } else {
+      const bareAmt = (normWithoutMobile.match(/\b(\d{1,6})\b/g) || []).map(Number).find((n) => n >= 0 && String(n) !== roomNumber);
+      if (bareAmt !== undefined) paidAmount = bareAmt;
+    }
+  }
+
   // Generic numeric money extraction fallback (numbers >= 50 that aren't roomNumber or mobile)
   const moneyNums = (normWithoutMobile.match(/\b\d{2,6}\b/g) || [])
     .map(Number)
     .filter((n) => n >= 50 && String(n) !== roomNumber && (!mobileNumber || !mobileNumber.includes(String(n))));
 
-  if (totalAmount === null && moneyNums.length > 0) {
+  if (totalAmount === null && moneyNums.length > 0 && !(agentMemory?.lastIntent === 'CHECK_IN' && askedSlot === 'payment')) {
     if (moneyNums.length >= 2) {
       totalAmount = Math.max(moneyNums[0], moneyNums[1]);
       explicitTariff = true;
@@ -860,6 +875,24 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
       const daysChanged = Boolean(durationDays !== null && durationDays !== prev.durationDays);
       const nextExplicitTariff = explicitTariff ? true : (roomChanged || daysChanged ? false : Boolean(prev.explicitTariff));
 
+      const nextOccupants = occupants !== null ? occupants : (prev.occupants || null);
+      const nextPaid = explicitZeroAdvance
+        ? 0
+        : paidAmount !== null
+          ? paidAmount
+          : (isFullPaid || isHalfPaid ? null : (prev.paidAmount ?? null));
+      const nextIsFullPaid = isFullPaid || (Boolean(prev.isFullPaid) && paidAmount === null && !explicitZeroAdvance && !isHalfPaid);
+      const nextIsHalfPaid = isHalfPaid || (Boolean(prev.isHalfPaid) && paidAmount === null && !explicitZeroAdvance && !isFullPaid);
+      const nextPaymentConfirmed = Boolean(
+        prev.paymentConfirmed ||
+        explicitZeroAdvance ||
+        paidAmount !== null ||
+        isFullPaid ||
+        isHalfPaid ||
+        paymentMethod ||
+        (agentMemory?.lastAskedSlot === 'payment' && paidAmount === 0)
+      );
+
       return {
         intent: 'CHECK_IN',
         raw: original,
@@ -871,7 +904,8 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
           roomNumber: nextRoom,
           guestName: guestName || prev.guestName || '',
           mobileNumber: mobileNumber || prev.mobileNumber || '',
-          occupants: occupants !== null ? occupants : (prev.occupants || null),
+          occupants: nextOccupants,
+          occupantsConfirmed: Boolean(prev.occupantsConfirmed || occupants !== null),
           durationDays: durationDays !== null ? durationDays : (durationHours !== null ? 0 : (prev.durationDays ?? 1)),
           durationHours: durationHours !== null ? durationHours : (durationDays !== null ? 0 : (prev.durationHours || 0)),
           isMorningCheckout: isMorningCheckout || Boolean(prev.isMorningCheckout),
@@ -880,13 +914,10 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
           backdatedLabel: backdatedInfo.backdatedLabel || prev.backdatedLabel || '',
           totalAmount: explicitTariff ? totalAmount : (roomChanged || daysChanged ? null : (prev.totalAmount || null)),
           explicitTariff: nextExplicitTariff,
-          paidAmount: explicitZeroAdvance
-            ? 0
-            : paidAmount !== null
-              ? paidAmount
-              : (isFullPaid || isHalfPaid ? null : (prev.paidAmount ?? null)),
-          isFullPaid: isFullPaid || (Boolean(prev.isFullPaid) && paidAmount === null && !explicitZeroAdvance && !isHalfPaid),
-          isHalfPaid: isHalfPaid || (Boolean(prev.isHalfPaid) && paidAmount === null && !explicitZeroAdvance && !isFullPaid),
+          paidAmount: nextPaid,
+          paymentConfirmed: nextPaymentConfirmed,
+          isFullPaid: nextIsFullPaid,
+          isHalfPaid: nextIsHalfPaid,
           paymentMethod: paymentMethod || prev.paymentMethod || ''
         }
       };
@@ -1233,6 +1264,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
         guestName,
         mobileNumber,
         occupants,
+        occupantsConfirmed: occupants !== null,
         durationDays,
         durationHours,
         isMorningCheckout,
@@ -1241,7 +1273,8 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
         backdatedLabel: backdatedInfo.backdatedLabel,
         totalAmount,
         explicitTariff,
-        paidAmount,
+        paidAmount: explicitZeroAdvance ? 0 : paidAmount,
+        paymentConfirmed: Boolean(explicitZeroAdvance || paidAmount !== null || isFullPaid || isHalfPaid || paymentMethod),
         isFullPaid,
         isHalfPaid,
         paymentMethod: paymentMethod || ''
