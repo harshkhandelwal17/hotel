@@ -193,7 +193,8 @@ function extractGuestName(originalRaw, norm, roomNumber, mobileNumber, activeSta
   const named = originalRaw.match(/(?:name|naam|नाम|guest|for|ke\s+liye)\s*[:\-]?\s*([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})/i);
   if (named) {
     const cand = named[1]
-      .replace(/\b(?:room|kamra|checkin|checkout|din|days|log|rupees|rupaye|cash|upi|card|advance|mobile|phone|number|karo|karna|hai|ka|ko|me|se)\b/gi, '')
+      .replace(/\b(?:room|kamra|checkin|checkout|din|days|log|rupees|rupaye|cash|upi|card|advance|mobile|phone|number|karo|karna|hai|hain|ka|ko|me|se|ek|do|teen|char|paanch|one|two|three|four|five|single|couple|akela|akele)\b/gi, '')
+      .replace(/(?:एक|दो|तीन|चार|पांच|अकेला|अकेले|है|हैं)/g, '')
       .replace(/\s+/g, ' ')
       .trim();
     if (cand.length >= 2) return cand;
@@ -205,8 +206,8 @@ function extractGuestName(originalRaw, norm, roomNumber, mobileNumber, activeSta
   if (mobileNumber) cleaned = cleaned.replace(new RegExp(mobileNumber, 'g'), ' ');
   cleaned = cleaned
     .replace(/\b\d+\b/g, ' ')
-    .replace(/\b(?:room|checkin|checkout|extend|payment|advance|days|hours|months|weeks|years|earn|backdated|occupants|rupees|cash|upi|card|khata|full|paid|half|morning|am|pm|karo|karna|kardo|kar|do|de|dena|hai|hain|ko|ka|ki|ke|me|mein|se|par|pe|for|with|and|the|a|an|please|bhai|bro|sir|madam|new|walkin|walk|in|out|guest|directory|page|tab|list|record|history|mobile|phone|number|no|rate|tariff|price|total|bill|jama|diya|mila|lelo|lena|batao|dikhao|kholo|check|couple|single|vacant|dues|collection|reservations|nahi|nahin|no|haan|ha|han|yes|ok|okay|confirm|done|pakka|theek|thik|proceed|submit|cancel|ruko|stop|mat|reset|sorry|actually|change|update|badlo|badal|likh|set|add|bhi|aur|ab|bas|ya|ye|yeh|iska|unka|unki|unke|unhe|usko|uska|uski|uske|him|her|reminder|bhej|send|kitna|kitni|baaki|nayi|nai|zero|koi|baad|denge|naam|name|kal|yesterday|subah|raat|baje|aaya|tha|entry|booking|mene|maine)\b/gi, ' ')
-    .replace(/(?:करो|करना|करदो|कर|दो|दे|देना|है|हैं|को|का|की|के|में|से|पर|भैया|भाई|सर|जी|नया|नई|एंट्री|गेस्ट|मोबाइल|फोन|नंबर|रेट|किराया|बिल|टोटल|पूरा|आधा|दिया|मिला|लेलो|लेना|बताओ|दिखाओ|खोलो|बुक|आया|आए|जा|रहे|छोड़|कितने|कितना|कौन|सा|आज|कल|और|नाम|नहीं|हाँ|हां|ठीक|कन्फर्म|कैंसिल|रुको|मत|बंद|रीसेट|बदलो|बदल|चेंज|लिख|भी|अब|बस|सॉरी|गलत|अरे|जीरो|शून्य|कोई|बाद|देंगे)/g, ' ')
+    .replace(/\b(?:room|checkin|checkout|extend|payment|advance|days|hours|months|weeks|years|earn|backdated|occupants|rupees|cash|upi|card|khata|full|paid|half|morning|am|pm|karo|karna|kardo|kar|do|de|dena|hai|hain|ko|ka|ki|ke|me|mein|se|par|pe|for|with|and|the|a|an|please|bhai|bro|sir|madam|new|walkin|walk|in|out|guest|directory|page|tab|list|record|history|mobile|phone|number|no|rate|tariff|price|total|bill|jama|diya|mila|lelo|lena|batao|dikhao|kholo|check|couple|single|vacant|dues|collection|reservations|nahi|nahin|no|haan|ha|han|yes|ok|okay|confirm|done|pakka|theek|thik|proceed|submit|cancel|ruko|stop|mat|reset|sorry|actually|change|update|badlo|badal|likh|set|add|bhi|aur|ab|bas|ya|ye|yeh|iska|unka|unki|unke|unhe|usko|uska|uski|uske|him|her|reminder|bhej|send|kitna|kitni|baaki|nayi|nai|zero|koi|baad|denge|naam|name|kal|yesterday|subah|raat|baje|aaya|tha|entry|booking|mene|maine|ek|one|two|three|four|five|six|seven|eight|nine|ten|akela|akele)\b/gi, ' ')
+    .replace(/(?:करो|करना|करदो|कर|दो|दे|देना|है|हैं|को|का|की|के|में|से|पर|भैया|भाई|सर|जी|नया|नई|एंट्री|गेस्ट|मोबाइल|फोन|नंबर|रेट|किराया|बिल|टोटल|पूरा|आधा|दिया|मिला|लेलो|लेना|बताओ|दिखाओ|खोलो|बुक|आया|आए|जा|रहे|छोड़|कितने|कितना|कौन|सा|आज|कल|और|नाम|नहीं|हाँ|हां|ठीक|कन्फर्म|कैंसिल|रुको|मत|बंद|रीसेट|बदलो|बदल|चेंज|लिख|भी|अब|बस|सॉरी|गलत|अरे|जीरो|शून्य|कोई|बाद|देंगे|एक|अकेला|अकेले)/g, ' ')
     .replace(/[^A-Za-z\u0900-\u097F\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -697,14 +698,16 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     if (bareSmall) durationDays = bareSmall;
   }
 
-  // Extract Occupants (handles BOTH "2 guests/log" AND "guests 2 aaye hain" / "occupants 2"!)
+  // Extract Occupants (handles "guest 1 hai", "guest ek hai", "गेस्ट एक है", "1 guest", "2 log", "couple", "akela"!)
   let occupants = null;
   const occMatch =
-    normForDuration.match(/\b(\d{1,2})\s*occupants\b/i) ||
-    normForDuration.match(/\boccupants\s*(?:is|are|hain|hai|:)?\s*(\d{1,2})\b/i);
+    normForDuration.match(/\b(\d{1,2})\s*(?:occupants|guests?|गेस्ट)\b/i) ||
+    normForDuration.match(/(?:^|\s)(\d{1,2})\s*गेस्ट(?=\s|$)/) ||
+    normForDuration.match(/\b(?:occupants|guests?)\s*(?:is|are|hain|hai|:)?\s*(\d{1,2})\b/i) ||
+    normForDuration.match(/(?:^|\s)गेस्ट\s*(?:हैं|है|:)?\s*(\d{1,2})(?=\s|$)/);
   if (occMatch) occupants = Math.max(1, Number(occMatch[1]));
   else if (/\bcouple\b/i.test(original)) occupants = 2;
-  else if (/\bsingle\b/i.test(original)) occupants = 1;
+  else if (/\b(?:single|akela|akele)\b/i.test(original) || /(?:अकेला|अकेले)/.test(original)) occupants = 1;
 
   // Extract Amounts (Tariff / Total vs Advance / Payment)
   let totalAmount = null;
@@ -1285,7 +1288,12 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   if (/\bota\b/i.test(lower) && !/\b(?:kholo|open|jao)\b/i.test(original) && !/\b(?:kya\s*hota|what\s*is|kaise)\b/i.test(original)) {
     return { intent: 'QUERY_OTA', raw: original, norm, entities: {} };
   }
-  if (!/\b(?:directory|page|tab|kholo|open)\b/i.test(`${lower} ${original}`) && ((/\b(?:guest\s*record|guest\s*history|customer\s*detail|purana\s*guest|pehle\s*aaya)\b/i.test(original) || /(?:गेस्ट\s*(?:रिकॉर्ड|हिस्ट्री)|पुराना\s*गेस्ट|पहले\s*आया)/.test(original)) || (/\bguest\b/i.test(original) && (guestName || mobileNumber) && !/\bcheckin\b/i.test(lower)))) {
+  if (
+    agentMemory?.lastIntent !== 'CHECK_IN' &&
+    !/\b(?:directory|page|tab|kholo|open)\b/i.test(`${lower} ${original}`) &&
+    ((/\b(?:guest\s*record|guest\s*history|customer\s*detail|purana\s*guest|pehle\s*aaya)\b/i.test(original) || /(?:गेस्ट\s*(?:रिकॉर्ड|हिस्ट्री)|पुराना\s*गेस्ट|पहले\s*आया)/.test(original)) ||
+      (/\bguest\b/i.test(original) && (guestName || mobileNumber) && occupants === null && !/\bcheckin\b/i.test(lower)))
+  ) {
     return { intent: 'QUERY_GUEST', raw: original, norm, entities: { guestName, mobileNumber } };
   }
   if (/\bcollection\b|\bdrawer\b|\bkamai\b|\bhisab\b/i.test(lower) && !roomNumber) {

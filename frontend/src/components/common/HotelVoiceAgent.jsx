@@ -141,17 +141,27 @@ function playWakeChime() {
  * and crisp Indian English for en-IN.
  */
 let _globalAfterSpeakHook = null;
+let _globalSpeakingRef = { current: false };
+let _globalBeforeSpeakHook = null;
 
 function speakReply(hiText, enText, lang = 'hi-IN', enabled = true, onDone = null) {
   const runDone = () => {
-    if (onDone) onDone();
-    else if (_globalAfterSpeakHook) _globalAfterSpeakHook();
+    // 400ms acoustic echo cooldown so the mic NEVER picks up the tail of our own speaker output!
+    setTimeout(() => {
+      _globalSpeakingRef.current = false;
+      if (onDone) onDone();
+      else if (_globalAfterSpeakHook) _globalAfterSpeakHook();
+    }, 400);
   };
   if (!enabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
-    setTimeout(runDone, 250);
+    _globalSpeakingRef.current = false;
+    setTimeout(runDone, 150);
     return;
   }
   try {
+    // Immediately pause active mic BEFORE speaking so STT never hears agent's own voice!
+    _globalSpeakingRef.current = true;
+    _globalBeforeSpeakHook?.();
     window.speechSynthesis.cancel();
     const chosenText = lang === 'hi-IN' ? (hiText || enText) : (enText || hiText);
     const clean = String(chosenText || '')
@@ -180,9 +190,10 @@ function speakReply(hiText, enText, lang = 'hi-IN', enabled = true, onDone = nul
     utter.onend = finish;
     utter.onerror = finish;
     window.speechSynthesis.speak(utter);
-    setTimeout(finish, Math.min(9500, Math.max(2400, clean.length * 85)));
+    setTimeout(finish, Math.min(9500, Math.max(1800, clean.length * 85)));
   } catch (_) {
-    if (onDone) setTimeout(onDone, 250);
+    _globalSpeakingRef.current = false;
+    setTimeout(runDone, 200);
   }
 }
 
@@ -238,10 +249,22 @@ export default function HotelVoiceAgent({
   const lastInputWasVoiceRef = useRef(false);
 
   const maybeAutoListen = useCallback(() => {
-    if (isOpenRef.current && autoListenRef.current && !manualMicPausedRef.current) {
+    if (
+      isOpenRef.current &&
+      autoListenRef.current &&
+      !manualMicPausedRef.current &&
+      !_globalSpeakingRef.current &&
+      !(typeof window !== 'undefined' && window.speechSynthesis?.speaking)
+    ) {
       if (openMicRestartTimerRef.current) clearTimeout(openMicRestartTimerRef.current);
       openMicRestartTimerRef.current = setTimeout(() => {
-        if (isOpenRef.current && autoListenRef.current && !manualMicPausedRef.current && !isListeningRef.current) {
+        if (
+          isOpenRef.current &&
+          autoListenRef.current &&
+          !manualMicPausedRef.current &&
+          !_globalSpeakingRef.current &&
+          !isListeningRef.current
+        ) {
           startListeningRef.current?.();
         }
       }, 260);
@@ -250,8 +273,20 @@ export default function HotelVoiceAgent({
 
   useEffect(() => {
     _globalAfterSpeakHook = maybeAutoListen;
+    _globalBeforeSpeakHook = () => {
+      if (openMicRestartTimerRef.current) {
+        clearTimeout(openMicRestartTimerRef.current);
+        openMicRestartTimerRef.current = null;
+      }
+      try {
+        recognitionRef.current?.abort?.();
+        recognitionRef.current?.stop?.();
+      } catch (_) {}
+      setIsListening(false);
+    };
     return () => {
       if (_globalAfterSpeakHook === maybeAutoListen) _globalAfterSpeakHook = null;
+      _globalBeforeSpeakHook = null;
     };
   }, [maybeAutoListen]);
 
@@ -716,6 +751,13 @@ export default function HotelVoiceAgent({
     async (rawText, fromVoice = false, overrideBrain = null) => {
       const clean = String(rawText || '').trim();
       if (!clean) return;
+      // Self-echo protection: ignore if STT accidentally picked up the agent's own short prompt
+      if (
+        fromVoice &&
+        /^(?:ठीक है|जी बोलिए|मैं सुन रहा हूँ|रूम नंबर|गेस्ट का नाम|मोबाइल नंबर|किराया कितना|कन्फर्म करूँ|ठीक है मोबाइल नंबर|ठीक है रूम नंबर|ठीक है गेस्ट का नाम)[?.।! ]*$/i.test(clean)
+      ) {
+        return;
+      }
       lastInputWasVoiceRef.current = Boolean(fromVoice);
       pushMsg('user', clean);
       setProcessing(true);
@@ -2285,10 +2327,24 @@ export default function HotelVoiceAgent({
       const spoken = finalTranscript.trim();
       if (spoken) {
         handleCommand(spoken, true);
-      } else if (isOpenRef.current && autoListenRef.current && !manualMicPausedRef.current && !processingRef.current) {
-        // Keep mic alive continuously while Voice Panel is open (no more repeated manual clicks!)
+      } else if (
+        isOpenRef.current &&
+        autoListenRef.current &&
+        !manualMicPausedRef.current &&
+        !processingRef.current &&
+        !_globalSpeakingRef.current &&
+        !(typeof window !== 'undefined' && window.speechSynthesis?.speaking)
+      ) {
+        // Keep mic alive continuously while Voice Panel is open (never during TTS playback!)
         openMicRestartTimerRef.current = setTimeout(() => {
-          if (isOpenRef.current && autoListenRef.current && !manualMicPausedRef.current && !processingRef.current && !isListeningRef.current) {
+          if (
+            isOpenRef.current &&
+            autoListenRef.current &&
+            !manualMicPausedRef.current &&
+            !processingRef.current &&
+            !_globalSpeakingRef.current &&
+            !isListeningRef.current
+          ) {
             startListeningRef.current?.();
           }
         }, 420);
