@@ -728,7 +728,10 @@ const Reports = () => {
       let totalGst = Number(stay.taxAmount) || 0;
 
       if (rate > 0) {
-        if (taxInclusive) {
+        if (Number(stay.taxAmount) > 0) {
+          totalGst = Math.round(Number(stay.taxAmount) * 100) / 100;
+          taxableAmount = Math.round(Math.max(0, roomBaseForGst - totalGst) * 100) / 100;
+        } else if (taxInclusive) {
           taxableAmount = Math.round((roomBaseForGst / (1 + rate / 100)) * 100) / 100;
           totalGst = Math.round((roomBaseForGst - taxableAmount) * 100) / 100;
         } else {

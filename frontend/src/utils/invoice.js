@@ -140,8 +140,14 @@ export const calculateInvoiceData = (stay, payments = [], options = {}) => {
   let sgst = 0;
   let igst = 0;
 
+  const stayAlreadyHasTax = Number(stay.taxAmount) > 0;
+
   if (gstEnabled && gstRate > 0) {
-    if (taxInclusive) {
+    if (stayAlreadyHasTax) {
+      // Check-in already computed & included stay.taxAmount inside stay.totalAmount
+      totalGst = Math.round(Number(stay.taxAmount) * 100) / 100;
+      taxableAmount = Math.round(Math.max(0, roomBaseForGst - totalGst) * 100) / 100;
+    } else if (taxInclusive) {
       // Room tariff includes GST: Back-calculate base taxable amount (excluding already-taxed Restaurant POS charges)
       taxableAmount = Math.round((roomBaseForGst / (1 + gstRate / 100)) * 100) / 100;
       totalGst = Math.round((roomBaseForGst - taxableAmount) * 100) / 100;
@@ -162,7 +168,7 @@ export const calculateInvoiceData = (stay, payments = [], options = {}) => {
     }
   }
 
-  const baseGross = taxInclusive || !gstEnabled ? totalBilled : (taxableAmount + totalGst);
+  const baseGross = (stayAlreadyHasTax || taxInclusive || !gstEnabled) ? totalBilled : (taxableAmount + totalGst + restaurantChargesTotal);
   const grandTotalExact = Math.max(0, baseGross - discountAmount);
 
   // Standard Indian GST Round-Off (to nearest Rupee)
