@@ -2091,7 +2091,9 @@ const CheckIn = () => {
       // 5B. MULTI-ROOM GROUP CHECK-IN
       // =====================================================
       if (isGroupMode && groupSelectedRooms.length > 0) {
-        const userTotalAmount = Number(stayInfo.totalAmount) || 0;
+        const userTotalAmount = stayInfo.gstType === 'exclusive'
+          ? (Number(stayInfo.basePrice || stayInfo.totalAmount) || 0)
+          : (Number(stayInfo.totalAmount) || 0);
         const roomDays = Math.max(1, Number(stayInfo.durationDays) || 1);
         const standardTotal = groupSelectedRooms.reduce((sum, rId) => {
           const rDoc = rooms.find(r => r._id === rId);
@@ -2261,7 +2263,7 @@ const CheckIn = () => {
       setCreatedStayData(createdStay);
 
       toast({
-        message: `Check-In successful for Room ${selectedRoomDetails.roomNumber}`,
+        message: `Check-In successful for Room ${selectedRoomDetails?.roomNumber || createdStay?.room?.roomNumber || ''}`,
         type: 'success'
       });
 
@@ -2301,7 +2303,9 @@ const CheckIn = () => {
   }, [isGroupMode, groupSelectedRooms, stayInfo.room, roomReservationConflictMap]);
 
   const isStep1Valid =
-    (isGroupMode ? groupSelectedRooms.length > 0 : stayInfo.room) &&
+    (isGroupMode
+      ? groupSelectedRooms.length > 0 && groupSelectedRooms.every((id) => rooms.some((r) => r._id === id))
+      : Boolean(selectedRoomDetails)) &&
     !selectedRoomConflict &&
     (
       Number(stayInfo.durationDays) > 0 ||
@@ -2612,6 +2616,13 @@ const CheckIn = () => {
                     <div className="text-[11px] font-bold text-indigo-200">
                       {linkedReservation.nights || 1} Night(s) • Total: ₹{Number(linkedReservation.totalAmount || 0).toLocaleString('en-IN')} • Advance Pre-filled: ₹{Number(linkedReservation.advancePaid || 0).toLocaleString('en-IN')}
                     </div>
+                    {!loadingRooms && (isGroupMode
+                      ? groupSelectedRooms.some((id) => !rooms.some((r) => r._id === id))
+                      : !selectedRoomDetails) && (
+                      <div className="text-[11px] font-black text-amber-300 bg-amber-500/15 border border-amber-400/30 rounded-lg px-2.5 py-1 mt-1">
+                        ⚠️ Reserved room ({linkedReservation.room?.roomNumber || 'assigned'}) is currently occupied by an active guest. Check out the previous guest first or pick an alternate vacant room below.
+                      </div>
+                    )}
                   </div>
                   <button
                     type="button"
@@ -3135,11 +3146,10 @@ const CheckIn = () => {
                             const singleRoomId = groupSelectedRooms[0];
                             const rDoc = rooms.find(r => r._id === singleRoomId);
                             const days = Math.max(1, Number(stayInfo.durationDays) || 1);
-                            setStayInfo(p => ({
-                              ...p,
-                              room: singleRoomId,
-                              totalAmount: rDoc?.price24h ? String(rDoc.price24h * days) : p.totalAmount
-                            }));
+                            setStayInfo(p => {
+                              const next = { ...p, room: singleRoomId };
+                              return rDoc?.price24h ? applyAutoTariff(next, rDoc.price24h * days) : next;
+                            });
                           }
                         }}
                         className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
@@ -3162,7 +3172,7 @@ const CheckIn = () => {
                               const rDoc = rooms.find(r => r._id === rId);
                               return sum + (Number(rDoc?.price24h) || 0) * days;
                             }, 0);
-                            setStayInfo(p => ({ ...p, totalAmount: total > 0 ? String(total) : p.totalAmount }));
+                            setStayInfo(p => (total > 0 ? applyAutoTariff(p, total) : p));
                           }
                         }}
                         className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5 ${
