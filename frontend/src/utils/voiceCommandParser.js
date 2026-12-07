@@ -153,13 +153,25 @@ function extractRoomNumber(norm, knownRooms = []) {
   const beforeRoom = norm.match(/\b([a-zA-Z]?\d{2,4}[a-zA-Z]?)\s*(?:number\s*)?room\b/i);
   if (beforeRoom) return beforeRoom[1].toUpperCase();
 
-  // 3. Cross-match against actual hotel room numbers (highest accuracy!)
+  // 3. Cross-match against actual hotel room numbers (highest accuracy — supports "A 001", "A001", "12"!)
   // Skip numbers immediately followed by money/duration/occupant units so "500 rupees" never hits Room 500
   if (Array.isArray(knownRooms) && knownRooms.length > 0) {
     const unitSafe = norm.replace(/\b\d{1,6}\s*(?:rupees|advance|cash|upi|card|khata|days|hours|occupants|rate)\b/gi, ' ');
-    const tokens = unitSafe.toUpperCase().match(/\b[A-Z]?\d{1,4}[A-Z]?\b/g) || [];
+    const upperSafe = unitSafe.toUpperCase();
+    // First check exact/space-normalized match for multi-part room numbers like "A 001"
+    for (const r of knownRooms) {
+      const rn = String(r.roomNumber || '').trim();
+      if (!rn) continue;
+      const rnUpper = rn.toUpperCase();
+      const rnCompact = rnUpper.replace(/\s+/g, '');
+      const pattern = rnCompact.replace(/([A-Z])(\d)/g, '$1\\s*$2').replace(/(\d)([A-Z])/g, '$1\\s*$2');
+      if (new RegExp(`(^|[^A-Z0-9])${pattern}(?=[^A-Z0-9]|$)`, 'i').test(upperSafe)) {
+        return rn;
+      }
+    }
+    const tokens = upperSafe.match(/\b[A-Z]?\d{1,4}[A-Z]?\b/g) || [];
     for (const tok of tokens) {
-      const hit = knownRooms.find((r) => String(r.roomNumber || '').toUpperCase() === tok);
+      const hit = knownRooms.find((r) => String(r.roomNumber || '').replace(/\s+/g, '').toUpperCase() === tok);
       if (hit) return String(hit.roomNumber);
     }
   }
@@ -200,14 +212,22 @@ function extractGuestName(originalRaw, norm, roomNumber, mobileNumber, activeSta
     if (cand.length >= 2) return cand;
   }
 
-  // 3. Strip known command tokens & numbers from normalized string to see if a clean 1-3 word name remains
+  // 3. Never guess a Guest Name from a natural question or conversational sentence unless "name/naam/नाम" was explicitly spoken!
+  if (
+    /\?|\b(?:kya|kyu|kyon|kaise|kaisa|kab|kahan|kaha|kitna|kitni|kitne|kaun|kon|what|why|how|when|where|who|which|tell|explain|about|batao|samjhao)\b/i.test(originalRaw) ||
+    /(?:क्या|क्यों|कैसे|कैसा|कब|कहाँ|कहां|कितना|कितनी|कितने|कौन|बताओ|समझाओ)/.test(originalRaw)
+  ) {
+    return '';
+  }
+
+  // Strip known command tokens & numbers from normalized string to see if a clean 1-3 word name remains
   let cleaned = norm;
-  if (roomNumber) cleaned = cleaned.replace(new RegExp(`\\b${roomNumber}\\b`, 'gi'), ' ');
+  if (roomNumber) cleaned = cleaned.replace(new RegExp(`\\b${roomNumber.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi'), ' ');
   if (mobileNumber) cleaned = cleaned.replace(new RegExp(mobileNumber, 'g'), ' ');
   cleaned = cleaned
     .replace(/\b\d+\b/g, ' ')
-    .replace(/\b(?:room|checkin|checkout|extend|payment|advance|days|hours|months|weeks|years|earn|backdated|occupants|rupees|cash|upi|card|khata|full|paid|half|morning|am|pm|karo|karna|kardo|kar|do|de|dena|hai|hain|ko|ka|ki|ke|me|mein|se|par|pe|for|with|and|the|a|an|please|bhai|bro|sir|madam|new|walkin|walk|in|out|guest|directory|page|tab|list|record|history|mobile|phone|number|no|rate|tariff|price|total|bill|jama|diya|mila|lelo|lena|batao|dikhao|kholo|check|couple|single|vacant|dues|collection|reservations|nahi|nahin|no|haan|ha|han|yes|ok|okay|confirm|done|pakka|theek|thik|proceed|submit|cancel|ruko|stop|mat|reset|sorry|actually|change|update|badlo|badal|likh|set|add|bhi|aur|ab|bas|ya|ye|yeh|iska|unka|unki|unke|unhe|usko|uska|uski|uske|him|her|reminder|bhej|send|kitna|kitni|baaki|nayi|nai|zero|koi|baad|denge|naam|name|kal|yesterday|subah|raat|baje|aaya|tha|entry|booking|mene|maine|ek|one|two|three|four|five|six|seven|eight|nine|ten|akela|akele)\b/gi, ' ')
-    .replace(/(?:करो|करना|करदो|कर|दो|दे|देना|है|हैं|को|का|की|के|में|से|पर|भैया|भाई|सर|जी|नया|नई|एंट्री|गेस्ट|मोबाइल|फोन|नंबर|रेट|किराया|बिल|टोटल|पूरा|आधा|दिया|मिला|लेलो|लेना|बताओ|दिखाओ|खोलो|बुक|आया|आए|जा|रहे|छोड़|कितने|कितना|कौन|सा|आज|कल|और|नाम|नहीं|हाँ|हां|ठीक|कन्फर्म|कैंसिल|रुको|मत|बंद|रीसेट|बदलो|बदल|चेंज|लिख|भी|अब|बस|सॉरी|गलत|अरे|जीरो|शून्य|कोई|बाद|देंगे|एक|अकेला|अकेले)/g, ' ')
+    .replace(/\b(?:room|checkin|checkout|extend|payment|advance|days|hours|months|weeks|years|earn|backdated|occupants|rupees|cash|upi|card|khata|full|paid|half|morning|am|pm|karo|karna|kardo|kar|do|de|dena|hai|hain|ko|ka|ki|ke|me|mein|se|par|pe|for|with|and|the|a|an|please|bhai|bro|sir|madam|new|walkin|walk|in|out|guest|directory|page|tab|list|record|history|mobile|phone|number|no|rate|tariff|price|total|bill|jama|diya|mila|lelo|lena|batao|dikhao|kholo|check|couple|single|vacant|dues|collection|reservations|nahi|nahin|no|haan|ha|han|yes|ok|okay|confirm|done|pakka|theek|thik|proceed|submit|cancel|ruko|stop|mat|reset|sorry|actually|change|update|badlo|badal|likh|set|add|bhi|aur|ab|bas|ya|ye|yeh|iska|unka|unki|unke|unhe|usko|uska|uski|uske|him|her|reminder|bhej|send|kitna|kitni|baaki|nayi|nai|zero|koi|baad|denge|naam|name|kal|yesterday|subah|raat|baje|aaya|tha|entry|booking|mene|maine|ek|one|two|three|four|five|six|seven|eight|nine|ten|akela|akele|good|afternoon|evening|night|hello|hi|hey|bye|thanks|thank|you|welcome|app|software|system|model|voice|agent|features|date|time)\b/gi, ' ')
+    .replace(/(?:करो|करना|करदो|कर|दो|दे|देना|है|हैं|को|का|की|के|में|से|पर|भैया|भाई|सर|जी|नया|नई|एंट्री|गेस्ट|मोबाइल|फोन|नंबर|रेट|किराया|बिल|टोटल|पूरा|आधा|दिया|मिला|लेलो|लेना|बताओ|दिखाओ|खोलो|बुक|आया|आए|जा|रहे|छोड़|कितने|कितना|कौन|सा|आज|कल|और|नाम|नहीं|हाँ|हां|ठीक|कन्फर्म|कैंसिल|रुको|मत|बंद|रीसेट|बदलो|बदल|चेंज|लिख|भी|अब|बस|सॉरी|गलत|अरे|जीरो|शून्य|कोई|बाद|देंगे|एक|अकेला|अकेले|गुड|मॉर्निंग|मोर्निंग|आफ्टरनून|इवनिंग|ईवनिंग|नाइट|नाईट|हेलो|हैलो|हाय|बाय|थैंक|थैंक्स|शुक्रिया|धन्यवाद|वेलकम|बढ़िया|मस्त|अच्छा|सही|ओके|सॉफ्टवेयर|ऐप|एप्प|मॉडल|वॉइस|फीचर्स)/g, ' ')
     .replace(/[^A-Za-z\u0900-\u097F\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -250,11 +270,13 @@ function classifyWithLearnedBrain(rawText, hotelBrain) {
   const hotelWeights = hotelBrain?.tokenWeights || {};
 
   const scores = {};
-  let totalFeatureWeight = 0;
+  let matchedFeatureWeight = 0;
+  let totalInputWeight = 0;
 
   for (const feat of features) {
     const isBigram = feat.includes('_');
     const mult = isBigram ? 1.8 : 1.0;
+    totalInputWeight += mult;
     const combined = {};
     if (baseWeights[feat]) {
       for (const [intent, cnt] of Object.entries(baseWeights[feat])) {
@@ -268,25 +290,26 @@ function classifyWithLearnedBrain(rawText, hotelBrain) {
     }
     const tokTotal = Object.values(combined).reduce((s, v) => s + v, 0);
     if (tokTotal <= 0) continue;
-    totalFeatureWeight += mult;
+    matchedFeatureWeight += mult;
     for (const [intent, cnt] of Object.entries(combined)) {
       scores[intent] = (scores[intent] || 0) + (cnt / tokTotal) * mult;
     }
   }
 
-  if (totalFeatureWeight <= 0) return null;
+  // Require meaningful coverage of the input sentence so a single stray word ("ye") never hijacks a full question!
+  if (matchedFeatureWeight <= 0 || matchedFeatureWeight < totalInputWeight * 0.4) return null;
 
   let bestIntent = null;
   let bestScore = 0;
   for (const [intent, sc] of Object.entries(scores)) {
-    const normScore = sc / totalFeatureWeight;
+    const normScore = sc / matchedFeatureWeight;
     if (normScore > bestScore) {
       bestScore = normScore;
       bestIntent = intent;
     }
   }
 
-  if (bestIntent && bestScore >= 0.54) {
+  if (bestIntent && bestScore >= 0.56) {
     return { intent: bestIntent, confidence: Math.round(bestScore * 100) / 100, source: 'naive_bayes_bigram' };
   }
   return null;
@@ -527,18 +550,20 @@ function matchHumanSmallTalkAndUtility(originalRaw, norm) {
     };
   }
 
-  // 4. Greetings & Natural Human Small Talk (contextual to Morning / Afternoon / Evening / Namaste)
-  if (/^(?:good\s*morning|gm|सुप्रभात)(?:\s+(?:nx|bhai|bro|sir|agent|ji))?[!.?]*$/i.test(raw)) {
+  // 4. Greetings & Natural Human Small Talk (supports BOTH English/Hinglish AND Devanagari Hindi STT!)
+  if (
+    /^(?:good\s*morning|gm|सुप्रभात|गुड\s*मॉर्निंग|गुड\s*मोर्निंग)(?:\s+(?:nx|bhai|bro|sir|agent|ji|एनएक्स|भाई|सर|जी))?[!.?। ]*$/i.test(raw)
+  ) {
     return {
       intent: 'HUMAN_TALK',
       entities: {
         text: '☀️ Good morning! Subah ki shuruaat mast ho — bataiye aaj hotel me kya kaam karein?',
-        hi: 'गुड मॉर्निंग! सुबह की शुरुआत शानदार हो। बताइए आज होटल में क्या मदद करूँ?',
-        en: 'Good morning! Wishing you a great day ahead. How can I help you at the hotel today?'
+        hi: 'गुड मॉर्निंग! बताइए आज होटल में क्या मदद करूँ?',
+        en: 'Good morning! How can I help you at the hotel today?'
       }
     };
   }
-  if (/^(?:good\s*afternoon|ga)(?:\s+(?:nx|bhai|bro|sir|agent|ji))?[!.?]*$/i.test(raw)) {
+  if (/^(?:good\s*afternoon|ga|गुड\s*आफ्टरनून)(?:\s+(?:nx|bhai|bro|sir|agent|ji|एनएक्स|भाई|सर|जी))?[!.?। ]*$/i.test(raw)) {
     return {
       intent: 'HUMAN_TALK',
       entities: {
@@ -548,23 +573,23 @@ function matchHumanSmallTalkAndUtility(originalRaw, norm) {
       }
     };
   }
-  if (/^(?:good\s*evening|ge)(?:\s+(?:nx|bhai|bro|sir|agent|ji))?[!.?]*$/i.test(raw)) {
+  if (/^(?:good\s*evening|ge|गुड\s*इवनिंग|गुड\s*ईवनिंग)(?:\s+(?:nx|bhai|bro|sir|agent|ji|एनएक्स|भाई|सर|जी))?[!.?। ]*$/i.test(raw)) {
     return {
       intent: 'HUMAN_TALK',
       entities: {
-        text: '🌆 Good evening! Bataiye shaam ka kaunsa kaam karwana hai — check-in, collection, ya summary?',
+        text: '🌆 Good evening! Bataiye shaam ka kaunsa kaam karwana hai?',
         hi: 'गुड इवनिंग! बताइए शाम का कौन सा काम करना है?',
         en: 'Good evening! How can I assist you this evening?'
       }
     };
   }
-  if (/^(?:hello|hi|hey|namaste|namaskar|हेलो|हैलो|नमस्ते|नमस्कार|हाय)(?:\s+(?:nx|bhai|bro|sir|agent|ji))?[!.?]*$/i.test(raw)) {
+  if (/^(?:hello|hi|hey|namaste|namaskar|हेलो|हैलो|नमस्ते|नमस्कार|हाय)(?:\s+(?:nx|bhai|bro|sir|agent|ji|एनएक्स|भाई|सर|जी))?[!.?। ]*$/i.test(raw)) {
     return {
       intent: 'HUMAN_TALK',
       entities: {
         text: '🙏 Namaste! Main NX Open-Source Assistant hoon — bataiye kya madad karoon?',
-        hi: 'नमस्ते! मैं एनएक्स स्मार्ट होटल असिस्टेंट हूँ। बताइए क्या मदद करूँ?',
-        en: 'Hello! I am your NX Smart Hotel Assistant. How can I help you today?'
+        hi: 'नमस्ते! बताइए क्या मदद करूँ?',
+        en: 'Hello! How can I help you today?'
       }
     };
   }
@@ -574,7 +599,7 @@ function matchHumanSmallTalkAndUtility(originalRaw, norm) {
       entities: {
         text: '😊 Main ekdam badhiya hoon! Aap bataiye, hotel me aaj kaun sa kaam karwana hai?',
         hi: 'मैं एकदम बढ़िया हूँ! बताइए होटल का कौन सा काम करना है?',
-        en: 'I am doing great! Tell me what hotel task you would like me to handle.'
+        en: 'I am doing great! What hotel task would you like me to handle?'
       }
     };
   }
@@ -582,23 +607,23 @@ function matchHumanSmallTalkAndUtility(originalRaw, norm) {
     return {
       intent: 'HUMAN_TALK',
       entities: {
-        text: '🤖 Main NX AI Voice Operating System hoon — aapke hotel ka smart assistant! Main voice se Check-In, Check-Out, Payments, Expenses, Reports, Search, aur Reminders sab chala sakta hoon.',
-        hi: 'मैं एनएक्स एआई वॉइस ऑपरेटिंग सिस्टम हूँ, आपके होटल का स्मार्ट असिस्टेंट।',
-        en: 'I am the NX AI Voice Operating System, your smart hotel operations assistant.'
+        text: '🤖 Main NX AI Voice Operating System hoon — aapke hotel ka smart assistant!',
+        hi: 'मैं एनएक्स एआई वॉइस असिस्टेंट हूँ, आपके होटल का स्मार्ट ऑपरेटिंग सिस्टम।',
+        en: 'I am the NX AI Voice Operating System, your smart hotel assistant.'
       }
     };
   }
-  if (/^(?:thanks|thank\s*you|shukriya|dhanyavaad|dhanyawad|nice|great|awesome|mast|badhiya|good\s*job|धन्यवाद|शुक्रिया|बढ़िया|मस्त)[!.?]*$/i.test(raw)) {
+  if (/^(?:thanks|thank\s*you|shukriya|dhanyavaad|dhanyawad|nice|great|awesome|mast|badhiya|good\s*job|थैंक\s*यू|थैंक्स|धन्यवाद|शुक्रिया|बढ़िया|मस्त)[!.?। ]*$/i.test(raw)) {
     return {
       intent: 'HUMAN_TALK',
       entities: {
         text: '😊 Welcome! Koi aur kaam ho to bas bol dijiye, main sun raha hoon.',
-        hi: 'आपका स्वागत है! कोई और काम हो तो बताइए, मैं सुन रहा हूँ।',
+        hi: 'आपका स्वागत है! कोई और काम हो तो बताइए।',
         en: 'You are welcome! Just say the word whenever you need anything else.'
       }
     };
   }
-  if (/^(?:bye|goodbye|ok\s*bye|good\s*night|alvida|बाय|शुभ\s*रात्रि)[!.?]*$/i.test(raw)) {
+  if (/^(?:bye|goodbye|ok\s*bye|good\s*night|alvida|ओके\s*बाय|गुड\s*नाइट|गुड\s*नाईट|बाय|शुभ\s*रात्रि)[!.?। ]*$/i.test(raw)) {
     return {
       intent: 'HUMAN_TALK',
       entities: {
@@ -1365,13 +1390,14 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     return mergeWithActiveFlow(agentMemory.lastIntent, Boolean(hasPendingAction));
   }
 
-  // 7B. SMART OCCUPIED-ROOM PAYMENT AUTO-DETECTION (Takes priority over fuzzy Naive-Bayes!)
-  // e.g. "101 800 cash" on an occupied room is unambiguously COLLECT_PAYMENT, never QUERY_COLLECTION
-  if (roomNumber && (paidAmount || totalAmount)) {
-    const occRoom = rooms.find(
-      (r) => String(r.roomNumber || '').toUpperCase() === String(roomNumber).toUpperCase() && r.isOccupied
+  // 7B. SMART SITUATIONAL ROOM-STATE AUTO-DETECTION (Takes priority over fuzzy Naive-Bayes!)
+  // - Occupied room + money -> COLLECT_PAYMENT
+  // - Vacant room + (duration / guest / money / occupants) -> CHECK_IN (never EXTEND_STAY on a vacant room!)
+  if (roomNumber) {
+    const matchedRoomObj = rooms.find(
+      (r) => String(r.roomNumber || '').replace(/\s+/g, '').toUpperCase() === String(roomNumber).replace(/\s+/g, '').toUpperCase()
     );
-    if (occRoom) {
+    if (matchedRoomObj?.isOccupied && (paidAmount || totalAmount)) {
       return {
         intent: 'COLLECT_PAYMENT',
         raw: original,
@@ -1383,6 +1409,33 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
           guestName,
           amount: paidAmount || totalAmount,
           paymentMethod: paymentMethod || 'Cash'
+        }
+      };
+    }
+    if (matchedRoomObj && !matchedRoomObj.isOccupied && (durationDays || durationHours || occupants || mobileNumber || guestName || paidAmount || totalAmount)) {
+      return {
+        intent: 'CHECK_IN',
+        raw: original,
+        norm,
+        autoInferred: true,
+        changedFields: buildChangedFields(),
+        entities: {
+          roomNumber,
+          guestName,
+          mobileNumber,
+          occupants,
+          durationDays,
+          durationHours,
+          isMorningCheckout,
+          isBackdated: backdatedInfo.isBackdated,
+          backdatedCheckInIso: backdatedInfo.backdatedCheckInIso,
+          backdatedLabel: backdatedInfo.backdatedLabel,
+          totalAmount,
+          explicitTariff,
+          paidAmount,
+          isFullPaid,
+          isHalfPaid,
+          paymentMethod: paymentMethod || ''
         }
       };
     }
