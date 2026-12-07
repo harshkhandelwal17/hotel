@@ -4,6 +4,7 @@ const { protect } = require('../middlewares/auth');
 const {
   getMenuItems,
   createMenuItem,
+  bulkCreateMenuItems,
   updateMenuItem,
   deleteMenuItem,
   getOrders,
@@ -19,6 +20,7 @@ router.use(protect);
 // Menu Routes
 router.get('/menu', getMenuItems);
 router.post('/menu', createMenuItem);
+router.post('/menu/bulk', bulkCreateMenuItems);
 router.put('/menu/:id', updateMenuItem);
 router.delete('/menu/:id', deleteMenuItem);
 

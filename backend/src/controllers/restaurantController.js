@@ -165,6 +165,49 @@ exports.createMenuItem = async (req, res, next) => {
   }
 };
 
+// @desc    Bulk create menu items from CSV/JSON
+// @route   POST /api/restaurant/menu/bulk
+// @access  Private
+exports.bulkCreateMenuItems = async (req, res, next) => {
+  try {
+    const hostelId = await resolveHostelId(req.user, req.body.hostel || req.query.hostel);
+    await authorizeRestaurantAccess(hostelId, req.user, false);
+
+    const items = Array.isArray(req.body.items) ? req.body.items : [];
+    if (items.length === 0) {
+      return res.status(400).json({ success: false, message: 'No menu items provided' });
+    }
+
+    const docs = items
+      .filter((it) => it && it.name && String(it.name).trim() && Number(it.price) >= 0)
+      .map((it, idx) => ({
+        hostel: hostelId,
+        name: String(it.name).trim(),
+        itemCode: it.itemCode ? String(it.itemCode).trim() : String(Date.now() + idx).slice(-4),
+        category: (it.category ? String(it.category).trim() : 'Main Course') || 'Main Course',
+        price: Math.max(0, Number(it.price) || 0),
+        isVeg: it.isVeg !== undefined ? (typeof it.isVeg === 'string' ? !['false', '0', 'no', 'non-veg', 'nonveg'].includes(it.isVeg.trim().toLowerCase()) : Boolean(it.isVeg)) : true,
+        isAvailable: it.isAvailable !== undefined ? (typeof it.isAvailable === 'string' ? !['false', '0', 'no'].includes(it.isAvailable.trim().toLowerCase()) : Boolean(it.isAvailable)) : true,
+        description: (it.description ? String(it.description).trim() : ''),
+        createdBy: req.user.id
+      }));
+
+    if (docs.length === 0) {
+      return res.status(400).json({ success: false, message: 'No valid menu items found' });
+    }
+
+    const created = await MenuItem.insertMany(docs, { ordered: false });
+    res.status(201).json({
+      success: true,
+      count: created.length,
+      message: `${created.length} menu items uploaded successfully`,
+      data: created
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 // @desc    Update menu item
 // @route   PUT /api/restaurant/menu/:id
 // @access  Private

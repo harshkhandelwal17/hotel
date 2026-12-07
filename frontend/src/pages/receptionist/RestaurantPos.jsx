@@ -1107,7 +1107,7 @@ export default function RestaurantPos() {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-black text-slate-900 tracking-tight">
-                {isHindi ? 'पेटपूजा स्टाइल रेस्टोरेंट पीओएस' : 'Restaurant & Food POS (Petpooja Style)'}
+                {isHindi ? 'पेटपूजा स्टाइल रेस्टोरेंट पीओएस' : 'Restaurant & Food POS '}
               </h1>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-orange-100 text-orange-800 border border-orange-200">
                 ⚡ Ultra Fast
@@ -2639,17 +2639,87 @@ export default function RestaurantPos() {
                     {isHindi ? 'हर डिश का शार्ट कोड (#101), मूल्य, वेज/नॉन-वेज व उपलब्धता सेट करें' : 'Set item search codes (#101), prices, category and availability'}
                   </p>
                 </div>
-                <button
-                  onClick={() => {
-                    setEditingItem(null);
-                    setItemForm({ itemCode: '', name: '', category: 'Main Course', price: '', isVeg: true, isAvailable: true, description: '' });
-                    setShowItemModal(true);
-                  }}
-                  className="px-3.5 py-2 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
-                >
-                  <Plus size={14} />
-                  <span>{isHindi ? 'नया आइटम जोड़ें' : 'Add New Item'}</span>
-                </button>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const csv = [
+                        'name,price,category,itemCode,isVeg,isAvailable',
+                        'Masala Tea,30,Beverages,101,true,true',
+                        'Paneer Butter Masala,240,Main Course,102,true,true',
+                        'Chicken Biryani,280,Main Course,103,false,true'
+                      ].join('\n');
+                      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = 'menu_sample.csv';
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                    className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer transition-colors"
+                    title="Download Sample CSV Format"
+                  >
+                    Sample CSV
+                  </button>
+                  <label className="px-3 py-2 bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 text-xs font-bold rounded-xl cursor-pointer transition-colors">
+                    Bulk Upload CSV
+                    <input
+                      type="file"
+                      accept=".csv,text/csv"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        try {
+                          const text = await file.text();
+                          const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+                          if (lines.length < 2) {
+                            alert('CSV file must have a header row and at least 1 item.');
+                            return;
+                          }
+                          const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
+                          const items = lines.slice(1).map(line => {
+                            const cols = line.split(',').map(c => c.trim().replace(/^"|"$/g, ''));
+                            const obj = {};
+                            headers.forEach((h, idx) => { obj[h] = cols[idx]; });
+                            return {
+                              name: obj.name || obj.item || '',
+                              price: Number(obj.price) || 0,
+                              category: obj.category || 'Main Course',
+                              itemCode: obj.itemcode || obj.code || '',
+                              isVeg: obj.isveg !== undefined ? obj.isveg : true,
+                              isAvailable: obj.isavailable !== undefined ? obj.isavailable : true
+                            };
+                          }).filter(it => it.name);
+                          if (items.length === 0) {
+                            alert('No valid items found in CSV.');
+                            return;
+                          }
+                          const res = await axios.post(`${API}/api/restaurant/menu/bulk`, { hostel: activeHostelId, items });
+                          if (res.data?.success) {
+                            alert(`${res.data.count || items.length} menu items uploaded!`);
+                            fetchMenu(activeHostelId);
+                          }
+                        } catch (err) {
+                          alert(err.response?.data?.message || 'Bulk upload failed');
+                        }
+                      }}
+                    />
+                  </label>
+                  <button
+                    onClick={() => {
+                      setEditingItem(null);
+                      setItemForm({ itemCode: '', name: '', category: 'Main Course', price: '', isVeg: true, isAvailable: true, description: '' });
+                      setShowItemModal(true);
+                    }}
+                    className="px-3.5 py-2 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
+                  >
+                    <Plus size={14} />
+                    <span>{isHindi ? 'नया आइटम जोड़ें' : 'Add New Item'}</span>
+                  </button>
+                </div>
               </div>
 
               <div className="overflow-x-auto">
