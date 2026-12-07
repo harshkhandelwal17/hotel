@@ -775,10 +775,9 @@ export default function HotelVoiceAgent({
 
         const { rooms, activeStays, reservations } = await loadLiveContext();
 
-        // 0A1. INSTANT-FIRST HYBRID ENGINE:
-        // Step 1: Run local Open-Source NLP (<1ms) first for blazing-fast instant hotel commands.
-        // Step 2: If local NLP returns UNKNOWN (any open-ended human question, complex phrasing, or unseen slang),
-        //         automatically escalate to self-hosted Open-Source Ollama (Qwen2.5:3b)!
+        // 0A1. INSTANT-FIRST HYBRID ENGINE (<1ms deterministic accuracy, zero hallucination):
+        // Step 1: In-house NLP + self-learning brain handles all hotel workflows, greetings & software queries in <1ms.
+        // Step 2: Only if UNKNOWN (open-ended / unseen phrasing), ask self-hosted Ollama (qwen2.5:3b)!
         let parsed = parseHotelVoiceCommand(clean, {
           rooms,
           activeStays,
@@ -791,7 +790,7 @@ export default function HotelVoiceAgent({
           try {
             const recentHist = (messagesRef.current || [])
               .slice(-4)
-              .map((m) => ({ role: m.role, text: String(m.text || '').slice(0, 120) }));
+              .map((m) => ({ role: m.role, text: String(m.text || '').slice(0, 140) }));
             const aiRes = await axios.post(
               `${API}/api/voice-agent/interpret`,
               {
@@ -799,12 +798,12 @@ export default function HotelVoiceAgent({
                 conversationHistory: recentHist,
                 activeFlow: agentMemoryRef.current,
                 hasPendingAction: Boolean(pendingActionRef.current),
-                roomsSummary: rooms.slice(0, 15).map((r) => ({
+                roomsSummary: rooms.slice(0, 20).map((r) => ({
                   roomNumber: r.roomNumber,
                   isOccupied: Boolean(r.isOccupied),
                   price24h: r.price24h || 0
                 })),
-                activeStaysSummary: activeStays.slice(0, 10).map((s) => ({
+                activeStaysSummary: activeStays.slice(0, 12).map((s) => ({
                   roomNumber: s.room?.roomNumber || '',
                   guestName: s.guest?.fullName || '',
                   due: Math.max(0, (Number(s.totalAmount) || 0) - (Number(s.paidAmount) || 0))
@@ -1508,16 +1507,16 @@ export default function HotelVoiceAgent({
               'room rate': { text: 'Room rate?', hi: 'किराया कितना?', en: 'Room rate?' }
             };
             const ask = promptMap[nextOne] || { text: `${nextOne}?`, hi: `${nextOne}?`, en: `${nextOne}?` };
-            const useAiShort = parsed.aiReplyHi && parsed.aiReplyHi.length <= 75;
-            const msg = useAiShort && parsed.aiReplyText
+            const useAiReply = Boolean(parsed.aiReplyHi && parsed.aiReplyHi.length >= 2 && parsed.aiReplyHi.length <= 160);
+            const msg = useAiReply && parsed.aiReplyText
               ? parsed.aiReplyText
               : captured
                 ? `✓ ${captured} — ${ask.text}`
                 : ask.text;
             pushMsg('agent', msg, { slots: filledSlots });
             speakReply(
-              useAiShort ? parsed.aiReplyHi : (captured ? `ठीक है, ${ask.hi}` : ask.hi),
-              useAiShort && parsed.aiReplyEn ? parsed.aiReplyEn : (captured ? `Got it. ${ask.en}` : ask.en),
+              useAiReply ? parsed.aiReplyHi : (captured ? `ठीक है, ${ask.hi}` : ask.hi),
+              useAiReply && parsed.aiReplyEn ? parsed.aiReplyEn : (captured ? `Got it. ${ask.en}` : ask.en),
               voiceLang,
               voiceSpeakEnabled,
               () => { maybeAutoListen(); }

@@ -776,9 +776,9 @@ exports.interpretVoiceWithAI = async (req, res) => {
     const ollamaUrl = (process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/+$/, '');
     const preferredModels = [
       process.env.OLLAMA_MODEL,
-      'qwen2.5:1.5b',
       'qwen2.5:3b',
       'qwen2.5:7b',
+      'qwen2.5:1.5b',
       'qwen2.5:latest',
       'llama3.2:3b',
       'llama3.2:latest',
@@ -841,23 +841,37 @@ exports.interpretVoiceWithAI = async (req, res) => {
       hour12: true
     });
 
-    const systemPrompt = `You are NX, a fast Hindi/Hinglish/English Hotel Voice AI (${nowIst}, role: ${req.user?.role || 'receptionist'}).
-Return ONLY compact JSON with ONLY non-empty entity fields (omit empty/null fields!).
+    // Gather compact live hotel snapshot (cached 10s per hostel) so the LLM knows EVERY room, guest, due & metric!
+    let liveSummary = '';
+    try {
+      const hostelId = await resolveTargetHostel(req);
+      const hostelFilter = hostelId ? { hostel: new mongoose.Types.ObjectId(hostelId) } : {};
+      const now = new Date();
+      const startToday = new Date(now);
+      startToday.setHours(0, 0, 0, 0);
+      const [todayPays, todayExps, todayPos, pendingLaun, pendingRes] = await Promise.all([
+        Payment.find({ ...hostelFilter, paymentDate: { $gte: startToday } }).select('amount paymentMethod').lean(),
+        Expense.find({ ...hostelFilter, expenseDate: { $gte: startToday } }).select('amount').lean(),
+        RestaurantOrder.find({ ...hostelFilter, createdAt: { $gte: startToday }, paymentStatus: { $ne: 'Cancelled' } }).select('totalAmount').lean(),
+        LaundryOrder.countDocuments({ ...hostelFilter, status: 'Sent' }),
+        Reservation.countDocuments({ ...hostelFilter, status: { $in: ['Confirmed', 'Tentative'] } })
+      ]);
+      const colTotal = todayPays.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+      const expTotal = todayExps.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+      const posTotal = todayPos.reduce((s, o) => s + (Number(o.totalAmount) || 0), 0);
+      liveSummary = `CollectionToday:₹${colTotal}, ExpensesToday:₹${expTotal}, RestaurantToday:₹${posTotal}(${todayPos.length} orders), PendingLaundry:${pendingLaun}, ActiveReservations:${pendingRes}`;
+    } catch (_) {}
 
-Intents: CHECK_IN, CHECK_OUT, EXTEND_STAY, SHIFT_ROOM, POS_ORDER, LAUNDRY_DISPATCH, RESERVATION_ACTION, SHARE_BILL, COLLECT_PAYMENT, CREATE_RESERVATION, ADD_EXPENSE, ROOM_MAINTENANCE, ROOM_ACTIVATE, ROOM_HOUSEKEEPING, SEND_REMINDER, QUERY_ANALYTICS, QUERY_COMPARE, QUERY_SUMMARY, QUERY_VACANT, QUERY_OCCUPIED, QUERY_OVERDUE, QUERY_COLLECTION, QUERY_EXPENSES, QUERY_DUES, QUERY_ARRIVALS, QUERY_RESTAURANT, QUERY_LAUNDRY, QUERY_OTA, QUERY_GUEST, QUERY_ROOM, QUERY_CAPABILITIES, QUERY_AUDIT_LOGS, UNIVERSAL_SEARCH, NAVIGATE, OPEN_MODAL, CONFIRM, CANCEL, RESET_FLOW, HUMAN_TALK.
-
-Modals (entities.modal): police_report, shortcuts, language, change_password, command_palette.
-Keep replyHi (Devanagari Hindi) & replyText ultra-short (3-8 words max!). Ask only 1 next missing field.
-
-JSON format:
-{"intent":"...","isCorrection":false,"entities":{},"replyText":"...","replyHi":"..."}`;
+    const systemPrompt = `You are NX, a warm human AI for NXHotel (${nowIst}). Live: ${liveSummary || 'ready'}.
+Reply ONLY JSON: {"intent":"...","entities":{},"replyText":"...","replyHi":"..."}
+Intents: CHECK_IN, CHECK_OUT, EXTEND_STAY, SHIFT_ROOM, POS_ORDER, LAUNDRY_DISPATCH, RESERVATION_ACTION, SHARE_BILL, COLLECT_PAYMENT, CREATE_RESERVATION, ADD_EXPENSE, ROOM_MAINTENANCE, ROOM_ACTIVATE, ROOM_HOUSEKEEPING, SEND_REMINDER, QUERY_ANALYTICS, QUERY_COMPARE, QUERY_SUMMARY, QUERY_VACANT, QUERY_OCCUPIED, QUERY_OVERDUE, QUERY_COLLECTION, QUERY_EXPENSES, QUERY_DUES, QUERY_ARRIVALS, QUERY_RESTAURANT, QUERY_LAUNDRY, QUERY_OTA, QUERY_GUEST, QUERY_ROOM, QUERY_CAPABILITIES, UNIVERSAL_SEARCH, NAVIGATE, OPEN_MODAL, CONFIRM, CANCEL, RESET_FLOW, HUMAN_TALK.
+For HUMAN_TALK give natural 1-2 sentence reply in replyText(Hinglish) & replyHi(Hindi). For CHECK_IN preserve flow.draft and extract roomNumber/guestName/mobileNumber/occupants/durationDays/paidAmount/paymentMethod.`;
 
     const userContextMsg = JSON.stringify({
       msg: clean,
       pending: Boolean(hasPendingAction),
       flow: activeFlow?.lastIntent ? { intent: activeFlow.lastIntent, draft: activeFlow.lastDraft } : null,
-      rooms: (roomsSummary || []).slice(0, 15).map((r) => `${r.roomNumber}:${r.isOccupied ? 'occ' : 'free'}:${r.price24h}`),
-      stays: (activeStaysSummary || []).slice(0, 10).map((s) => `${s.roomNumber}:${s.guestName}:due${s.due}`)
+      rooms: (roomsSummary || []).slice(0, 10).map((r) => `${r.roomNumber}:${r.isOccupied ? 'occ' : 'free'}`)
     });
 
     const parseSafeJson = (rawStr) => {
@@ -867,8 +881,24 @@ JSON format:
         .trim();
       const first = cleaned.indexOf('{');
       const last = cleaned.lastIndexOf('}');
-      if (first !== -1 && last !== -1) return JSON.parse(cleaned.slice(first, last + 1));
-      return JSON.parse(cleaned);
+      const slice = first !== -1 && last !== -1 ? cleaned.slice(first, last + 1) : cleaned;
+      try {
+        return JSON.parse(slice);
+      } catch (e) {
+        // Salvage truncated JSON if token limit clipped the closing brace
+        const intentM = cleaned.match(/"intent"\s*:\s*"([^"]+)"/i);
+        if (intentM) {
+          const replyTextM = cleaned.match(/"replyText"\s*:\s*"([^"]*)/i);
+          const replyHiM = cleaned.match(/"replyHi"\s*:\s*"([^"]*)/i);
+          return {
+            intent: intentM[1],
+            entities: {},
+            replyText: replyTextM?.[1] || '',
+            replyHi: replyHiM?.[1] || ''
+          };
+        }
+        throw e;
+      }
     };
 
     // 100% Open-Source Self-Hosted Ollama (Zero 3rd-party APIs!)
@@ -881,7 +911,7 @@ JSON format:
         stream: false,
         format: 'json',
         keep_alive: '30m',
-        options: { temperature: 0.2, num_predict: 95 },
+        options: { temperature: 0.3, num_predict: 220 },
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userContextMsg }

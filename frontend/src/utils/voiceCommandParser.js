@@ -678,11 +678,11 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     }
   }
 
-  // 0A3. App Features / Capabilities Discovery ("kitne features hain is app me", "kya kya kar sakte ho")
+  // 0A3. App Features / Capabilities Discovery ("kitne features hain is app me", "is software me kya kya kaam ho sakta hai")
   if (
     (/\bfeatures\b/i.test(lower) && (/\b(?:app|kitne|kitna|kya|all|sabhi|list|batao|hain|hai|what|how\s*many)\b/i.test(`${lower} ${original}`) || /(?:कितने|क्या|सभी|बताओ)/.test(original))) ||
-    /\b(?:kya\s*kya\s*kar\s*sakte|what\s*can\s*you\s*do|all\s*modules|kitne\s*module)\b/i.test(original) ||
-    /(?:क्या\s*क्या\s*कर\s*सकते|कितने\s*मॉड्यूल|इस\s*ऐप\s*में\s*क्या)/.test(original)
+    /\b(?:kya\s*kya\s*kar\s*sakte|what\s*can\s*you\s*do|all\s*modules|kitne\s*module|software\s*ke\s*bare|app\s*ke\s*bare)\b/i.test(original) ||
+    /(?:क्या\s*क्या\s*(?:कर\s*सकते|काम\s*हो\s*सकता)|कितने\s*मॉड्यूल|इस\s*(?:ऐप|सॉफ्टवेयर)\s*में\s*क्या|(?:ऐप|सॉफ्टवेयर)\s*के\s*बारे)/.test(original)
   ) {
     return { intent: 'QUERY_CAPABILITIES', raw: original, norm, entities: {} };
   }
