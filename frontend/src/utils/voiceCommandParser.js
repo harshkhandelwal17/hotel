@@ -11,8 +11,11 @@ const DEVANAGARI_DIGITS = {
 const WORD_NUMBERS = [
   [/\b(?:dedh\s*hazaar|dedh\s*hajar|डेढ़\s*हजार|डेढ़\s*हज़ार)\b/gi, '1500'],
   [/\b(?:dhai\s*hazaar|dhai\s*hajar|ढाई\s*हजार|ढाई\s*हज़ार)\b/gi, '2500'],
-  [/\b(?:saadhe\s*teen\s*hazaar|साढ़े\s*तीन\s*हजार)\b/gi, '3500'],
-  [/\b(?:pandrah\s*sau|पंद्रह\s*सौ)\b/gi, '1500'],
+  [/\b(?:saadhe\s*teen\s*hazaar|साढ़े\s*तीन\s*हजार|साढ़े\s*तीन\s*हज़ार)\b/gi, '3500'],
+  [/\b(?:saadhe\s*char\s*hazaar|साढ़े\s*चार\s*हजार|साढ़े\s*चार\s*हज़ार)\b/gi, '4500'],
+  [/\b(?:dedh\s*sau|डेढ़\s*सौ)\b/gi, '150'],
+  [/\b(?:dhai\s*sau|ढाई\s*सौ)\b/gi, '250'],
+  [/\b(?:pandrah\s*sau|पंद्रह\s*सौ|पन्द्रह\s*सौ)\b/gi, '1500'],
   [/\b(?:barah\s*sau|baarah\s*sau|बारह\s*सौ)\b/gi, '1200'],
   [/\b(?:gyarah\s*sau|ग्यारह\s*सौ)\b/gi, '1100'],
   [/\b(?:terah\s*sau|तेरह\s*सौ)\b/gi, '1300'],
@@ -25,8 +28,8 @@ const WORD_NUMBERS = [
   [/\b(?:ek\s*hazaar|ek\s*hajar|एक\s*हजार|एक\s*हज़ार|one\s*thousand)\b/gi, '1000'],
   [/\b(?:do\s*hazaar|do\s*hajar|दो\s*हजार|दो\s*हज़ार|two\s*thousand)\b/gi, '2000'],
   [/\b(?:teen\s*hazaar|teen\s*hajar|तीन\s*हजार|तीन\s*हज़ार|three\s*thousand)\b/gi, '3000'],
-  [/\b(?:char\s*hazaar|chaar\s*hajar|चार\s*हजार|four\s*thousand)\b/gi, '4000'],
-  [/\b(?:paanch\s*hazaar|panch\s*hajar|पांच\s*हजार|five\s*thousand)\b/gi, '5000'],
+  [/\b(?:char\s*hazaar|chaar\s*hajar|चार\s*हजार|चार\s*हज़ार|four\s*thousand)\b/gi, '4000'],
+  [/\b(?:paanch\s*hazaar|panch\s*hajar|पांच\s*हजार|पाँच\s*हज़ार|five\s*thousand)\b/gi, '5000'],
   [/\b(?:ek|एक|one)\b/gi, '1'],
   [/\b(?:do|दो|two)\b/gi, '2'],
   [/\b(?:teen|तीन|three)\b/gi, '3'],
@@ -43,26 +46,26 @@ export function normalizeSpokenText(raw) {
   let s = String(raw || '').trim();
   // Devanagari digits -> ASCII digits
   s = s.replace(/[०-९]/g, (ch) => DEVANAGARI_DIGITS[ch] || ch);
-  // Normalize common Hinglish / Hindi hotel phrases
+  // Normalize common Hindi / Devanagari / Hinglish hotel phrases
   s = s
     .replace(/चेक\s*आउट|चेकआउट|check[\s-]*out/gi, 'checkout')
     .replace(/चेक\s*इन|चेकइन|check[\s-]*in/gi, 'checkin')
     .replace(/रूम|कमरा|कमरे/gi, 'room')
     .replace(/रुपये|रुपए|रुपया|rs\.?|₹/gi, 'rupees')
     .replace(/नकद|नगद|कैश/gi, 'cash')
-    .replace(/यूपीआई|फोनपे|गूगल\s*पे|पेटीएम|phonepe|gpay|google\s*pay|paytm|online|ऑनलाइन/gi, 'upi')
+    .replace(/यूपीआई|फोनपे|फोन\s*पे|गूगल\s*पे|पेटीएम|phonepe|gpay|google\s*pay|paytm|online|ऑनलाइन/gi, 'upi')
     .replace(/कार्ड/gi, 'card')
     .replace(/खाता|उधार|udhaar|udhar/gi, 'khata')
     .replace(/एडवांस|अडवांस|जमा/gi, 'advance')
     .replace(/दिन|रात|nights?|days?/gi, 'days')
     .replace(/घंटे|घंटा|hours?|hrs?/gi, 'hours')
     .replace(/लोग|व्यक्ति|आदमी|मेहमान|guests?|persons?|members?/gi, 'occupants')
-    .replace(/बढ़ा|बढ़ाओ|एक्सटेंड|extend/gi, 'extend')
+    .replace(/बढ़ाओ|बढ़ाना|बढ़ा|एक्सटेंड|extend/gi, 'extend')
     .replace(/बुकिंग|रिजर्वेशन|reservations?/gi, 'reservations')
     .replace(/खाली|वेकेंट|vacant|available|free/gi, 'vacant')
     .replace(/बकाया|बाकी|ड्यू|dues?|pending|balance/gi, 'dues')
-    .replace(/कलेक्शन|कमाई|हिसाब|ड्रॉअर|collection|drawer/gi, 'collection')
-    .replace(/पेमेंट|भुगतान|payment/gi, 'payment')
+    .replace(/कलेक्शन|कमाई|हिसाब|गल्ला|ड्रॉअर|collection|drawer/gi, 'collection')
+    .replace(/पेमेंट|भुगतान|पैसा|पैसे|payment/gi, 'payment')
     .replace(/डैशबोर्ड|होम/gi, 'dashboard')
     .replace(/रेस्टोरेंट|किचन|फूड|restaurant|pos/gi, 'restaurant')
     .replace(/रजिस्टर|डेबुक|register|daybook/gi, 'register');
@@ -141,7 +144,8 @@ function extractGuestName(originalRaw, norm, roomNumber, mobileNumber, activeSta
   if (mobileNumber) cleaned = cleaned.replace(new RegExp(mobileNumber, 'g'), ' ');
   cleaned = cleaned
     .replace(/\b\d+\b/g, ' ')
-    .replace(/\b(?:room|checkin|checkout|extend|payment|advance|days|hours|occupants|rupees|cash|upi|card|khata|full|paid|half|morning|am|pm|karo|karna|kardo|kar|do|de|dena|hai|hain|ko|ka|ki|ke|me|mein|se|par|for|with|and|the|a|an|please|bhai|bro|sir|madam|new|walkin|walk|in|out|guest|mobile|phone|number|no|rate|tariff|price|total|bill|jama|diya|mila|lelo|lena|batao|dikhao|kholo|check|couple|single)\b/gi, ' ')
+    .replace(/\b(?:room|checkin|checkout|extend|payment|advance|days|hours|occupants|rupees|cash|upi|card|khata|full|paid|half|morning|am|pm|karo|karna|kardo|kar|do|de|dena|hai|hain|ko|ka|ki|ke|me|mein|se|par|for|with|and|the|a|an|please|bhai|bro|sir|madam|new|walkin|walk|in|out|guest|mobile|phone|number|no|rate|tariff|price|total|bill|jama|diya|mila|lelo|lena|batao|dikhao|kholo|check|couple|single|vacant|dues|collection|reservations)\b/gi, ' ')
+    .replace(/(?:करो|करना|करदो|कर|दो|दे|देना|है|हैं|को|का|की|के|में|से|पर|भैया|भाई|सर|जी|नया|नई|एंट्री|गेस्ट|मोबाइल|फोन|नंबर|रेट|किराया|बिल|टोटल|पूरा|आधा|दिया|मिला|लेलो|लेना|बताओ|दिखाओ|खोलो|बुक|आया|आए|जा|रहे|छोड़|कितने|कितना|कौन|सा|आज|कल|और|नाम)/g, ' ')
     .replace(/[^A-Za-z\u0900-\u097F\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -302,7 +306,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   }
 
   // 1. INTENT: CHECK-OUT
-  if (/\bcheckout\b/i.test(lower) || /\b(?:nikal|nikalna|khali\s*karo|depart|leaving)\b/i.test(original)) {
+  if (/\bcheckout\b/i.test(lower) || /\b(?:nikal|nikalna|khali\s*karo|khali\s*kar|depart|leaving)\b/i.test(original) || /(?:खाली\s*कर|छोड़\s*रहे|जा\s*रहे|निकल\s*रहे|बिल\s*फाइनल)/.test(original)) {
     return {
       intent: 'CHECK_OUT',
       raw: original,
@@ -318,7 +322,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   }
 
   // 2. INTENT: EXTEND STAY
-  if (/\bextend\b/i.test(lower) || /\b(?:badha|badhao|aur\s*ruk|stay\s*increase)\b/i.test(original)) {
+  if (/\bextend\b/i.test(lower) || /\b(?:badha|badhao|aur\s*ruk|stay\s*increase)\b/i.test(original) || /(?:बढ़ा|और\s*रुक|एक\s*दिन\s*और|कल\s*भी\s*रुक)/.test(original)) {
     return {
       intent: 'EXTEND_STAY',
       raw: original,
@@ -354,7 +358,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   }
 
   // 4. INTENT: CHECK-IN
-  if (/\bcheckin\b/i.test(lower) || /\b(?:room\s*de\s*do|room\s*book|book\s*room|allot)\b/i.test(original)) {
+  if (/\bcheckin\b/i.test(lower) || /\b(?:room\s*de\s*do|room\s*book|book\s*room|allot|new\s*entry|entry\s*karo)\b/i.test(original) || /(?:एंट्री\s*कर|कमरा\s*देना|कमरा\s*बुक|रूम\s*बुक|रूम\s*दे\s*दो|गेस्ट\s*आया)/.test(original)) {
     return {
       intent: 'CHECK_IN',
       raw: original,
@@ -386,10 +390,10 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   if (/\bdues\b/i.test(lower)) {
     return { intent: 'QUERY_DUES', raw: original, norm, entities: {} };
   }
-  if (/\barrivals?\b|\baaj\s*ki\s*booking\b|\btoday.*reservations?\b/i.test(lower)) {
+  if (/\barrivals?\b|\baaj\s*ki\s*booking\b|\btoday.*reservations?\b/i.test(lower) || /(?:आज\s*की\s*बुकिंग|कौन\s*आने\s*वाला|अराइवल)/.test(original)) {
     return { intent: 'QUERY_ARRIVALS', raw: original, norm, entities: {} };
   }
-  if (roomNumber && /\b(?:kaun|kon|who|status|detail|bill|kiska|kitna)\b/i.test(original)) {
+  if (roomNumber && (/\b(?:kaun|kon|who|status|detail|bill|kiska|kitna)\b/i.test(original) || /(?:कौन|स्टेटस|बिल|कितना|किसका|रुका)/.test(original))) {
     return { intent: 'QUERY_ROOM', raw: original, norm, entities: { roomNumber } };
   }
 

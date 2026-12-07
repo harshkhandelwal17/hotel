@@ -40,18 +40,57 @@ const TEACH_INTENTS = [
   { intent: 'QUERY_ARRIVALS', label: 'Arrivals' }
 ];
 
-function speakReply(text, lang = 'hi-IN', enabled = true, onDone = null) {
+function pickBestVoice(lang) {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices() || [];
+  if (voices.length === 0) return null;
+  if (lang === 'hi-IN') {
+    return (
+      voices.find((v) => /google.*हिन्दी|google.*hindi/i.test(v.name)) ||
+      voices.find((v) => /lekha|swara|madhur|kalpana|hemant/i.test(v.name)) ||
+      voices.find((v) => v.lang?.toLowerCase() === 'hi-in') ||
+      voices.find((v) => v.lang?.toLowerCase().startsWith('hi')) ||
+      null
+    );
+  }
+  return (
+    voices.find((v) => /google.*english.*india/i.test(v.name)) ||
+    voices.find((v) => /rishi|veena|neerja|prabhat/i.test(v.name)) ||
+    voices.find((v) => v.lang?.toLowerCase() === 'en-in') ||
+    voices.find((v) => v.lang?.toLowerCase().startsWith('en')) ||
+    null
+  );
+}
+
+/**
+ * Natural Voice Output: speaks proper Devanagari Hindi for hi-IN (so TTS sounds natural & crystal clear!)
+ * and crisp Indian English for en-IN.
+ */
+function speakReply(hiText, enText, lang = 'hi-IN', enabled = true, onDone = null) {
   if (!enabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
     if (onDone) setTimeout(onDone, 250);
     return;
   }
   try {
     window.speechSynthesis.cancel();
-    const clean = String(text || '').replace(/[*_#`₹✅❌🔒📊💰📅🏨🎉🧠⏳]/g, (m) => (m === '₹' ? ' rupees ' : ''));
+    const chosenText = lang === 'hi-IN' ? (hiText || enText) : (enText || hiText);
+    const clean = String(chosenText || '')
+      .replace(/₹/g, lang === 'hi-IN' ? ' रुपये ' : ' rupees ')
+      .replace(/[*_#`✅❌🔒📊💰📅🏨🎉🧠⏳•→]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
     const utter = new SpeechSynthesisUtterance(clean);
-    utter.lang = lang;
-    utter.rate = 1.05;
+    const voice = pickBestVoice(lang);
+    if (voice) {
+      utter.voice = voice;
+      utter.lang = voice.lang;
+    } else {
+      utter.lang = lang;
+    }
+    utter.rate = 0.96;
     utter.pitch = 1.0;
+
     let fired = false;
     const finish = () => {
       if (fired) return;
@@ -61,8 +100,7 @@ function speakReply(text, lang = 'hi-IN', enabled = true, onDone = null) {
     utter.onend = finish;
     utter.onerror = finish;
     window.speechSynthesis.speak(utter);
-    // Safety fallback in case browser speechSynthesis doesn't fire onend
-    setTimeout(finish, Math.min(9000, Math.max(2200, clean.length * 75)));
+    setTimeout(finish, Math.min(9500, Math.max(2400, clean.length * 85)));
   } catch (_) {
     if (onDone) setTimeout(onDone, 250);
   }
@@ -208,7 +246,12 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           }, 120);
           const msg = `✅ Room ${act.roomNumber} (${act.guestName}) ka Check-In submit kar diya gaya!`;
           pushMsg('agent', msg);
-          speakReply(msg, voiceLang, voiceSpeakEnabled);
+          speakReply(
+            `रूम ${act.roomNumber}, ${act.guestName} का चेक इन पूरा हो गया है।`,
+            `Check-in for Room ${act.roomNumber}, ${act.guestName} is submitted.`,
+            voiceLang,
+            voiceSpeakEnabled
+          );
           agentMemoryRef.current = { lastIntent: null, lastRoomNumber: '', lastDraft: null };
           setPendingAction(null);
           return;
@@ -226,7 +269,12 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
               : ' Bill already settled.'
           }`;
           pushMsg('agent', msg);
-          speakReply(msg, voiceLang, voiceSpeakEnabled);
+          speakReply(
+            `रूम ${act.roomNumber} का चेक आउट पूरा हो गया है। ${act.checkoutPayment > 0 ? `${act.checkoutPayment} रुपये ${act.paymentMethod} प्राप्त हुए।` : ''}`,
+            `Room ${act.roomNumber} checkout completed.`,
+            voiceLang,
+            voiceSpeakEnabled
+          );
           toast({ message: msg, type: 'success' });
           setPendingAction(null);
         } else if (act.type === 'EXTEND_STAY') {
@@ -238,7 +286,12 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           apiCache.invalidate();
           const msg = `✅ Room ${act.roomNumber} (${act.guestName}) ${act.days} din extend ho gaya! Naya checkout: ${format(new Date(act.newCheckOutDate), 'dd MMM, hh:mm a')}.`;
           pushMsg('agent', msg);
-          speakReply(msg, voiceLang, voiceSpeakEnabled);
+          speakReply(
+            `रूम ${act.roomNumber} को ${act.days} दिन के लिए बढ़ा दिया गया है।`,
+            `Room ${act.roomNumber} has been extended by ${act.days} days.`,
+            voiceLang,
+            voiceSpeakEnabled
+          );
           toast({ message: msg, type: 'success' });
           setPendingAction(null);
         } else if (act.type === 'COLLECT_PAYMENT') {
@@ -251,14 +304,19 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           apiCache.invalidate();
           const msg = `✅ Room ${act.roomNumber} (${act.guestName}) se ₹${act.amount.toLocaleString('en-IN')} (${act.paymentMethod}) jama ho gaya!`;
           pushMsg('agent', msg);
-          speakReply(msg, voiceLang, voiceSpeakEnabled);
+          speakReply(
+            `रूम ${act.roomNumber} में ${act.amount} रुपये ${act.paymentMethod} जमा हो गए हैं।`,
+            `Received ${act.amount} rupees via ${act.paymentMethod} for Room ${act.roomNumber}.`,
+            voiceLang,
+            voiceSpeakEnabled
+          );
           toast({ message: msg, type: 'success' });
           setPendingAction(null);
         }
       } catch (err) {
         const errMsg = err.response?.data?.message || err.message || 'Action failed';
         pushMsg('agent', `❌ Error: ${errMsg}`);
-        speakReply(errMsg, voiceLang, voiceSpeakEnabled);
+        speakReply('माफ़ कीजिए, यह काम पूरा नहीं हो सका।', errMsg, voiceLang, voiceSpeakEnabled);
         toast({ message: errMsg, type: 'error' });
       } finally {
         setExecutingAction(false);
@@ -281,7 +339,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           agentMemoryRef.current = { lastIntent: null, lastRoomNumber: '', lastDraft: null };
           const msg = 'Theek hai, hands-free mic band kar diya hai.';
           pushMsg('agent', msg);
-          speakReply(msg, voiceLang, voiceSpeakEnabled);
+          speakReply('ठीक है, माइक बंद कर दिया है।', 'Okay, microphone stopped.', voiceLang, voiceSpeakEnabled);
           return;
         }
 
@@ -303,7 +361,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           setPendingAction(null);
           const msg = 'Theek hai, action cancel kar diya gaya.';
           pushMsg('agent', msg);
-          speakReply(msg, voiceLang, voiceSpeakEnabled);
+          speakReply('ठीक है, कैंसिल कर दिया गया है।', 'Action cancelled.', voiceLang, voiceSpeakEnabled);
           return;
         }
 
@@ -312,7 +370,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           navigate(parsed.entities.path);
           const msg = `${parsed.entities.label} khol diya hai.`;
           pushMsg('agent', msg);
-          speakReply(msg, voiceLang, voiceSpeakEnabled);
+          speakReply(`${parsed.entities.label} खोल दिया गया है।`, `Opened ${parsed.entities.label}.`, voiceLang, voiceSpeakEnabled);
           return;
         }
 
@@ -329,13 +387,18 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             if (!anyRoom) {
               const msg = `Room ${e.roomNumber} nahi mila. Vacant rooms: ${vacantRooms.slice(0, 6).map((r) => r.roomNumber).join(', ') || 'None'}.`;
               pushMsg('agent', msg);
-              speakReply(msg, voiceLang, voiceSpeakEnabled);
+              speakReply(`रूम ${e.roomNumber} नहीं मिला।`, `Room ${e.roomNumber} not found.`, voiceLang, voiceSpeakEnabled);
               return;
             }
             if (anyRoom.isOccupied) {
               const msg = `Room ${anyRoom.roomNumber} abhi occupied hai. Khali rooms: ${vacantRooms.slice(0, 6).map((r) => r.roomNumber).join(', ') || 'koi nahi'}.`;
               pushMsg('agent', msg);
-              speakReply(msg, voiceLang, voiceSpeakEnabled);
+              speakReply(
+                `रूम ${anyRoom.roomNumber} अभी भरा हुआ है। खाली रूम हैं ${vacantRooms.slice(0, 4).map((r) => r.roomNumber).join(', ') || 'कोई नहीं'}।`,
+                `Room ${anyRoom.roomNumber} is occupied.`,
+                voiceLang,
+                voiceSpeakEnabled
+              );
               return;
             }
             // Check reservation lock for today
@@ -353,7 +416,12 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
               pushMsg('agent', msg, {
                 quickLink: { label: `Load #${resHit.reservationNumber} →`, to: `/checkin?reservationId=${resHit._id}` }
               });
-              speakReply(`Room ${anyRoom.roomNumber} ${resHit.guestName} ke liye reserved hai.`, voiceLang, voiceSpeakEnabled);
+              speakReply(
+                `रूम ${anyRoom.roomNumber}, ${resHit.guestName} के लिए पहले से रिजर्व है।`,
+                `Room ${anyRoom.roomNumber} is reserved for ${resHit.guestName}.`,
+                voiceLang,
+                voiceSpeakEnabled
+              );
               return;
             }
             matchedRoom = anyRoom;
@@ -418,17 +486,31 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             const msg = `✅ Sab fields fill ho gaye! Room ${draft.roomNumber}, ${draft.guestName}, ₹${draft.totalAmount}. Final Check-In ke liye "Haan" bolein ya Confirm dabaye.`;
             pushMsg('agent', msg, { slots: filledSlots });
             speakReply(
-              `Sab details ready hain: Room ${draft.roomNumber}, ${draft.guestName}, total ${draft.totalAmount} rupees. Confirm karne ke liye Haan bolein.`,
+              `सब जानकारी तैयार है। रूम ${draft.roomNumber}, ${draft.guestName}, कुल ${draft.totalAmount} रुपये। कन्फर्म करने के लिए हाँ बोलें।`,
+              `All details are ready for Room ${draft.roomNumber}, ${draft.guestName}, total ${draft.totalAmount} rupees. Say confirm to submit.`,
               voiceLang,
               voiceSpeakEnabled,
               () => { if (autoListenRef.current) startListeningRef.current?.(); }
             );
           } else {
             const nextAsk = missing.slice(0, 2).join(' aur ');
+            const hiAsk = missing
+              .slice(0, 2)
+              .map((m) =>
+                m === 'room number'
+                  ? 'रूम नंबर'
+                  : m === 'guest ka naam'
+                    ? 'गेस्ट का नाम'
+                    : m === '10-digit mobile number'
+                      ? '10 अंकों का मोबाइल नंबर'
+                      : 'रूम का किराया'
+              )
+              .join(' और ');
             const msg = `✅ Form fill ho gaya! Ab bas ${nextAsk} bolein (mic apne aap on ho jayega):`;
             pushMsg('agent', msg, { slots: filledSlots });
             speakReply(
-              `Room ${draft.roomNumber || ''} set ho gaya. Ab ${nextAsk} bolein.`,
+              `रूम ${draft.roomNumber || ''} सेट हो गया है। अब कृपया ${hiAsk} बोलें।`,
+              `Room ${draft.roomNumber || ''} is set. Now please tell me ${missing.slice(0, 2).join(' and ')}.`,
               voiceLang,
               voiceSpeakEnabled,
               () => { if (autoListenRef.current) startListeningRef.current?.(); }
@@ -461,7 +543,12 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
               ? `Room ${e.roomNumber} me abhi koi active guest nahi mila.`
               : 'Kis room ka checkout karna hai? Kripya room number bolein (jaise "Room 104 checkout cash").';
             pushMsg('agent', msg);
-            speakReply(msg, voiceLang, voiceSpeakEnabled);
+            speakReply(
+              e.roomNumber ? `रूम ${e.roomNumber} में अभी कोई गेस्ट नहीं है।` : 'किस रूम का चेक आउट करना है? कृपया रूम नंबर बोलें।',
+              e.roomNumber ? `No active guest found in Room ${e.roomNumber}.` : 'Which room should I check out?',
+              voiceLang,
+              voiceSpeakEnabled
+            );
             return;
           }
           const balance = Math.max(0, (Number(stay.totalAmount) || 0) - (Number(stay.paidAmount) || 0));
@@ -490,7 +577,8 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             ]
           });
           speakReply(
-            `Room ${act.roomNumber}, ${act.guestName}, balance ${balance} rupees ${act.paymentMethod}. Confirm karne ke liye Haan bolein.`,
+            `रूम ${act.roomNumber}, ${act.guestName}, बकाया ${balance} रुपये ${act.paymentMethod}। चेक आउट कन्फर्म करने के लिए हाँ बोलें।`,
+            `Room ${act.roomNumber}, ${act.guestName}, balance ${balance} rupees via ${act.paymentMethod}. Say confirm to check out.`,
             voiceLang,
             voiceSpeakEnabled,
             () => { if (autoListenRef.current) startListeningRef.current?.(); }
@@ -505,7 +593,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           if (!stay) {
             const msg = 'Kis active room ko extend karna hai? Room number bolein (jaise "Room 104 ko 1 din extend karo").';
             pushMsg('agent', msg);
-            speakReply(msg, voiceLang, voiceSpeakEnabled);
+            speakReply('किस रूम को बढ़ाना है? कृपया रूम नंबर बोलें।', 'Which room should I extend?', voiceLang, voiceSpeakEnabled);
             return;
           }
           const days = Math.max(1, e.durationDays || 1);
@@ -527,7 +615,8 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           const msg = `Room ${act.roomNumber} (${act.guestName}) ko ${days} din extend karein? Naya checkout: ${format(newOut, 'dd MMM, hh:mm a')}. "Haan" bolein ya Confirm dabaye.`;
           pushMsg('agent', msg);
           speakReply(
-            `Room ${act.roomNumber} ko ${days} din extend karna hai. Confirm karne ke liye Haan bolein.`,
+            `रूम ${act.roomNumber} को ${days} दिन बढ़ाना है। कन्फर्म करने के लिए हाँ बोलें।`,
+            `Extend Room ${act.roomNumber} by ${days} days. Say confirm to proceed.`,
             voiceLang,
             voiceSpeakEnabled,
             () => { if (autoListenRef.current) startListeningRef.current?.(); }
@@ -542,7 +631,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           if (!stay) {
             const msg = 'Payment kis active room ke liye jama karni hai? Room number bolein.';
             pushMsg('agent', msg);
-            speakReply(msg, voiceLang, voiceSpeakEnabled);
+            speakReply('पेमेंट किस रूम में जमा करनी है? रूम नंबर बोलें।', 'Which room is this payment for?', voiceLang, voiceSpeakEnabled);
             return;
           }
           const balance = Math.max(0, (Number(stay.totalAmount) || 0) - (Number(stay.paidAmount) || 0));
@@ -550,7 +639,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           if (amt <= 0) {
             const msg = `Room ${stay.room?.roomNumber} ka koi balance baki nahi hai (already paid).`;
             pushMsg('agent', msg);
-            speakReply(msg, voiceLang, voiceSpeakEnabled);
+            speakReply(`रूम ${stay.room?.roomNumber} का कोई बकाया नहीं है।`, `Room ${stay.room?.roomNumber} has no pending balance.`, voiceLang, voiceSpeakEnabled);
             return;
           }
           const act = {
@@ -568,7 +657,8 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           const msg = `Room ${act.roomNumber} (${act.guestName}) me ₹${amt.toLocaleString('en-IN')} (${act.paymentMethod}) jama karein? Confirm karne ke liye "Haan" bolein.`;
           pushMsg('agent', msg);
           speakReply(
-            `Room ${act.roomNumber} me ${amt} rupees ${act.paymentMethod} jama karna hai. Confirm karne ke liye Haan bolein.`,
+            `रूम ${act.roomNumber} में ${amt} रुपये ${act.paymentMethod} जमा करने हैं। कन्फर्म करने के लिए हाँ बोलें।`,
+            `Collect ${amt} rupees via ${act.paymentMethod} for Room ${act.roomNumber}. Say confirm to proceed.`,
             voiceLang,
             voiceSpeakEnabled,
             () => { if (autoListenRef.current) startListeningRef.current?.(); }
@@ -582,12 +672,17 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           if (vacant.length === 0) {
             const msg = 'Abhi koi bhi room khali nahi hai — hotel 100% full hai!';
             pushMsg('agent', msg);
-            speakReply(msg, voiceLang, voiceSpeakEnabled);
+            speakReply('अभी कोई भी रूम खाली नहीं है, होटल पूरा भरा हुआ है।', 'No rooms are vacant right now.', voiceLang, voiceSpeakEnabled);
           } else {
             const listStr = vacant.slice(0, 10).map((r) => `${r.roomNumber} (₹${r.price24h || 0})`).join(', ');
             const msg = `Abhi ${vacant.length} rooms khali hain: ${listStr}${vacant.length > 10 ? '...' : ''}`;
             pushMsg('agent', msg, { quickLink: { label: 'Check-In Kholo →', to: '/checkin' } });
-            speakReply(`Abhi ${vacant.length} rooms khali hain: ${vacant.slice(0, 5).map((r) => r.roomNumber).join(', ')}`, voiceLang, voiceSpeakEnabled);
+            speakReply(
+              `अभी ${vacant.length} रूम खाली हैं। रूम नंबर ${vacant.slice(0, 5).map((r) => r.roomNumber).join(', ')}।`,
+              `${vacant.length} rooms are vacant: ${vacant.slice(0, 5).map((r) => r.roomNumber).join(', ')}.`,
+              voiceLang,
+              voiceSpeakEnabled
+            );
           }
           return;
         }
@@ -602,7 +697,12 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           const total = Number(st.todayTotalCollected || 0);
           const msg = `📊 Aaj ka Collection: Total ₹${total.toLocaleString('en-IN')} • Cash ₹${cash.toLocaleString('en-IN')} • UPI ₹${upi.toLocaleString('en-IN')} • Net Drawer Cash ₹${drawer.toLocaleString('en-IN')}.`;
           pushMsg('agent', msg);
-          speakReply(`Aaj ka total collection ${total} rupees hai. Cash ${cash}, UPI ${upi}, aur drawer me net cash ${drawer} rupees hai.`, voiceLang, voiceSpeakEnabled);
+          speakReply(
+            `आज का कुल कलेक्शन ${total} रुपये है। कैश ${cash} रुपये, यूपीआई ${upi} रुपये, और ड्रॉअर में नेट कैश ${drawer} रुपये है।`,
+            `Today's total collection is ${total} rupees. Cash ${cash}, UPI ${upi}, and net drawer cash ${drawer} rupees.`,
+            voiceLang,
+            voiceSpeakEnabled
+          );
           return;
         }
 
@@ -618,12 +718,17 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           if (withDues.length === 0) {
             const msg = '🎉 Kisi bhi in-house guest ka payment baki nahi hai!';
             pushMsg('agent', msg);
-            speakReply('Kisi bhi guest ka payment baki nahi hai.', voiceLang, voiceSpeakEnabled);
+            speakReply('किसी भी गेस्ट का कोई बकाया नहीं है।', 'No pending dues for any guest.', voiceLang, voiceSpeakEnabled);
           } else {
             const top = withDues.slice(0, 6).map((x) => `Rm ${x.room} (${x.name}): ₹${x.due.toLocaleString('en-IN')}`).join(' • ');
             const msg = `💰 ${withDues.length} rooms ka total ₹${totalDue.toLocaleString('en-IN')} baki hai: ${top}`;
             pushMsg('agent', msg, { quickLink: { label: 'Stays Dekho →', to: '/checkouts' } });
-            speakReply(`${withDues.length} rooms ka total ${totalDue} rupees baki hai.`, voiceLang, voiceSpeakEnabled);
+            speakReply(
+              `${withDues.length} रूम का कुल ${totalDue} रुपये बकाया है।`,
+              `${withDues.length} rooms have total pending dues of ${totalDue} rupees.`,
+              voiceLang,
+              voiceSpeakEnabled
+            );
           }
           return;
         }
@@ -639,12 +744,17 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           if (arrivals.length === 0) {
             const msg = 'Aaj ya kal ke liye koi pending reservation arrival nahi hai.';
             pushMsg('agent', msg);
-            speakReply(msg, voiceLang, voiceSpeakEnabled);
+            speakReply('आज कोई पेंडिंग बुकिंग नहीं है।', 'No pending reservation arrivals today.', voiceLang, voiceSpeakEnabled);
           } else {
             const summary = arrivals.slice(0, 5).map((rv) => `Rm ${rv.room?.roomNumber || '—'} (${rv.guestName})`).join(', ');
             const msg = `📅 ${arrivals.length} Expected Arrivals: ${summary}`;
             pushMsg('agent', msg, { quickLink: { label: 'Reservations Kholo →', to: '/reservations' } });
-            speakReply(`Aaj ${arrivals.length} arrivals hain: ${summary}`, voiceLang, voiceSpeakEnabled);
+            speakReply(
+              `आज ${arrivals.length} बुकिंग आने वाली हैं।`,
+              `There are ${arrivals.length} expected arrivals today.`,
+              voiceLang,
+              voiceSpeakEnabled
+            );
           }
           return;
         }
@@ -658,11 +768,16 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             const overdueTag = isPast(new Date(stay.expectedCheckOutDate)) ? ' (Overdue!)' : isToday(new Date(stay.expectedCheckOutDate)) ? ' (Due Today)' : '';
             const msg = `🏨 Room ${rNum}: ${stay.guest?.fullName || 'Guest'} • Out: ${outLabel}${overdueTag} • Balance: ₹${due.toLocaleString('en-IN')}.`;
             pushMsg('agent', msg);
-            speakReply(`Room ${rNum} me ${stay.guest?.fullName || 'guest'} ruke hain. Balance ${due} rupees hai.`, voiceLang, voiceSpeakEnabled);
+            speakReply(
+              `रूम ${rNum} में ${stay.guest?.fullName || 'गेस्ट'} रुके हैं। बकाया ${due} रुपये है।`,
+              `Room ${rNum} is occupied by ${stay.guest?.fullName || 'guest'}. Balance due is ${due} rupees.`,
+              voiceLang,
+              voiceSpeakEnabled
+            );
           } else {
             const msg = `Room ${rNum} abhi vacant (khali) hai.`;
             pushMsg('agent', msg, { quickLink: { label: `Room ${rNum} Check-In →`, to: `/checkin?roomNumber=${rNum}` } });
-            speakReply(msg, voiceLang, voiceSpeakEnabled);
+            speakReply(`रूम ${rNum} अभी खाली है।`, `Room ${rNum} is currently vacant.`, voiceLang, voiceSpeakEnabled);
           }
           return;
         }
@@ -671,7 +786,12 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
         const helpMsg =
           'Mujhe yeh naya phrase samajh nahi aaya — niche 1 tap me sikha dein ki iska matlab kya hai, main hamesha ke liye yaad rakh lunga!';
         pushMsg('agent', helpMsg, { teachPhrase: clean });
-        speakReply('Yeh naya command hai, niche option chun kar mujhe sikha dein.', voiceLang, voiceSpeakEnabled);
+        speakReply(
+          'यह नया कमांड है, नीचे दिए गए बटन से मुझे सिखा दें।',
+          'I did not recognize that phrase yet. Tap an option below to teach me.',
+          voiceLang,
+          voiceSpeakEnabled
+        );
       } catch (err) {
         pushMsg('agent', `⚠️ Error: ${err.message}`);
       } finally {
@@ -696,7 +816,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
       }
       toast({ message: `🧠 Agent ne "${phrase}" → ${label} seekh liya!`, type: 'success' });
       pushMsg('agent', `🧠 Seekh liya! Ab "${phrase}" bolne par main hamesha ${label} karunga.`);
-      speakReply(`Seekh liya! Ab main hamesha yaad rakhunga.`, voiceLang, voiceSpeakEnabled);
+      speakReply('सीख लिया! अब मैं हमेशा याद रखूंगा।', 'Learned! I will remember that from now on.', voiceLang, voiceSpeakEnabled);
     } catch (_) {}
   };
 
