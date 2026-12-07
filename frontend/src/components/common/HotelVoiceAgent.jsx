@@ -93,6 +93,42 @@ function pickBestVoice(lang) {
   );
 }
 
+const WAKE_WORD_REGEX =
+  /(?:hello|halo|helo|hey|hi|ok|okay|हेलो|हैलो|हे|हाय)\s*(?:n[\s.-]*x|nx|enex|anix|annex|next|एन[\s.-]*एक्स|एनएक्स|नेक्स्ट|एनेक्स)(?=\s|$|[,.।!?])|(?:nx|एनएक्स)\s*(?:suno|सुनो|start|शुरू)(?=\s|$|[,.।!?])/i;
+
+function extractWakeWordCommand(transcript) {
+  const raw = String(transcript || '').trim();
+  if (!raw) return { matched: false, trailingCommand: '' };
+  const match = raw.match(WAKE_WORD_REGEX);
+  if (!match) return { matched: false, trailingCommand: '' };
+  const afterIdx = (match.index || 0) + match[0].length;
+  const trailing = raw
+    .slice(afterIdx)
+    .replace(/^[\s,.:;!?-]+/, '')
+    .trim();
+  return { matched: true, trailingCommand: trailing };
+}
+
+function playWakeChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(587.33, ctx.currentTime); // D5
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.12); // A5
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.23);
+    setTimeout(() => ctx.close().catch(() => {}), 300);
+  } catch (_) {}
+}
+
 /**
  * Natural Voice Output: speaks proper Devanagari Hindi for hi-IN (so TTS sounds natural & crystal clear!)
  * and crisp Indian English for en-IN.
@@ -149,12 +185,29 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
   const [voiceLang, setVoiceLang] = useState('hi-IN'); // 'hi-IN' | 'en-IN'
   const [voiceSpeakEnabled, setVoiceSpeakEnabled] = useState(true);
   const [autoListen, setAutoListen] = useState(true); // Hands-free auto-listen after agent asks/confirms
+  const [wakeWordEnabled, setWakeWordEnabled] = useState(() => {
+    try {
+      const saved = localStorage.getItem('hotel_voice_wake_nx');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [wakeStandbyActive, setWakeStandbyActive] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [processing, setProcessing] = useState(false);
 
   const startListeningRef = useRef(null);
+  const handleCommandRef = useRef(null);
   const autoListenRef = useRef(true);
   autoListenRef.current = autoListen;
+  const wakeWordEnabledRef = useRef(wakeWordEnabled);
+  wakeWordEnabledRef.current = wakeWordEnabled;
+  const isListeningRef = useRef(false);
+  isListeningRef.current = isListening;
+  const wakeRecognitionRef = useRef(null);
+  const wakeRestartTimerRef = useRef(null);
+  const wakeDeniedRef = useRef(false);
   const isOpenRef = useRef(false);
   isOpenRef.current = isOpen;
   const lastInputWasVoiceRef = useRef(false);
@@ -1008,6 +1061,8 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
     [clearActiveFlow, executePendingAction, globalProperty, loadLiveContext, location.pathname, navigate, pushMsg, reinforceBrain, voiceBrain, voiceLang, voiceSpeakEnabled]
   );
 
+  handleCommandRef.current = handleCommand;
+
   const handleTeachIntent = async (phrase, intent, label) => {
     // 1. Instantly learn locally (0ms, works even if backend is offline/redeploying)
     const nextBrain = mergePhraseIntoLocalBrain(voiceBrain, phrase, intent);
@@ -1035,6 +1090,24 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
     await handleCommand(phrase, false, nextBrain);
   };
 
+  const stopWakeListener = useCallback(() => {
+    if (wakeRestartTimerRef.current) {
+      clearTimeout(wakeRestartTimerRef.current);
+      wakeRestartTimerRef.current = null;
+    }
+    try {
+      if (wakeRecognitionRef.current) {
+        wakeRecognitionRef.current.onend = null;
+        wakeRecognitionRef.current.onerror = null;
+        wakeRecognitionRef.current.onresult = null;
+        wakeRecognitionRef.current.abort?.();
+        wakeRecognitionRef.current.stop?.();
+        wakeRecognitionRef.current = null;
+      }
+    } catch (_) {}
+    setWakeStandbyActive(false);
+  }, []);
+
   const stopListening = useCallback(() => {
     try {
       recognitionRef.current?.stop();
@@ -1049,6 +1122,8 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
       toast({ message: 'Voice mic Chrome/Edge me chalta hai — aap niche type karke bhi command de sakte hain!', type: 'info' });
       return;
     }
+    // Pause background "Hello NX" wake listener so both recognizers never fight over the mic
+    stopWakeListener();
     setIsOpen(true);
     try {
       window.speechSynthesis?.cancel();
@@ -1101,9 +1176,127 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
     } catch (_) {
       setIsListening(false);
     }
-  }, [handleCommand, speechSupported, toast, voiceLang]);
+  }, [handleCommand, speechSupported, stopWakeListener, toast, voiceLang]);
 
   startListeningRef.current = startListening;
+
+  // Always-on "Hello NX" Wake-Word Standby Listener (pauses automatically when main mic is active!)
+  const startWakeListener = useCallback(() => {
+    if (
+      !speechSupported ||
+      !wakeWordEnabledRef.current ||
+      isListeningRef.current ||
+      wakeDeniedRef.current ||
+      !user ||
+      user.role === 'superadmin' ||
+      user.role === 'sales'
+    ) {
+      return;
+    }
+    if (wakeRecognitionRef.current) return;
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const rec = new SpeechRecognition();
+    rec.lang = voiceLang;
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+
+    let triggered = false;
+
+    rec.onstart = () => {
+      setWakeStandbyActive(true);
+    };
+
+    rec.onresult = (event) => {
+      if (triggered || isListeningRef.current) return;
+      let latest = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        latest += event.results[i][0].transcript + ' ';
+      }
+      const { matched, trailingCommand } = extractWakeWordCommand(latest);
+      if (matched) {
+        triggered = true;
+        stopWakeListener();
+        playWakeChime();
+        setIsOpen(true);
+        lastInputWasVoiceRef.current = true;
+
+        if (trailingCommand && trailingCommand.length >= 3) {
+          // User said "Hello NX room 104 checkout cash" in one breath — run immediately!
+          handleCommandRef.current?.(trailingCommand, true);
+        } else {
+          pushMsg('agent', '🎙️ Ji boliye! Main sun raha hoon (Check-In, Check-Out, Dues, Rooms)...');
+          speakReply(
+            'जी बोलिए, मैं सुन रहा हूँ।',
+            'Yes, I am listening.',
+            voiceLang,
+            voiceSpeakEnabled,
+            () => {
+              if (isOpenRef.current) startListeningRef.current?.();
+            }
+          );
+        }
+      }
+    };
+
+    rec.onerror = (event) => {
+      setWakeStandbyActive(false);
+      wakeRecognitionRef.current = null;
+      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+        wakeDeniedRef.current = true;
+        return;
+      }
+      // Recover silently from no-speech / network / aborted
+      if (wakeWordEnabledRef.current && !isListeningRef.current && !triggered) {
+        wakeRestartTimerRef.current = setTimeout(() => startWakeListener(), 900);
+      }
+    };
+
+    rec.onend = () => {
+      setWakeStandbyActive(false);
+      wakeRecognitionRef.current = null;
+      if (wakeWordEnabledRef.current && !isListeningRef.current && !triggered && !wakeDeniedRef.current) {
+        wakeRestartTimerRef.current = setTimeout(() => startWakeListener(), 550);
+      }
+    };
+
+    wakeRecognitionRef.current = rec;
+    try {
+      rec.start();
+    } catch (_) {
+      wakeRecognitionRef.current = null;
+      setWakeStandbyActive(false);
+    }
+  }, [pushMsg, speechSupported, stopWakeListener, user, voiceLang, voiceSpeakEnabled]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('hotel_voice_wake_nx', String(wakeWordEnabled));
+    } catch (_) {}
+
+    if (!wakeWordEnabled || isListening) {
+      stopWakeListener();
+      return;
+    }
+
+    // Start standby right away, and also arm on first user click/keydown if browser blocked autoplay before gesture
+    const timer = setTimeout(() => startWakeListener(), 450);
+    const armOnGesture = () => {
+      if (wakeWordEnabledRef.current && !isListeningRef.current && !wakeRecognitionRef.current && !wakeDeniedRef.current) {
+        startWakeListener();
+      }
+    };
+    window.addEventListener('pointerdown', armOnGesture, { passive: true });
+    window.addEventListener('keydown', armOnGesture, { passive: true });
+
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('pointerdown', armOnGesture);
+      window.removeEventListener('keydown', armOnGesture);
+      stopWakeListener();
+    };
+  }, [wakeWordEnabled, isListening, voiceLang, startWakeListener, stopWakeListener]);
 
   // Keyboard shortcut: Alt + V to toggle Voice Assistant listening
   useEffect(() => {
@@ -1131,13 +1324,16 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             ? 'bg-rose-600 text-white border-rose-400 animate-pulse ring-4 ring-rose-500/30'
             : 'bg-gray-950 hover:bg-black text-white border-gray-700'
         }`}
-        title="Smart Hotel Voice Assistant (Alt + V)"
+        title={wakeStandbyActive ? 'Say "Hello NX" or press Alt + V' : 'Smart Hotel Voice Assistant (Alt + V)'}
       >
-        <div className={`w-6 h-6 rounded-full flex items-center justify-center ${isListening ? 'bg-white text-rose-600' : 'bg-emerald-500 text-gray-950'}`}>
+        <div className={`relative w-6 h-6 rounded-full flex items-center justify-center ${isListening ? 'bg-white text-rose-600' : 'bg-emerald-500 text-gray-950'}`}>
           {isListening ? <MicOff size={13} /> : <Mic size={13} />}
+          {!isListening && wakeStandbyActive && (
+            <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-gray-950 animate-ping" />
+          )}
         </div>
         <span className="text-xs font-black tracking-wide hidden sm:inline">
-          {isListening ? 'Listening...' : 'Voice Agent'}
+          {isListening ? 'Listening...' : wakeStandbyActive ? 'Say "Hello NX"' : 'Voice Agent'}
         </span>
       </button>
 
@@ -1167,6 +1363,28 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
                   </div>
                 </div>
                 <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      wakeDeniedRef.current = false;
+                      setWakeWordEnabled((w) => {
+                        const next = !w;
+                        toast({
+                          message: next
+                            ? '🎙️ "Hello NX" Wake-Word ON! Ab kabhi bhi "Hello NX" bolkar agent start karein.'
+                            : '"Hello NX" Wake-Word OFF kar diya gaya.',
+                          type: 'info'
+                        });
+                        return next;
+                      });
+                    }}
+                    className={`px-2 py-1 rounded-lg text-[10px] font-black cursor-pointer ${
+                      wakeWordEnabled ? 'bg-cyan-400 text-gray-950' : 'bg-gray-800 text-gray-400'
+                    }`}
+                    title='Always-on "Hello NX" wake-word activation'
+                  >
+                    {wakeWordEnabled ? 'Hello NX' : 'NX OFF'}
+                  </button>
                   <button
                     type="button"
                     onClick={() => setAutoListen((a) => !a)}
