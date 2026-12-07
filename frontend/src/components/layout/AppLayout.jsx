@@ -2,7 +2,7 @@ import React, { useContext, useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
-import { Home, Users, Bed, LogOut, Bell, PlusCircle, Building, CreditCard, BarChart3, Hexagon, ShieldCheck, Menu, X, ShieldAlert, LayoutGrid, Volume2, VolumeX, Phone, BellRing, ChevronDown, Shirt, Keyboard, Search, Globe, CheckCheck, CheckCircle2, Smartphone, Sparkles, MessageSquare, Trash2, KeyRound, BookOpen, UtensilsCrossed, Layers } from 'lucide-react';
+import { Home, Users, Bed, LogOut, Bell, PlusCircle, Building, CreditCard, BarChart3, Hexagon, ShieldCheck, Menu, X, ShieldAlert, LayoutGrid, CalendarCheck, Volume2, VolumeX, Phone, BellRing, ChevronDown, Shirt, Keyboard, Search, Globe, CheckCheck, CheckCircle2, Smartphone, Sparkles, MessageSquare, Trash2, KeyRound, BookOpen, UtensilsCrossed, Layers } from 'lucide-react';
 import GlobalSearch from '../common/GlobalSearch';
 import CommandPalette from '../common/CommandPalette';
 import ShortcutsModal from '../common/ShortcutsModal';
@@ -501,7 +501,7 @@ const AppLayout = ({ children }) => {
       { id: 'dashboard', name: t('nav.dashboard', 'Dashboard'), path: '/dashboard', icon: Home },
       { id: 'stays', name: t('nav.stays', 'Stays'), path: '/checkouts', icon: Bed },
       { id: 'rooms', name: t('nav.rooms', 'Rooms'), path: '/rooms', icon: LayoutGrid },
-      { id: 'reservations', name: isHindi ? 'एडवांस बुकिंग' : 'Bookings', path: '/reservations', icon: LayoutGrid },
+      { id: 'reservations', name: isHindi ? 'एडवांस बुकिंग' : 'Bookings', path: '/reservations', icon: CalendarCheck },
       { id: 'history', name: t('nav.history', 'History'), path: '/guests', icon: Users },
     ];
 

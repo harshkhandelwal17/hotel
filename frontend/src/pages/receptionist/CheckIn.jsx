@@ -179,6 +179,7 @@ const CheckIn = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const [prefilledProfile, setPrefilledProfile] = useState(null);
+  const [linkedReservation, setLinkedReservation] = useState(null);
 
   const { user } = useContext(AuthContext) || {};
   const { globalProperty, isCurrentPropertyExpired, activeHostel, hostels } =
@@ -324,6 +325,102 @@ const CheckIn = () => {
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
+    const resId = params.get('reservationId');
+    if (!resId) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await axios.get(`${API}/api/reservations/${resId}`);
+        const rv = res.data?.data;
+        if (!rv || cancelled) return;
+
+        setLinkedReservation(rv);
+        const roomIds = Array.isArray(rv.rooms) && rv.rooms.length > 0
+          ? rv.rooms.map((rm) => rm?._id || rm)
+          : rv.room
+            ? [rv.room?._id || rv.room]
+            : [];
+
+        if (roomIds.length > 1) {
+          setIsGroupMode(true);
+          setGroupSelectedRooms(roomIds);
+          if (rv.companyName || rv.guestName) {
+            setGroupName(`${rv.companyName || rv.guestName}'s Booking`);
+          }
+        } else {
+          setIsGroupMode(false);
+        }
+
+        const nights = Math.max(1, Number(rv.nights) || 1);
+        const occ = Math.max(1, Number(rv.occupants) || 1);
+        const preTaxBase = Math.max(
+          0,
+          (Number(rv.roomSubtotal) || 0) + (Number(rv.extraCharges) || 0) - (Number(rv.discount) || 0)
+        );
+
+        setStayInfo((prev) => ({
+          ...prev,
+          room: roomIds[0] || prev.room,
+          durationDays: nights,
+          durationHours: 0,
+          occupants: occ,
+          totalAmount: String(rv.totalAmount || ''),
+          basePrice: rv.gstType === 'exclusive' && preTaxBase > 0 ? String(preTaxBase) : String(rv.totalAmount || ''),
+          gstType: rv.gstType || 'none',
+          gstRate: rv.gstRate ?? 12,
+          paidAmount: Number(rv.advancePaid) > 0 ? String(rv.advancePaid) : '',
+          paymentMethod: ['Cash', 'UPI', 'Card', 'Bank Transfer'].includes(rv.paymentMethod) ? rv.paymentMethod : 'UPI'
+        }));
+
+        const gProfile = rv.guest && typeof rv.guest === 'object' ? rv.guest : {};
+        const primaryGuest = {
+          fullName: rv.guestName || gProfile.fullName || '',
+          mobileNumber: rv.guestPhone || gProfile.mobileNumber || '',
+          idProofType: gProfile.idProofType || rv.idProofType || 'Aadhaar',
+          idProofNumber: gProfile.idProofNumber || rv.idProofNumber || '',
+          idProofImage: gProfile.idProofImage || '',
+          idProofImageBack: gProfile.idProofImageBack || '',
+          gender: gProfile.gender || '',
+          dateOfBirth: gProfile.dateOfBirth || '',
+          address: rv.guestAddress || gProfile.address || '',
+          companyName: rv.companyName || gProfile.companyName || '',
+          gstin: rv.gstin || gProfile.gstin || '',
+          _id: gProfile._id || null,
+          isSearching: false
+        };
+
+        const emptySlot = {
+          fullName: '',
+          mobileNumber: '',
+          idProofType: 'Aadhaar',
+          idProofNumber: '',
+          idProofImage: '',
+          idProofImageBack: '',
+          gender: '',
+          dateOfBirth: '',
+          address: '',
+          companyName: '',
+          gstin: '',
+          _id: null,
+          isSearching: false
+        };
+
+        const guestList = [primaryGuest, ...Array.from({ length: Math.max(0, occ - 1) }, () => ({ ...emptySlot }))];
+        setGuests(guestList);
+        setStep(1);
+        toast({ message: `Loaded Reservation #${rv.reservationNumber} for ${rv.guestName}`, type: 'success' });
+      } catch (err) {
+        console.error('Failed to prefill reservation:', err);
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [location.search]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get('reservationId')) return;
     if (params.get('mode') === 'group') {
       setIsGroupMode(true);
     }
@@ -1858,7 +1955,8 @@ const CheckIn = () => {
 
         companyName: (guests[0]?.companyName || '').trim(),
         gstin: (guests[0]?.gstin || '').trim().toUpperCase(),
-        billingAddress: (guests[0]?.address || '').trim()
+        billingAddress: (guests[0]?.address || '').trim(),
+        reservationId: linkedReservation?._id || undefined
       };
 
       console.log(
@@ -1968,6 +2066,7 @@ const CheckIn = () => {
           commissionTo: stayInfo.commissionTo,
           commissionPhone: stayInfo.commissionPhone || '',
           commissionAmount: Number(stayInfo.commissionAmount) || 0,
+          reservationId: linkedReservation?._id || undefined,
           notes: ''
         };
 
@@ -2341,6 +2440,33 @@ const CheckIn = () => {
 
             {/* LEFT COLUMN: GUESTS, DURATION & ROOM MATRIX (8 Cols on Desktop - Bada & Prominent) */}
             <div className="lg:col-span-8 xl:col-span-8 space-y-4 sm:space-y-5">
+
+              {/* LINKED RESERVATION PREFILL BANNER */}
+              {linkedReservation && (
+                <div className="bg-indigo-950 text-white p-4 sm:p-5 rounded-2xl shadow-sm border border-indigo-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-black uppercase tracking-wider">
+                        Reservation Arrival
+                      </span>
+                      <span className="font-mono text-xs font-black text-indigo-200">
+                        #{linkedReservation.reservationNumber}
+                      </span>
+                      <span className="text-xs font-black">{linkedReservation.guestName}</span>
+                    </div>
+                    <div className="text-[11px] font-bold text-indigo-200">
+                      {linkedReservation.nights || 1} Night(s) • Total: ₹{Number(linkedReservation.totalAmount || 0).toLocaleString('en-IN')} • Advance Paid: ₹{Number(linkedReservation.advancePaid || 0).toLocaleString('en-IN')}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLinkedReservation(null)}
+                    className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-[11px] font-bold cursor-pointer self-start sm:self-auto"
+                  >
+                    Unlink
+                  </button>
+                </div>
+              )}
 
               {/* FAST BOOKING PREFILL BANNER */}
               {prefilledProfile && (

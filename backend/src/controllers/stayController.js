@@ -6,6 +6,8 @@ const Guest = require('../models/Guest');
 const Hostel = require('../models/Hostel');
 const Notification = require('../models/Notification');
 const User = require('../models/User');
+const Reservation = require('../models/Reservation');
+const { findRoomReservationConflict } = require('./reservationController');
 const { sendWebPushToUsers } = require('../config/webPush');
 const { assertHostelAccess, getHostelFilter, userCanAccessHostel } = require('../utils/hostelAccess');
 const { recordLedgerImpact } = require('../utils/ledgerHelper');
@@ -127,6 +129,15 @@ exports.createStay = async (req, res, next) => {
     );
     if (overlapping) {
       throw new Error('The selected room is already booked for the requested dates.');
+    }
+
+    const resConflict = await findRoomReservationConflict(room, parsedCheckIn, overlapEnd, req.body.reservationId);
+    if (resConflict) {
+      const err = new Error(
+        `This room is reserved (${resConflict.reservationNumber}) for ${resConflict.guestName} on overlapping dates.`
+      );
+      err.statusCode = 409;
+      throw err;
     }
 
     const roomDoc = await Room.findById(room);
@@ -293,6 +304,20 @@ exports.createStay = async (req, res, next) => {
         console.error('Failed to create check-in notification:', notifErr.message);
       }
     });
+
+    if (req.body.reservationId && mongoose.Types.ObjectId.isValid(req.body.reservationId)) {
+      await Reservation.findOneAndUpdate(
+        { _id: req.body.reservationId, hostel },
+        {
+          $set: {
+            status: 'Checked-In',
+            checkedInAt: new Date(),
+            linkedStay: stay._id,
+            guest: guestDoc._id
+          }
+        }
+      ).catch(() => {});
+    }
 
     res.status(201).json({ success: true, data: stay });
   } catch (error) {
@@ -867,6 +892,15 @@ exports.extendStay = async (req, res, next) => {
     );
     if (overlapping) throw new Error('Cannot extend. Room is booked by another guest for the requested dates.');
 
+    const extResConflict = await findRoomReservationConflict(stay.room, oldOutDate, newOutDate);
+    if (extResConflict) {
+      const err = new Error(
+        `Cannot extend. Room is reserved (${extResConflict.reservationNumber}) for ${extResConflict.guestName} on those dates.`
+      );
+      err.statusCode = 409;
+      throw err;
+    }
+
     const additionalCost = Math.max(0, Number(req.body.additionalRent) || 0);
     const pay = Math.max(0, Number(extensionPayment) || 0);
     const currentDue = Math.max(0, stay.totalAmount + additionalCost - stay.paidAmount);
@@ -979,6 +1013,15 @@ exports.shiftRoom = async (req, res, next) => {
       roomOverlapFilter(newRoomId, shiftRangeStart, stay.expectedCheckOutDate, stay._id)
     );
     if (overlapping) throw new Error('New room is already booked for these dates');
+
+    const shiftResConflict = await findRoomReservationConflict(newRoomId, shiftRangeStart, stay.expectedCheckOutDate);
+    if (shiftResConflict) {
+      const err = new Error(
+        `New room is reserved (${shiftResConflict.reservationNumber}) for ${shiftResConflict.guestName} during these dates.`
+      );
+      err.statusCode = 409;
+      throw err;
+    }
 
     const oldRoom = await Room.findById(stay.room);
     const oldRoomNumber = oldRoom ? oldRoom.roomNumber : 'Unknown';
@@ -1759,6 +1802,14 @@ exports.createGroupStay = async (req, res, next) => {
       if (overlapping) {
         throw new Error(`Room ${rDoc.roomNumber} is already booked for the selected dates`);
       }
+      const grpResConflict = await findRoomReservationConflict(rDoc._id, parsedCheckIn, overlapEnd, req.body.reservationId);
+      if (grpResConflict) {
+        const err = new Error(
+          `Room ${rDoc.roomNumber} is reserved (${grpResConflict.reservationNumber}) for ${grpResConflict.guestName} on the selected dates`
+        );
+        err.statusCode = 409;
+        throw err;
+      }
     }
 
     // 2. Resolve / Create Primary Guest (strictly scoped to current hostel)
@@ -1995,6 +2046,20 @@ exports.createGroupStay = async (req, res, next) => {
         console.warn('Group notification dispatch warning:', notifErr.message);
       }
     });
+
+    if (req.body.reservationId && mongoose.Types.ObjectId.isValid(req.body.reservationId)) {
+      await Reservation.findOneAndUpdate(
+        { _id: req.body.reservationId, hostel },
+        {
+          $set: {
+            status: 'Checked-In',
+            checkedInAt: new Date(),
+            linkedStay: leaderStay._id,
+            guest: primaryGuestDoc._id
+          }
+        }
+      ).catch(() => {});
+    }
 
     // Return populated response
     const populatedStays = await Stay.find({ groupId })

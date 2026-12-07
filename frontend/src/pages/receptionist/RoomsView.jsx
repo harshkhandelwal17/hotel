@@ -36,6 +36,7 @@ const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
 const RoomsView = () => {
   const [rooms, setRooms] = useState([]);
   const [activeStays, setActiveStays] = useState([]);
+  const [upcomingReservations, setUpcomingReservations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const searchInputRef = useRef(null);
@@ -155,6 +156,7 @@ const RoomsView = () => {
     if (cached && !forceSpinner) {
       setRooms(cached.rooms);
       setActiveStays(cached.stays);
+      if (cached.reservations) setUpcomingReservations(cached.reservations);
       setLoading(false);
     } else {
       setLoading(true);
@@ -162,17 +164,21 @@ const RoomsView = () => {
 
     try {
       const prop = globalProperty !== 'all' ? `?hostel=${globalProperty}` : '';
-      const [roomsRes, staysRes] = await Promise.all([
+      const amp = globalProperty !== 'all' ? `&hostel=${globalProperty}` : '';
+      const [roomsRes, staysRes, resvRes] = await Promise.all([
         axios.get(`${API}/api/rooms${prop}`),
-        axios.get(`${API}/api/stays?status=Active${globalProperty !== 'all' ? `&hostel=${globalProperty}` : ''}`),
+        axios.get(`${API}/api/stays?status=Active${amp}`),
+        axios.get(`${API}/api/reservations?status=Active${amp}`).catch(() => ({ data: { data: [] } }))
       ]);
       const newRooms = roomsRes.data.data || [];
       const newStays = staysRes.data.data || [];
-      apiCache.set(cacheKey, { rooms: newRooms, stays: newStays });
+      const newResv = (resvRes.data?.data || []).filter(rv => new Date(rv.checkOutDate) > new Date());
+      apiCache.set(cacheKey, { rooms: newRooms, stays: newStays, reservations: newResv });
       apiCache.set(`rooms_${globalProperty}`, newRooms);
       apiCache.set(`stays_active_${globalProperty}`, newStays);
       setRooms(newRooms);
       setActiveStays(newStays);
+      setUpcomingReservations(newResv);
 
     } catch (error) { console.error(error); }
     finally { setLoading(false); }
@@ -577,9 +583,38 @@ const RoomsView = () => {
                 {/* Card Body: Dynamic Content per Status */}
                 <div className="p-3.5 space-y-2.5 flex-1 flex flex-col justify-between">
                   {/* CASE 1: AVAILABLE ROOM */}
-                  {isAvailable && (
+                  {isAvailable && (() => {
+                    const nextRes = upcomingReservations.find((rv) => {
+                      const matchPrimary = (rv.room?._id || rv.room) === room._id;
+                      const matchMulti = Array.isArray(rv.rooms) && rv.rooms.some(x => (x?._id || x) === room._id);
+                      return matchPrimary || matchMulti;
+                    });
+                    const isArrivingSoon = nextRes && (new Date(nextRes.checkInDate).getTime() - Date.now() <= 24 * 3600000);
+                    return (
                     <>
                       <div className="space-y-2">
+                        {nextRes && (
+                          <Link
+                            to="/reservations"
+                            onClick={(e) => e.stopPropagation()}
+                            className={`block px-2.5 py-1.5 rounded-xl border text-[10px] font-bold transition-colors ${
+                              isArrivingSoon
+                                ? 'bg-indigo-50 border-indigo-200 text-indigo-900 hover:bg-indigo-100'
+                                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                            }`}
+                            title={`Reserved (${nextRes.reservationNumber}) for ${nextRes.guestName}`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-black uppercase tracking-wider truncate">
+                                📅 {isArrivingSoon ? (isHindi ? 'आज बुकिंग' : 'Reserved Today') : (isHindi ? 'आगामी बुकिंग' : 'Upcoming')}
+                              </span>
+                              <span className="font-mono text-[9.5px] shrink-0">
+                                {new Date(nextRes.checkInDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
+                              </span>
+                            </div>
+                            <div className="truncate text-[10px] opacity-85 mt-0.5">{nextRes.guestName}</div>
+                          </Link>
+                        )}
                         {Number(room.price24h) > 0 && (
                           <div className="flex items-center justify-between text-[11px]">
                             <span className="text-slate-400 font-bold">{isHindi ? 'किराया (24h):' : 'Tariff (24h):'}</span>
@@ -610,12 +645,20 @@ const RoomsView = () => {
                       {/* Available Room Primary Action: Instant Check-In */}
                       <div className="space-y-1.5 pt-1">
                         <Link
-                          to={`/checkin?roomId=${room._id}&roomNumber=${room.roomNumber}`}
+                          to={isArrivingSoon ? `/checkin?reservationId=${nextRes._id}` : `/checkin?roomId=${room._id}&roomNumber=${room.roomNumber}`}
                           onClick={(e) => e.stopPropagation()}
-                          className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer text-center"
+                          className={`w-full py-2 px-3 ${
+                            isArrivingSoon
+                              ? 'bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700'
+                              : 'bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700'
+                          } text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-xs transition-all cursor-pointer text-center`}
                         >
                           <Zap size={13} className="text-amber-300" />
-                          <span>{isHindi ? 'चेक-इन करें →' : 'Check In Now →'}</span>
+                          <span>
+                            {isArrivingSoon
+                              ? (isHindi ? 'बुकिंग चेक-इन →' : 'Check-In Booking →')
+                              : (isHindi ? 'चेक-इन करें →' : 'Check In Now →')}
+                          </span>
                         </Link>
 
                         <button
@@ -631,7 +674,8 @@ const RoomsView = () => {
                         </button>
                       </div>
                     </>
-                  )}
+                    );
+                  })()}
 
                   {/* CASE 2: OCCUPIED ROOM */}
                   {isOccupied && stay && (
