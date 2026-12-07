@@ -503,25 +503,6 @@ export function printRestaurantReceipt(order, hostel = null, formatType = '80mm'
           : `PAID VIA ${esc(order.paymentMethod || 'CASH')}`)}
   </div>
 
-  <!-- DYNAMIC UPI QR CODE PRINTED DIRECTLY ON RECEIPT -->
-  ${upiId ? `
-    <div class="qr-section">
-      <div class="qr-container">
-        ${customQrSvg ? customQrSvg : `
-          <img 
-            src="https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${encodeURIComponent(upiUrl)}" 
-            alt="Scan to Pay UPI" 
-            width="${is58 ? 95 : 115}" 
-            height="${is58 ? 95 : 115}" 
-            style="display: block; margin: 0 auto;"
-          />
-        `}
-      </div>
-      <div class="qr-caption">Scan with PhonePe / GPay / Paytm</div>
-      <div class="sub-meta">UPI ID: <strong>${esc(upiId)}</strong></div>
-    </div>
-  ` : ''}
-
   <div class="dashed-line"></div>
 
   <div class="footer">
