@@ -954,6 +954,103 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     };
   }
 
+  // 2A. INTENT: SHIFT / TRANSFER ROOM ("Room 104 ko 205 me shift kar do", "104 se 205 transfer karo")
+  if (/\b(?:shift|transfer|badal|change\s*room)\b/i.test(original) || /(?:शिफ्ट|ट्रांसफर|रूम\s*बदल)/.test(original)) {
+    const allNums = (normWithoutMobile.match(/\b[A-Z]?\d{2,4}[A-Z]?\b/gi) || [])
+      .map((x) => x.toUpperCase())
+      .filter((tok) => rooms.length === 0 || rooms.some((r) => String(r.roomNumber || '').toUpperCase() === tok));
+    if (allNums.length >= 2 || effectiveRoomNumber) {
+      return {
+        intent: 'SHIFT_ROOM',
+        raw: original,
+        norm,
+        entities: {
+          fromRoomNumber: allNums[0] || effectiveRoomNumber || '',
+          toRoomNumber: allNums[1] || '',
+          guestName: effectiveGuestName
+        }
+      };
+    }
+  }
+
+  // 2A2. INTENT: SHARE BILL / INVOICE ON WHATSAPP ("Room 104 ka bill WhatsApp kar do", "invoice bhej do")
+  if (
+    (/\b(?:bill|invoice|receipt)\b/i.test(original) || /(?:बिल|इनवॉइस|रसीद)/.test(original)) &&
+    (/\b(?:whatsapp|bhej|send|share)\b/i.test(original) || /(?:व्हाट्सएप|भेज|शेयर)/.test(original))
+  ) {
+    return {
+      intent: 'SHARE_BILL',
+      raw: original,
+      norm,
+      entities: {
+        roomNumber: effectiveRoomNumber,
+        guestName: effectiveGuestName
+      }
+    };
+  }
+
+  // 2A3. INTENT: LAUNDRY DISPATCH ("Dhobi ko 10 chadar aur 15 tauliya bheje hain entry kar do")
+  if (
+    (/\blaundry\b/i.test(lower) || /\b(?:chadar|bedsheet|towel|tauliya|pillow|kapde)\b/i.test(original) || /(?:चादर|तौलिया|कपड़े|धोबी)/.test(original)) &&
+    (/\b(?:bhej|bheje|dispatch|send|add|entry|karo|dal|daal)\b/i.test(original) || /(?:भेज|भेजे|एंट्री|डाल|करो)/.test(original)) &&
+    /\b\d{1,3}\b/.test(normWithoutMobile)
+  ) {
+    const itemMatches = [...normWithoutMobile.matchAll(/\b(\d{1,3})\s*([A-Za-z\u0900-\u097F]{2,20})\b/g)];
+    const skipWords = new Set(['room', 'days', 'hours', 'rupees', 'cash', 'upi', 'card', 'occupants']);
+    const items = itemMatches
+      .filter((m) => !skipWords.has(m[2].toLowerCase()))
+      .map((m) => ({ itemName: m[2], sentCount: Math.max(1, Number(m[1])) }));
+    if (items.length > 0) {
+      return {
+        intent: 'LAUNDRY_DISPATCH',
+        raw: original,
+        norm,
+        entities: {
+          items,
+          vendorName: 'Hotel Dhobi'
+        }
+      };
+    }
+  }
+
+  // 2A4. INTENT: RESTAURANT POS / ROOM SERVICE ORDER ("Room 104 me 2 chai aur 1 paneer tikka bhej do / order karo")
+  if (
+    (/\b(?:order|kot|bhej|add|khana|chai|coffee|tea|paneer|roti|dal|thali|maggi|paratha|biryani|water|bottle|sandwich|breakfast|lunch|dinner)\b/i.test(original) ||
+      /(?:ऑर्डर|चाय|कॉफी|पनीर|रोटी|दाल|थाली|पराठा|बिरयानी|नाश्ता|खाना\s*भेज)/.test(original)) &&
+    (/\b\d{1,2}\s*[A-Za-z\u0900-\u097F]{2,}/i.test(normWithoutMobile)) &&
+    !/\bcheckin\b|\bcheckout\b|\bextend\b|\bexpenses\b|\blaundry\b|\breminder\b/i.test(lower)
+  ) {
+    return {
+      intent: 'POS_ORDER',
+      raw: original,
+      norm: normWithoutMobile,
+      entities: {
+        roomNumber: effectiveRoomNumber,
+        guestName: effectiveGuestName,
+        rawOrderText: normWithoutMobile,
+        paymentMethod: paymentMethod || 'Cash'
+      }
+    };
+  }
+
+  // 2A5. INTENT: RESERVATION CANCEL OR CONVERT TO CHECK-IN ("Aman ki booking cancel kar do", "Aman ki booking check in kar do")
+  if (
+    (/\breservations\b/i.test(lower) || /\bbooking\b/i.test(original) || /बुकिंग/.test(original)) &&
+    (/\b(?:cancel|radd|hata|convert|checkin|check\s*in|aa\s*gaya|load)\b/i.test(`${lower} ${original}`) || /(?:कैंसिल|रद्द|आ\s*गया|चेक\s*इन)/.test(original))
+  ) {
+    const isCancel = /\b(?:cancel|radd|hata)\b/i.test(original) || /(?:कैंसिल|रद्द)/.test(original);
+    return {
+      intent: 'RESERVATION_ACTION',
+      raw: original,
+      norm,
+      entities: {
+        subAction: isCancel ? 'cancel' : 'checkin',
+        guestName: effectiveGuestName,
+        roomNumber: effectiveRoomNumber
+      }
+    };
+  }
+
   // 2B. INTENT: SEND PAYMENT REMINDER (Single guest / Contextual "usko" / Bulk pending dues!)
   if (/\breminder\b/i.test(lower) && (/\b(?:bhej|send|karo|do|de|dena)\b/i.test(original) || /(?:भेज|करो|दो)/.test(original))) {
     const isBulk = /\b(?:sabko|sabhi|all|jitne|everyone|pending\s*walo)\b/i.test(original) || /(?:सबको|सभी|जितने)/.test(original);

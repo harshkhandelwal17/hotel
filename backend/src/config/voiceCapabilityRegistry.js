@@ -47,6 +47,71 @@ const VOICE_CAPABILITY_REGISTRY = [
     apiEndpoint: 'POST /api/stays/:id/extend',
     dbModels: ['Stay', 'Payment']
   },
+  {
+    id: 'stay.shift',
+    module: 'Active Stays & Checkouts',
+    feature: 'Shift / Transfer Active Guest to Another Vacant Room',
+    intent: 'SHIFT_ROOM',
+    actionType: 'UPDATE',
+    requiredParams: ['fromRoomNumber', 'toRoomNumber'],
+    optionalParams: ['reason'],
+    allowedRoles: ['admin', 'receptionist'],
+    requiresConfirmation: true,
+    apiEndpoint: 'POST /api/stays/:id/shift',
+    dbModels: ['Stay', 'Room']
+  },
+  {
+    id: 'stay.share_bill',
+    module: 'Billing & WhatsApp',
+    feature: 'Share Stay Bill / Invoice Summary via WhatsApp',
+    intent: 'SHARE_BILL',
+    actionType: 'WORKFLOW',
+    requiredParams: ['roomNumber_or_guestName'],
+    optionalParams: [],
+    allowedRoles: ['admin', 'receptionist'],
+    requiresConfirmation: true,
+    apiEndpoint: 'WhatsApp Bill Share + Audit Log',
+    dbModels: ['Stay', 'Guest', 'VoiceAuditLog']
+  },
+  {
+    id: 'restaurant.order_create',
+    module: 'Restaurant POS',
+    feature: 'Create Live Food / Room Service Order & KOT from Menu',
+    intent: 'POS_ORDER',
+    actionType: 'CREATE',
+    requiredParams: ['items'],
+    optionalParams: ['roomNumber', 'guestName', 'paymentMethod'],
+    allowedRoles: ['admin', 'receptionist'],
+    requiresConfirmation: true,
+    apiEndpoint: 'POST /api/restaurant/orders',
+    dbModels: ['RestaurantOrder', 'MenuItem', 'Stay']
+  },
+  {
+    id: 'laundry.dispatch',
+    module: 'Laundry',
+    feature: 'Dispatch New Laundry Batch to Vendor / Dhobi',
+    intent: 'LAUNDRY_DISPATCH',
+    actionType: 'CREATE',
+    requiredParams: ['items'],
+    optionalParams: ['vendorName'],
+    allowedRoles: ['admin', 'receptionist'],
+    requiresConfirmation: true,
+    apiEndpoint: 'POST /api/laundry',
+    dbModels: ['LaundryOrder']
+  },
+  {
+    id: 'reservation.action',
+    module: 'Reservations',
+    feature: 'Convert Reservation to Check-In or Cancel Booking',
+    intent: 'RESERVATION_ACTION',
+    actionType: 'UPDATE',
+    requiredParams: ['guestName_or_roomNumber', 'subAction'],
+    optionalParams: [],
+    allowedRoles: ['admin', 'receptionist'],
+    requiresConfirmation: true,
+    apiEndpoint: 'PUT /api/reservations/:id/status | /checkin?reservationId=...',
+    dbModels: ['Reservation']
+  },
 
   // 2. RESERVATIONS / BOOKINGS
   {
