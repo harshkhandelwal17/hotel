@@ -1455,6 +1455,10 @@ export default function HotelVoiceAgent({
             roomNumber: matchedRoom?.roomNumber || '',
             guestName: resolvedGuestName,
             mobileNumber: e.mobileNumber || '',
+            address: e.address || '',
+            idProofType: e.idProofType || 'Aadhaar',
+            idProofNumber: e.idProofNumber || '',
+            gender: e.gender || '',
             occupants: e.occupants || null,
             occupantsConfirmed: Boolean(e.occupantsConfirmed || e.occupants),
             durationDays: e.durationDays ?? (e.durationHours ? 0 : 1),
@@ -1518,7 +1522,10 @@ export default function HotelVoiceAgent({
                 }
               : { label: 'Payment', val: 'Kitna?', ok: false },
             draft.guestName ? { label: 'Guest', val: draft.guestName, ok: true } : { label: 'Guest Name', val: 'Step 2', ok: false },
-            draft.mobileNumber ? { label: 'Mobile', val: draft.mobileNumber, ok: true } : { label: 'Mobile', val: 'Step 2', ok: false }
+            draft.mobileNumber ? { label: 'Mobile', val: draft.mobileNumber, ok: true } : { label: 'Mobile', val: 'Step 2', ok: false },
+            ...(draft.idProofNumber ? [{ label: draft.idProofType || 'ID', val: draft.idProofNumber, ok: true }] : []),
+            ...(draft.address ? [{ label: 'Address', val: draft.address, ok: true }] : []),
+            ...(draft.gender ? [{ label: 'Gender', val: draft.gender, ok: true }] : [])
           ];
 
           // Exact Check-In Step 1 (Guests -> Room -> Payment -> Rate) -> Step 2 (Guest Name -> Mobile) order!

@@ -504,16 +504,20 @@ const CheckIn = () => {
         return next;
       });
 
-      if (draft.guestName || draft.mobileNumber) {
+      if (draft.guestName || draft.mobileNumber || draft.address || draft.idProofNumber || draft.idProofType || draft.gender) {
         setGuests((prev) => {
           const updated = [...prev];
           if (!updated[0]) {
-            updated[0] = { fullName: '', mobileNumber: '', idProofType: 'Aadhaar', idProofNumber: '', _id: null, isSearching: false };
+            updated[0] = { fullName: '', mobileNumber: '', idProofType: 'Aadhaar', idProofNumber: '', gender: '', address: '', _id: null, isSearching: false };
           }
           updated[0] = {
             ...updated[0],
             fullName: draft.guestName || updated[0].fullName,
-            mobileNumber: draft.mobileNumber || updated[0].mobileNumber
+            mobileNumber: draft.mobileNumber || updated[0].mobileNumber,
+            idProofType: draft.idProofType || updated[0].idProofType || 'Aadhaar',
+            idProofNumber: draft.idProofNumber || updated[0].idProofNumber,
+            gender: draft.gender || updated[0].gender,
+            address: draft.address || updated[0].address
           };
           return updated;
         });

@@ -103,6 +103,12 @@ export function normalizeSpokenText(raw) {
     .replace(/बकाया|बाकी|ड्यू|\bbakaya\b|\bba?aki\b|\bdues?\b|\bpending\b|\bbalance\b/gi, 'dues')
     .replace(/कलेक्शन|कमाई|हिसाब|गल्ला|ड्रॉअर|\bgalla\b|\bcollection\b|\bdrawer\b/gi, 'collection')
     .replace(/पेमेंट|भुगतान|पैसा|पैसे|\bpaisa\b|\bpaise\b|\bpayment\b/gi, 'payment')
+    .replace(/पता|एड्रेस|ऐड्रेस|\bpata\b/gi, 'address')
+    .replace(/आधार|अधार|\badhar\b|\baadhaar\b|\baadhar\b/gi, 'aadhaar')
+    .replace(/पैन\s*कार्ड|\bpan\s*card\b/gi, 'pancard')
+    .replace(/ड्राइविंग\s*लाइसेंस|\bdriving\s*licen[cs]e\b|\bdl\b/gi, 'drivinglicense')
+    .replace(/वोटर\s*आईडी|\bvoter\s*id\b/gi, 'voterid')
+    .replace(/पासपोर्ट|\bpassport\b/gi, 'passport')
     .replace(/डैशबोर्ड|होम/gi, 'dashboard')
     .replace(/ओपन|ऑपन|खोलो|खोलना|खोल\s*दो|\bopn\b/gi, 'open')
     .replace(/हिस्ट्री|हिस्टरी|\bhistoy\b|\bhistry\b|\bhistory\b/gi, 'history')
@@ -178,6 +184,74 @@ function extractRoomNumber(norm, knownRooms = []) {
   return '';
 }
 
+function extractStep2Details(norm, original) {
+  let idProofType = '';
+  let idProofNumber = '';
+  let address = '';
+  let gender = '';
+  let consumed = norm;
+
+  // 1. Aadhaar 12-digit extraction (must run BEFORE 10-digit mobile so 12 digits never get truncated to 10!)
+  const aadhaarCtx = /\baadhaar\b/i.test(norm);
+  const spaced12 = norm.match(/(?:^|[^\d])(\d{4}[\s-]?\d{4}[\s-]?\d{4})(?=[^\d]|$)/);
+  if (spaced12 && (aadhaarCtx || spaced12[1].replace(/\D/g, '').length === 12)) {
+    const d12 = spaced12[1].replace(/\D/g, '');
+    if (d12.length === 12) {
+      idProofType = 'Aadhaar';
+      idProofNumber = `${d12.slice(0, 4)} ${d12.slice(4, 8)} ${d12.slice(8, 12)}`;
+      consumed = consumed.replace(spaced12[1], ' ');
+    }
+  }
+
+  // 2. PAN Card (ABCDE1234F)
+  const panM = original.toUpperCase().match(/\b([A-Z]{5}\d{4}[A-Z])\b/);
+  if (!idProofNumber && panM) {
+    idProofType = 'PAN Card';
+    idProofNumber = panM[1];
+    consumed = consumed.replace(new RegExp(panM[1], 'gi'), ' ');
+  }
+
+  // 3. Explicit ID type without number yet or with alphanumeric ID (Passport / DL / Voter ID)
+  if (!idProofType) {
+    if (/\bpancard\b/i.test(norm)) idProofType = 'PAN Card';
+    else if (/\bdrivinglicense\b/i.test(norm)) idProofType = 'Driving License';
+    else if (/\bvoterid\b/i.test(norm)) idProofType = 'Voter ID';
+    else if (/\bpassport\b/i.test(norm)) idProofType = 'Passport';
+    else if (aadhaarCtx) idProofType = 'Aadhaar';
+  }
+  if (idProofType && !idProofNumber && idProofType !== 'Aadhaar') {
+    const idTok = norm.match(/\b(?:pancard|drivinglicense|voterid|passport)\s*(?:number|no\.?|#)?\s*([A-Za-z0-9-]{6,18})\b/i);
+    if (idTok) {
+      idProofNumber = idTok[1].toUpperCase();
+      consumed = consumed.replace(idTok[0], ' ');
+    }
+  }
+
+  // 4. Address extraction ("address Indore Vijay Nagar dalo", "address me Jaipur likho", "pata Bhopal hai")
+  const addrMatch =
+    norm.match(/\baddress\s*(?:me|mein|is|hai|:|-)?\s*([A-Za-z0-9\u0900-\u097F,.\-\/\s]{2,90})/i);
+  if (addrMatch) {
+    const cleanedAddr = addrMatch[1]
+      .replace(/\b(?:dalo|daalo|dal|daal|likho|likh|set|update|change|badlo|add|karo|karna|kardo|kar|do|hai|hain|me|mein|ko|please)\b/gi, ' ')
+      .replace(/(?:डालो|डाल|लिखो|लिख|सेट|अपडेट|चेंज|बदलो|करो|करना|करदो|दो|है|हैं)/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleanedAddr.length >= 2) {
+      address = cleanedAddr;
+      consumed = consumed.replace(addrMatch[0], ' ');
+    }
+  }
+
+  // 5. Gender extraction
+  if (/\b(?:female|lady|woman|girl|ladki)\b/i.test(original) || /(?:महिला|लड़की|फीमेल)/.test(original)) {
+    gender = 'Female';
+  } else if (/\b(?:male|man|boy|ladka|gents)\b/i.test(original) || /(?:पुरुष|लड़का|मेल)/.test(original)) {
+    gender = 'Male';
+  }
+
+  return { idProofType, idProofNumber, address, gender, normWithoutStep2: consumed };
+}
+
 function extractMobile(rawNorm) {
   // Match exactly 10 digits starting with 6-9 even with spaces/hyphens (e.g. "98765 43210" before "500 UPI")
   const m = rawNorm.match(/(?:^|[^\d])(?:\+?91[\s-]*)?([6-9](?:[\s-]?\d){9})(?=\s|$|[^\d])/);
@@ -226,8 +300,8 @@ function extractGuestName(originalRaw, norm, roomNumber, mobileNumber, activeSta
   if (mobileNumber) cleaned = cleaned.replace(new RegExp(mobileNumber, 'g'), ' ');
   cleaned = cleaned
     .replace(/\b\d+\b/g, ' ')
-    .replace(/\b(?:room|checkin|checkout|extend|payment|advance|days|hours|months|weeks|years|earn|backdated|occupants|rupees|cash|upi|card|khata|full|paid|half|morning|am|pm|karo|karna|kardo|kar|do|de|dena|hai|hain|ko|ka|ki|ke|me|mein|se|par|pe|for|with|and|the|a|an|please|bhai|bro|sir|madam|ji|new|walkin|walk|in|out|guest|directory|page|tab|list|record|history|mobile|phone|number|no|rate|tariff|price|total|bill|jama|diya|mila|lelo|lena|batao|dikhao|kholo|check|couple|single|vacant|dues|collection|reservations|nahi|nahin|no|haan|ha|han|yes|ok|okay|confirm|done|pakka|theek|thik|proceed|submit|cancel|ruko|stop|mat|reset|sorry|actually|change|update|badlo|badal|likh|set|add|bhi|aur|ab|bas|ya|ye|yeh|iska|unka|unki|unke|unhe|usko|uska|uski|uske|him|her|reminder|bhej|send|kitna|kitni|baaki|nayi|nai|zero|koi|baad|denge|naam|name|kal|yesterday|subah|raat|baje|aaya|tha|entry|booking|mene|maine|ek|one|two|three|four|five|six|seven|eight|nine|ten|akela|akele|good|afternoon|evening|night|hello|hi|hey|bye|thanks|thank|you|welcome|app|software|system|model|voice|agent|features|date|time)\b/gi, ' ')
-    .replace(/(?:करो|करना|करदो|कर|दो|दे|देना|है|हैं|को|का|की|के|में|से|पर|भैया|भाई|सर|जी|नया|नई|एंट्री|गेस्ट|मोबाइल|फोन|नंबर|रेट|किराया|बिल|टोटल|पूरा|आधा|दिया|मिला|लेलो|लेना|बताओ|दिखाओ|खोलो|बुक|आया|आए|जा|रहे|छोड़|कितने|कितना|कौन|सा|आज|कल|और|नाम|नहीं|हाँ|हां|ठीक|कन्फर्म|कैंसिल|रुको|मत|बंद|रीसेट|बदलो|बदल|चेंज|लिख|भी|अब|बस|सॉरी|गलत|अरे|जीरो|शून्य|कोई|बाद|देंगे|एक|अकेला|अकेले|गुड|मॉर्निंग|मोर्निंग|आफ्टरनून|इवनिंग|ईवनिंग|नाइट|नाईट|हेलो|हैलो|हाय|बाय|थैंक|थैंक्स|शुक्रिया|धन्यवाद|वेलकम|बढ़िया|मस्त|अच्छा|सही|ओके|सॉफ्टवेयर|ऐप|एप्प|मॉडल|वॉइस|फीचर्स)/g, ' ')
+    .replace(/\b(?:room|checkin|checkout|extend|payment|advance|days|hours|months|weeks|years|earn|backdated|occupants|rupees|cash|upi|card|khata|full|paid|half|morning|am|pm|karo|karna|kardo|kar|do|de|dena|hai|hain|ko|ka|ki|ke|me|mein|se|par|pe|for|with|and|the|a|an|please|bhai|bro|sir|madam|ji|new|walkin|walk|in|out|guest|directory|page|tab|list|record|history|mobile|phone|number|no|rate|tariff|price|total|bill|jama|diya|mila|lelo|lena|batao|dikhao|kholo|check|couple|single|vacant|dues|collection|reservations|nahi|nahin|no|haan|ha|han|yes|ok|okay|confirm|done|pakka|theek|thik|proceed|submit|cancel|ruko|stop|mat|reset|sorry|actually|change|update|badlo|badal|likh|set|add|bhi|aur|ab|bas|ya|ye|yeh|iska|unka|unki|unke|unhe|usko|uska|uski|uske|him|her|reminder|bhej|send|kitna|kitni|baaki|nayi|nai|zero|koi|baad|denge|naam|name|kal|yesterday|subah|raat|baje|aaya|tha|entry|booking|mene|maine|ek|one|two|three|four|five|six|seven|eight|nine|ten|akela|akele|good|afternoon|evening|night|hello|hi|hey|bye|thanks|thank|you|welcome|app|software|system|model|voice|agent|features|date|time|address|aadhaar|pancard|drivinglicense|voterid|passport|dalo|daalo|likho|male|female)\b/gi, ' ')
+    .replace(/(?:करो|करना|करदो|कर|दो|दे|देना|है|हैं|को|का|की|के|में|से|पर|भैया|भाई|सर|जी|नया|नई|एंट्री|गेस्ट|मोबाइल|फोन|नंबर|रेट|किराया|बिल|टोटल|पूरा|आधा|दिया|मिला|लेलो|लेना|बताओ|दिखाओ|खोलो|बुक|आया|आए|जा|रहे|छोड़|कितने|कितना|कौन|सा|आज|कल|और|नाम|नहीं|हाँ|हां|ठीक|कन्फर्म|कैंसिल|रुको|मत|बंद|रीसेट|बदलो|बदल|चेंज|लिख|भी|अब|बस|सॉरी|गलत|अरे|जीरो|शून्य|कोई|बाद|देंगे|एक|अकेला|अकेले|गुड|मॉर्निंग|मोर्निंग|आफ्टरनून|इवनिंग|ईवनिंग|नाइट|नाईट|हेलो|हैलो|हाय|बाय|थैंक|थैंक्स|शुक्रिया|धन्यवाद|वेलकम|बढ़िया|मस्त|अच्छा|सही|ओके|सॉफ्टवेयर|ऐप|एप्प|मॉडल|वॉइस|फीचर्स|डालो|लिखो|पता|एड्रेस|आधार|महिला|पुरुष)/g, ' ')
     .replace(/[^A-Za-z\u0900-\u097F\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -688,11 +762,17 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   }
 
   // Extract ALL entities upfront so out-of-order speech & live corrections work everywhere
-  const { mobile: mobileNumber, matchedRaw: mobileRaw } = extractMobile(norm);
-  const normWithoutMobile = mobileRaw ? norm.replace(mobileRaw, ' ') : norm;
+  const step2Info = extractStep2Details(norm, original);
+  const { mobile: mobileNumber, matchedRaw: mobileRaw } = extractMobile(step2Info.normWithoutStep2);
+  const normWithoutMobile = mobileRaw ? step2Info.normWithoutStep2.replace(mobileRaw, ' ') : step2Info.normWithoutStep2;
   const roomNumber = extractRoomNumber(normWithoutMobile, rooms);
   const paymentMethod = extractPaymentMethod(normWithoutMobile);
-  const guestName = extractGuestName(original, normWithoutMobile, roomNumber, mobileNumber, activeStays);
+  const explicitNameGiven = /(?:name|naam|नाम)\s*[:\-]?\s*[A-Za-z\u0900-\u097F]/i.test(original);
+  const rawGuestName = extractGuestName(original, normWithoutMobile, roomNumber, mobileNumber, activeStays);
+  // Protect existing guestName: if address/ID/gender was spoken without explicitly saying "name ...", NEVER overwrite existing guestName!
+  const guestName = (step2Info.address || step2Info.idProofNumber || step2Info.gender) && !explicitNameGiven
+    ? ''
+    : rawGuestName;
 
   // Contextual Pronoun Resolution ("usko", "uska", "uske", "unhe", "unka", "him", "her", "is room")
   const hasPronounRef = /\b(?:usko|uska|uski|uske|unhe|unka|unki|unke|him|her|them|this\s*room|is\s*room)\b/i.test(original)
@@ -829,7 +909,8 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     isHalfPaid ||
     isMorningCheckout ||
     explicitZeroAdvance ||
-    backdatedInfo.isBackdated
+    backdatedInfo.isBackdated ||
+    Boolean(step2Info.address || step2Info.idProofNumber || step2Info.idProofType || step2Info.gender)
   );
 
   // Helper to list what was freshly captured in this utterance (for crisp user feedback)
@@ -839,6 +920,9 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     if (roomNumber) list.push(`Room ${roomNumber}`);
     if (guestName) list.push(guestName);
     if (mobileNumber) list.push(mobileNumber);
+    if (step2Info.address) list.push(`Address: ${step2Info.address}`);
+    if (step2Info.idProofNumber) list.push(`${step2Info.idProofType || 'ID'}: ${step2Info.idProofNumber}`);
+    if (step2Info.gender) list.push(step2Info.gender);
     if (durationDays !== null) list.push(`${durationDays} din`);
     if (durationHours !== null) list.push(`${durationHours} ghante`);
     if (isMorningCheckout) list.push('10 AM checkout');
@@ -902,8 +986,14 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
         changedFields,
         entities: {
           roomNumber: nextRoom,
-          guestName: guestName || prev.guestName || '',
+          guestName: (prev.guestName && !explicitNameGiven && (step2Info.address || step2Info.idProofNumber || step2Info.gender))
+            ? prev.guestName
+            : (guestName || prev.guestName || ''),
           mobileNumber: mobileNumber || prev.mobileNumber || '',
+          address: step2Info.address || prev.address || '',
+          idProofType: step2Info.idProofType || prev.idProofType || 'Aadhaar',
+          idProofNumber: step2Info.idProofNumber || prev.idProofNumber || '',
+          gender: step2Info.gender || prev.gender || '',
           occupants: nextOccupants,
           occupantsConfirmed: Boolean(prev.occupantsConfirmed || occupants !== null),
           durationDays: durationDays !== null ? durationDays : (durationHours !== null ? 0 : (prev.durationDays ?? 1)),
@@ -1263,6 +1353,10 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
         roomNumber,
         guestName,
         mobileNumber,
+        address: step2Info.address,
+        idProofType: step2Info.idProofType || 'Aadhaar',
+        idProofNumber: step2Info.idProofNumber,
+        gender: step2Info.gender,
         occupants,
         occupantsConfirmed: occupants !== null,
         durationDays,
