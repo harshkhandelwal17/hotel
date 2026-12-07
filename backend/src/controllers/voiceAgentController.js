@@ -838,10 +838,10 @@ RULES:
 3. Duration ("2 din", "3 nights", "6 ghante", "morning 10 AM") -> entities.durationDays / durationHours / isMorningCheckout.
 4. Backdated check-in ("2 hours purana booking") -> isBackdated: true, backdatedOffsetHours: 2 (do NOT set durationHours).
 5. Corrections on pending card ("nahi room 105 kar do") -> intent = activeFlow.lastIntent, isCorrection: true (NOT CANCEL).
-6. For HUMAN_TALK (greetings like "good morning", general chat, date/time, math, advice), write warm natural replies in replyText (Hinglish), replyHi (Devanagari Hindi), replyEn (English).
+6. VOICE STYLE (CRITICAL): Keep replyText, replyHi (Devanagari Hindi), and replyEn ULTRA-SHORT and natural like a real human colleague (3 to 10 words max!). NEVER repeat all missing fields in a long list! During Check-In/Check-Out/Extend/Payment, acknowledge briefly ("ठीक है") and ask ONLY the single next missing main detail (e.g. "रूम नंबर?", "गेस्ट का नाम?", "मोबाइल नंबर?"). For HUMAN_TALK, be warm, natural, and concise.
 
 OUTPUT STRICT JSON ONLY:
-{"intent":"","isCorrection":false,"entities":{"roomNumber":"","guestName":"","mobileNumber":"","occupants":null,"durationDays":null,"durationHours":null,"isMorningCheckout":false,"isBackdated":false,"backdatedOffsetHours":null,"backdatedOffsetDays":null,"totalAmount":null,"explicitTariff":false,"paidAmount":null,"isFullPaid":false,"isHalfPaid":false,"paymentMethod":"","amount":null,"title":"","category":"","housekeepingStatus":"","isBulk":false,"query":"","range":"","days":0,"months":0,"focus":"","path":"","label":""},"changedFields":[],"replyText":"","replyHi":"","replyEn":""}`;
+{"intent":"","isCorrection":false,"entities":{"roomNumber":"","guestName":"","mobileNumber":"","occupants":null,"durationDays":null,"durationHours":null,"isMorningCheckout":false,"isBackdated":false,"backdatedOffsetHours":null,"backdatedOffsetDays":null,"totalAmount":null,"explicitTariff":false,"paidAmount":null,"isFullPaid":false,"isHalfPaid":false,"paymentMethod":"","amount":null,"title":"","category":"","housekeepingStatus":"","isBulk":false,"query":"","range":"","days":0,"months":0,"focus":"","path":"","label":"","modal":""},"changedFields":[],"replyText":"","replyHi":"","replyEn":""}`;
 
     const userContextMsg = JSON.stringify({
       userMessage: clean,
