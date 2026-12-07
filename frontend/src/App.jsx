@@ -15,6 +15,7 @@ const ReceptionistDashboard = lazy(() => import('./pages/receptionist/Dashboard'
 const CheckIn = lazy(() => import('./pages/receptionist/CheckIn'));
 const CheckoutList = lazy(() => import('./pages/receptionist/CheckoutList'));
 const RoomsView = lazy(() => import('./pages/receptionist/RoomsView'));
+const Reservations = lazy(() => import('./pages/receptionist/Reservations'));
 const GuestProfile = lazy(() => import('./pages/receptionist/GuestProfile'));
 const ManageHostels = lazy(() => import('./pages/admin/ManageHostels'));
 const ManageRooms = lazy(() => import('./pages/admin/ManageRooms'));
@@ -65,6 +66,7 @@ function App() {
               <Route path="/checkin" element={<CheckIn />} />
               <Route path="/checkouts" element={<CheckoutList />} />
               <Route path="/rooms" element={<RoomsView />} />
+              <Route path="/reservations" element={<Reservations />} />
               <Route path="/payments" element={<PaymentsList />} />
               <Route path="/laundry" element={<Laundry />} />
               <Route path="/guests/:id" element={<GuestProfile />} />

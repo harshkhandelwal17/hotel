@@ -501,6 +501,7 @@ const AppLayout = ({ children }) => {
       { id: 'dashboard', name: t('nav.dashboard', 'Dashboard'), path: '/dashboard', icon: Home },
       { id: 'stays', name: t('nav.stays', 'Stays'), path: '/checkouts', icon: Bed },
       { id: 'rooms', name: t('nav.rooms', 'Rooms'), path: '/rooms', icon: LayoutGrid },
+      { id: 'reservations', name: isHindi ? 'एडवांस बुकिंग' : 'Bookings', path: '/reservations', icon: Clock },
       { id: 'history', name: t('nav.history', 'History'), path: '/guests', icon: Users },
     ];
 
