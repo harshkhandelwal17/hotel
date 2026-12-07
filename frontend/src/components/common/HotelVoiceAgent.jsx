@@ -78,14 +78,46 @@ function mergePhraseIntoLocalBrain(prevBrain, phrase, intent) {
   };
 }
 
+// Pre-warm browser TTS voices so Chrome/macOS immediately picks the clearest Indian voice on turn 1
+let _cachedVoices = [];
+if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  const refreshVoices = () => {
+    try { _cachedVoices = window.speechSynthesis.getVoices() || []; } catch (_) {}
+  };
+  refreshVoices();
+  window.speechSynthesis.onvoiceschanged = refreshVoices;
+}
+
+function playSuccessChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    [659.25, 880, 1046.5].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + i * 0.06);
+      gain.gain.setValueAtTime(0.06, now + i * 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.06 + 0.16);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.06);
+      osc.stop(now + i * 0.06 + 0.17);
+    });
+    setTimeout(() => ctx.close().catch(() => {}), 450);
+  } catch (_) {}
+}
+
 function pickBestVoice(lang) {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
-  const voices = window.speechSynthesis.getVoices() || [];
+  const voices = _cachedVoices.length > 0 ? _cachedVoices : (window.speechSynthesis.getVoices() || []);
   if (voices.length === 0) return null;
   if (lang === 'hi-IN') {
     return (
       voices.find((v) => /google.*हिन्दी|google.*hindi/i.test(v.name)) ||
-      voices.find((v) => /lekha|swara|madhur|kalpana|hemant/i.test(v.name)) ||
+      voices.find((v) => /swara|madhur|lekha|kalpana|hemant/i.test(v.name)) ||
       voices.find((v) => v.lang?.toLowerCase() === 'hi-in') ||
       voices.find((v) => v.lang?.toLowerCase().startsWith('hi')) ||
       null
@@ -93,7 +125,7 @@ function pickBestVoice(lang) {
   }
   return (
     voices.find((v) => /google.*english.*india/i.test(v.name)) ||
-    voices.find((v) => /rishi|veena|neerja|prabhat/i.test(v.name)) ||
+    voices.find((v) => /neerja|prabhat|rishi|veena/i.test(v.name)) ||
     voices.find((v) => v.lang?.toLowerCase() === 'en-in') ||
     voices.find((v) => v.lang?.toLowerCase().startsWith('en')) ||
     null
@@ -143,24 +175,28 @@ function playWakeChime() {
 let _globalAfterSpeakHook = null;
 let _globalSpeakingRef = { current: false };
 let _globalBeforeSpeakHook = null;
+let _globalSpeakingStateSetter = null;
 
 function speakReply(hiText, enText, lang = 'hi-IN', enabled = true, onDone = null) {
   const runDone = () => {
-    // 400ms acoustic echo cooldown so the mic NEVER picks up the tail of our own speaker output!
+    // 380ms acoustic echo cooldown so the mic NEVER picks up the tail of our own speaker output!
     setTimeout(() => {
       _globalSpeakingRef.current = false;
+      _globalSpeakingStateSetter?.(false);
       if (onDone) onDone();
       else if (_globalAfterSpeakHook) _globalAfterSpeakHook();
-    }, 400);
+    }, 380);
   };
   if (!enabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
     _globalSpeakingRef.current = false;
+    _globalSpeakingStateSetter?.(false);
     setTimeout(runDone, 150);
     return;
   }
   try {
     // Immediately pause active mic BEFORE speaking so STT never hears agent's own voice!
     _globalSpeakingRef.current = true;
+    _globalSpeakingStateSetter?.(true);
     _globalBeforeSpeakHook?.();
     window.speechSynthesis.cancel();
     const chosenText = lang === 'hi-IN' ? (hiText || enText) : (enText || hiText);
@@ -178,8 +214,8 @@ function speakReply(hiText, enText, lang = 'hi-IN', enabled = true, onDone = nul
     } else {
       utter.lang = lang;
     }
-    utter.rate = 0.96;
-    utter.pitch = 1.0;
+    utter.rate = 1.02;
+    utter.pitch = 1.02;
 
     let fired = false;
     const finish = () => {
@@ -228,6 +264,9 @@ export default function HotelVoiceAgent({
   const [wakeStandbyActive, setWakeStandbyActive] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [processing, setProcessing] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [askedSlotState, setAskedSlotState] = useState('');
+  const [vacantRoomChips, setVacantRoomChips] = useState([]);
 
   const startListeningRef = useRef(null);
   const handleCommandRef = useRef(null);
@@ -272,6 +311,7 @@ export default function HotelVoiceAgent({
   }, []);
 
   useEffect(() => {
+    _globalSpeakingStateSetter = setIsSpeaking;
     _globalAfterSpeakHook = maybeAutoListen;
     _globalBeforeSpeakHook = () => {
       if (openMicRestartTimerRef.current) {
@@ -285,6 +325,7 @@ export default function HotelVoiceAgent({
       setIsListening(false);
     };
     return () => {
+      if (_globalSpeakingStateSetter === setIsSpeaking) _globalSpeakingStateSetter = null;
       if (_globalAfterSpeakHook === maybeAutoListen) _globalAfterSpeakHook = null;
       _globalBeforeSpeakHook = null;
     };
@@ -332,6 +373,7 @@ export default function HotelVoiceAgent({
       lastDraft: null
     };
     setActiveFlowBar(null);
+    setAskedSlotState('');
     setPendingAction(null);
   }, []);
 
@@ -486,6 +528,7 @@ export default function HotelVoiceAgent({
           setTimeout(() => {
             window.dispatchEvent(new CustomEvent('voiceCheckInSubmit'));
           }, 120);
+          playSuccessChime();
           const msg = `✅ Room ${act.roomNumber} (${act.guestName}) ka Check-In submit kar diya gaya!`;
           pushMsg('agent', msg);
           speakReply(
@@ -1490,6 +1533,8 @@ export default function HotelVoiceAgent({
           if (!draft.mobileNumber || draft.mobileNumber.length !== 10) missing.push({ key: 'mobileNumber', label: 'mobile number' });
 
           const nextMissing = missing[0] || null;
+          setAskedSlotState(nextMissing ? nextMissing.key : '');
+          setVacantRoomChips(vacantRooms.slice(0, 5).map((r) => String(r.roomNumber)));
           agentMemoryRef.current = {
             lastIntent: 'CHECK_IN',
             lastRoomNumber: draft.roomNumber || '',
@@ -2981,8 +3026,35 @@ export default function HotelVoiceAgent({
                 )}
 
                 {interimText && (
-                  <div className="px-3 py-2 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold animate-pulse">
-                    🎙️ {interimText}
+                  <div className="px-3 py-2 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center gap-2">
+                    <span className="flex items-end gap-0.5 h-3.5 shrink-0">
+                      <span className="w-0.5 h-2 bg-rose-500 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
+                      <span className="w-0.5 h-3.5 bg-rose-600 rounded-full animate-bounce" style={{ animationDelay: '120ms' }} />
+                      <span className="w-0.5 h-2.5 bg-rose-500 rounded-full animate-bounce" style={{ animationDelay: '240ms' }} />
+                      <span className="w-0.5 h-3 bg-rose-600 rounded-full animate-bounce" style={{ animationDelay: '80ms' }} />
+                    </span>
+                    <span className="truncate">{interimText}</span>
+                  </div>
+                )}
+
+                {isSpeaking && (
+                  <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-[10.5px] font-black">
+                    <span className="flex items-center gap-1.5">
+                      <Volume2 size={12} className="animate-pulse text-emerald-600" />
+                      <span>AI Speaking...</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        try { window.speechSynthesis?.cancel(); } catch (_) {}
+                        _globalSpeakingRef.current = false;
+                        setIsSpeaking(false);
+                        startListening();
+                      }}
+                      className="px-2 py-0.5 rounded bg-white border border-emerald-300 text-[9.5px] font-black cursor-pointer"
+                    >
+                      Interrupt & Speak
+                    </button>
                   </div>
                 )}
 
@@ -2996,18 +3068,70 @@ export default function HotelVoiceAgent({
                 <div ref={messagesEndRef} />
               </div>
 
-              {/* Quick Chips */}
+              {/* Contextual Smart Quick-Reply Chips (1-tap speed OR voice!) */}
               <div className="px-3 py-2 bg-white border-t border-gray-100 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                {QUICK_PROMPTS.map((q) => (
-                  <button
-                    key={q}
-                    type="button"
-                    onClick={() => handleCommand(q)}
-                    className="px-2.5 py-1 rounded-full bg-gray-100 hover:bg-gray-950 hover:text-white text-[10px] font-bold text-gray-700 whitespace-nowrap transition-colors cursor-pointer"
-                  >
-                    {q}
-                  </button>
-                ))}
+                {pendingAction ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => executePendingAction(pendingAction)}
+                      className="px-3 py-1 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] font-black whitespace-nowrap cursor-pointer"
+                    >
+                      ✓ Haan, Confirm
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => clearActiveFlow()}
+                      className="px-3 py-1 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10.5px] font-black whitespace-nowrap cursor-pointer"
+                    >
+                      ✕ Cancel
+                    </button>
+                  </>
+                ) : askedSlotState === 'occupants' ? (
+                  ['1 Guest', '2 Guests', '3 Guests', '4 Guests'].map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => handleCommand(opt)}
+                      className="px-3 py-1 rounded-full bg-indigo-50 hover:bg-indigo-600 hover:text-white text-indigo-900 border border-indigo-200 text-[10.5px] font-black whitespace-nowrap transition-colors cursor-pointer"
+                    >
+                      {opt}
+                    </button>
+                  ))
+                ) : askedSlotState === 'room' && vacantRoomChips.length > 0 ? (
+                  vacantRoomChips.map((rn) => (
+                    <button
+                      key={rn}
+                      type="button"
+                      onClick={() => handleCommand(`Room ${rn}`)}
+                      className="px-3 py-1 rounded-full bg-emerald-50 hover:bg-emerald-600 hover:text-white text-emerald-900 border border-emerald-200 text-[10.5px] font-black whitespace-nowrap transition-colors cursor-pointer"
+                    >
+                      Room {rn}
+                    </button>
+                  ))
+                ) : askedSlotState === 'payment' ? (
+                  ['Full Paid Cash', 'Full Paid UPI', '500 UPI', 'Baad me (0 advance)'].map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => handleCommand(opt)}
+                      className="px-3 py-1 rounded-full bg-amber-50 hover:bg-amber-600 hover:text-white text-amber-900 border border-amber-200 text-[10.5px] font-black whitespace-nowrap transition-colors cursor-pointer"
+                    >
+                      {opt}
+                    </button>
+                  ))
+                ) : (
+                  QUICK_PROMPTS.map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => handleCommand(q)}
+                      className="px-2.5 py-1 rounded-full bg-gray-100 hover:bg-gray-950 hover:text-white text-[10px] font-bold text-gray-700 whitespace-nowrap transition-colors cursor-pointer"
+                    >
+                      {q}
+                    </button>
+                  ))
+                )}
               </div>
 
               {/* Input + Big Mic Bar */}
@@ -3024,7 +3148,7 @@ export default function HotelVoiceAgent({
               >
                 <button
                   type="button"
-                  onClick={() => (isListening ? stopListening() : startListening())}
+                  onClick={() => (isListening ? stopListening(true) : startListening())}
                   className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-all cursor-pointer active:scale-95 ${
                     isListening
                       ? 'bg-rose-600 text-white shadow-lg animate-pulse'
