@@ -1,6 +1,9 @@
+import { getBaseHotelBrain } from './hotelVoiceDataset.js';
+
 /**
  * 100% In-House Smart Hindi / Hinglish / English NLP Command Parser for Hotel Operations.
- * Zero 3rd-party AI APIs — runs locally in <1ms with real-time room & guest cross-matching.
+ * Zero 3rd-party AI APIs — runs locally in <1ms with real-time room & guest cross-matching
+ * + pre-trained 150+ Indian Hotel Corpus + per-hotel MongoDB self-learning Naive-Bayes brain.
  */
 
 const DEVANAGARI_DIGITS = {
@@ -8,75 +11,101 @@ const DEVANAGARI_DIGITS = {
   '५': '5', '६': '6', '७': '7', '८': '8', '९': '9'
 };
 
-const WORD_NUMBERS = [
-  [/\b(?:dedh\s*hazaar|dedh\s*hajar|डेढ़\s*हजार|डेढ़\s*हज़ार)\b/gi, '1500'],
-  [/\b(?:dhai\s*hazaar|dhai\s*hajar|ढाई\s*हजार|ढाई\s*हज़ार)\b/gi, '2500'],
-  [/\b(?:saadhe\s*teen\s*hazaar|साढ़े\s*तीन\s*हजार|साढ़े\s*तीन\s*हज़ार)\b/gi, '3500'],
-  [/\b(?:saadhe\s*char\s*hazaar|साढ़े\s*चार\s*हजार|साढ़े\s*चार\s*हज़ार)\b/gi, '4500'],
-  [/\b(?:dedh\s*sau|डेढ़\s*सौ)\b/gi, '150'],
-  [/\b(?:dhai\s*sau|ढाई\s*सौ)\b/gi, '250'],
-  [/\b(?:pandrah\s*sau|पंद्रह\s*सौ|पन्द्रह\s*सौ)\b/gi, '1500'],
-  [/\b(?:barah\s*sau|baarah\s*sau|बारह\s*सौ)\b/gi, '1200'],
-  [/\b(?:gyarah\s*sau|ग्यारह\s*सौ)\b/gi, '1100'],
-  [/\b(?:terah\s*sau|तेरह\s*सौ)\b/gi, '1300'],
-  [/\b(?:chaudah\s*sau|चौदह\s*सौ)\b/gi, '1400'],
-  [/\b(?:solah\s*sau|सोलह\s*सौ)\b/gi, '1600'],
-  [/\b(?:satrah\s*sau|सत्रह\s*सौ)\b/gi, '1700'],
-  [/\b(?:atharah\s*sau|अठारह\s*सौ)\b/gi, '1800'],
-  [/\b(?:unnis\s*sau|उन्नीस\s*सौ)\b/gi, '1900'],
-  [/\b(?:paanch\s*sau|panch\s*sau|पांच\s*सौ|पाँच\s*सौ|five\s*hundred)\b/gi, '500'],
-  [/\b(?:ek\s*hazaar|ek\s*hajar|एक\s*हजार|एक\s*हज़ार|one\s*thousand)\b/gi, '1000'],
-  [/\b(?:do\s*hazaar|do\s*hajar|दो\s*हजार|दो\s*हज़ार|two\s*thousand)\b/gi, '2000'],
-  [/\b(?:teen\s*hazaar|teen\s*hajar|तीन\s*हजार|तीन\s*हज़ार|three\s*thousand)\b/gi, '3000'],
-  [/\b(?:char\s*hazaar|chaar\s*hajar|चार\s*हजार|चार\s*हज़ार|four\s*thousand)\b/gi, '4000'],
-  [/\b(?:paanch\s*hazaar|panch\s*hajar|पांच\s*हजार|पाँच\s*हज़ार|five\s*thousand)\b/gi, '5000'],
-  [/\b(?:ek|एक|one)\b/gi, '1'],
-  [/\b(?:do|दो|two)\b/gi, '2'],
-  [/\b(?:teen|तीन|three)\b/gi, '3'],
-  [/\b(?:char|chaar|चार|four)\b/gi, '4'],
-  [/\b(?:paanch|panch|पांच|पाँच|five)\b/gi, '5'],
-  [/\b(?:chhe|chhah|छह|छे|six)\b/gi, '6'],
-  [/\b(?:saat|सात|seven)\b/gi, '7'],
-  [/\b(?:aath|आठ|eight)\b/gi, '8'],
-  [/\b(?:nau|नौ|nine)\b/gi, '9'],
-  [/\b(?:das|दस|ten)\b/gi, '10']
+const ROMAN_NUMBERS = [
+  [/\b(?:dedh\s*hazaar|dedh\s*hajar)\b/gi, '1500'],
+  [/\b(?:dhai\s*hazaar|dhai\s*hajar)\b/gi, '2500'],
+  [/\b(?:saadhe\s*teen\s*hazaar)\b/gi, '3500'],
+  [/\b(?:saadhe\s*char\s*hazaar)\b/gi, '4500'],
+  [/\b(?:dedh\s*sau)\b/gi, '150'],
+  [/\b(?:dhai\s*sau)\b/gi, '250'],
+  [/\b(?:pandrah\s*sau)\b/gi, '1500'],
+  [/\b(?:barah\s*sau|baarah\s*sau)\b/gi, '1200'],
+  [/\b(?:gyarah\s*sau)\b/gi, '1100'],
+  [/\b(?:terah\s*sau)\b/gi, '1300'],
+  [/\b(?:chaudah\s*sau)\b/gi, '1400'],
+  [/\b(?:solah\s*sau)\b/gi, '1600'],
+  [/\b(?:satrah\s*sau)\b/gi, '1700'],
+  [/\b(?:atharah\s*sau)\b/gi, '1800'],
+  [/\b(?:unnis\s*sau)\b/gi, '1900'],
+  [/\b(?:paanch\s*sau|panch\s*sau|five\s*hundred)\b/gi, '500'],
+  [/\b(?:ek\s*hazaar|ek\s*hajar|one\s*thousand)\b/gi, '1000'],
+  [/\b(?:do\s*hazaar|do\s*hajar|two\s*thousand)\b/gi, '2000'],
+  [/\b(?:teen\s*hazaar|teen\s*hajar|three\s*thousand)\b/gi, '3000'],
+  [/\b(?:char\s*hazaar|chaar\s*hajar|four\s*thousand)\b/gi, '4000'],
+  [/\b(?:paanch\s*hazaar|panch\s*hajar|five\s*thousand)\b/gi, '5000'],
+  [/\b(?:ek|one)\b/gi, '1'],
+  [/\b(?:do|two)\b/gi, '2'],
+  [/\b(?:teen|three)\b/gi, '3'],
+  [/\b(?:char|chaar|four)\b/gi, '4'],
+  [/\b(?:paanch|panch|five)\b/gi, '5'],
+  [/\b(?:chhe|chhah|six)\b/gi, '6'],
+  [/\b(?:saat|seven)\b/gi, '7'],
+  [/\b(?:aath|eight)\b/gi, '8'],
+  [/\b(?:nau|nine)\b/gi, '9'],
+  [/\b(?:das|ten)\b/gi, '10']
+];
+
+// Unicode-safe Devanagari number words (JS \b does NOT work on Devanagari script!)
+const HINDI_NUMBERS = [
+  ['डेढ़ हजार', '1500'], ['डेढ़ हज़ार', '1500'],
+  ['ढाई हजार', '2500'], ['ढाई हज़ार', '2500'],
+  ['साढ़े तीन हजार', '3500'], ['साढ़े तीन हज़ार', '3500'],
+  ['साढ़े चार हजार', '4500'], ['साढ़े चार हज़ार', '4500'],
+  ['डेढ़ सौ', '150'], ['ढाई सौ', '250'],
+  ['पंद्रह सौ', '1500'], ['पन्द्रह सौ', '1500'],
+  ['बारह सौ', '1200'], ['ग्यारह सौ', '1100'], ['तेरह सौ', '1300'],
+  ['चौदह सौ', '1400'], ['सोलह सौ', '1600'], ['सत्रह सौ', '1700'],
+  ['अठारह सौ', '1800'], ['उन्नीस सौ', '1900'],
+  ['पांच सौ', '500'], ['पाँच सौ', '500'],
+  ['एक हजार', '1000'], ['एक हज़ार', '1000'],
+  ['दो हजार', '2000'], ['दो हज़ार', '2000'],
+  ['तीन हजार', '3000'], ['तीन हज़ार', '3000'],
+  ['चार हजार', '4000'], ['चार हज़ार', '4000'],
+  ['पांच हजार', '5000'], ['पाँच हज़ार', '5000'],
+  ['एक', '1'], ['दो', '2'], ['तीन', '3'], ['चार', '4'],
+  ['पांच', '5'], ['पाँच', '5'], ['छह', '6'], ['छे', '6'],
+  ['सात', '7'], ['आठ', '8'], ['नौ', '9'], ['दस', '10']
 ];
 
 export function normalizeSpokenText(raw) {
   let s = String(raw || '').trim();
   // Devanagari digits -> ASCII digits
   s = s.replace(/[०-९]/g, (ch) => DEVANAGARI_DIGITS[ch] || ch);
+  // Replace multi-word & single-word Devanagari numbers with space boundaries
+  for (const [hi, num] of HINDI_NUMBERS) {
+    s = s.replace(new RegExp(`(^|\\s)${hi}(?=\\s|$|[,.।!?])`, 'g'), `$1${num}`);
+  }
   // Normalize common Hindi / Devanagari / Hinglish hotel phrases
   s = s
     .replace(/चेक\s*आउट|चेकआउट|check[\s-]*out/gi, 'checkout')
     .replace(/चेक\s*इन|चेकइन|check[\s-]*in/gi, 'checkin')
-    .replace(/रूम|कमरा|कमरे/gi, 'room')
-    .replace(/रुपये|रुपए|रुपया|rs\.?|₹/gi, 'rupees')
-    .replace(/नकद|नगद|कैश/gi, 'cash')
+    .replace(/रूम|कमरा|कमरे|\bkamra\b|\bkamre\b/gi, 'room')
+    .replace(/रुपये|रुपए|रुपया|\brupaye\b|\brupaya\b|\brupees?\b|rs\.?|₹/gi, 'rupees')
+    .replace(/नकद|नगद|कैश|\bnakad\b/gi, 'cash')
     .replace(/यूपीआई|फोनपे|फोन\s*पे|गूगल\s*पे|पेटीएम|phonepe|gpay|google\s*pay|paytm|online|ऑनलाइन/gi, 'upi')
     .replace(/कार्ड/gi, 'card')
-    .replace(/खाता|उधार|udhaar|udhar/gi, 'khata')
-    .replace(/एडवांस|अडवांस|जमा/gi, 'advance')
-    .replace(/दिन|रात|nights?|days?/gi, 'days')
-    .replace(/घंटे|घंटा|hours?|hrs?/gi, 'hours')
-    .replace(/लोग|व्यक्ति|आदमी|मेहमान|guests?|persons?|members?/gi, 'occupants')
-    .replace(/बढ़ाओ|बढ़ाना|बढ़ा|एक्सटेंड|extend/gi, 'extend')
-    .replace(/बुकिंग|रिजर्वेशन|reservations?/gi, 'reservations')
-    .replace(/खाली|वेकेंट|vacant|available|free/gi, 'vacant')
-    .replace(/बकाया|बाकी|ड्यू|dues?|pending|balance/gi, 'dues')
-    .replace(/कलेक्शन|कमाई|हिसाब|गल्ला|ड्रॉअर|collection|drawer/gi, 'collection')
-    .replace(/पेमेंट|भुगतान|पैसा|पैसे|payment/gi, 'payment')
+    .replace(/खाता|उधार|\budhaar\b|\budhar\b/gi, 'khata')
+    .replace(/एडवांस|अडवांस|जमा|\bjama\b/gi, 'advance')
+    .replace(/दिन|रात|\bdin\b|\braat\b|\bnights?\b|\bdays?\b/gi, 'days')
+    .replace(/घंटे|घंटा|\bghante\b|\bghanta\b|\bhours?\b|\bhrs?\b/gi, 'hours')
+    .replace(/लोग|व्यक्ति|आदमी|मेहमान|\blog\b|\baadmi\b|\bvyakti\b|\bguests?\b|\bpersons?\b|\bmembers?\b/gi, 'occupants')
+    .replace(/बढ़ाओ|बढ़ाना|बढ़ा|एक्सटेंड|\bextend\b/gi, 'extend')
+    .replace(/बुकिंग|रिजर्वेशन|\breservations?\b/gi, 'reservations')
+    .replace(/खाली|वेकेंट|\bkhali\b|\bvacant\b|\bavailable\b|\bfree\b/gi, 'vacant')
+    .replace(/बकाया|बाकी|ड्यू|\bbakaya\b|\bbaki\b|\bdues?\b|\bpending\b|\bbalance\b/gi, 'dues')
+    .replace(/कलेक्शन|कमाई|हिसाब|गल्ला|ड्रॉअर|\bgalla\b|\bcollection\b|\bdrawer\b/gi, 'collection')
+    .replace(/पेमेंट|भुगतान|पैसा|पैसे|\bpaisa\b|\bpaise\b|\bpayment\b/gi, 'payment')
     .replace(/डैशबोर्ड|होम/gi, 'dashboard')
-    .replace(/रेस्टोरेंट|किचन|फूड|restaurant|pos/gi, 'restaurant')
-    .replace(/रजिस्टर|डेबुक|register|daybook/gi, 'register');
+    .replace(/रेस्टोरेंट|किचन|फूड|\brestaurant\b|\bpos\b/gi, 'restaurant')
+    .replace(/रजिस्टर|डेबुक|\bregister\b|\bdaybook\b/gi, 'register');
 
-  // Replace Hindi/English number words
-  for (const [re, val] of WORD_NUMBERS) {
+  // Replace Roman/English number words
+  for (const [re, val] of ROMAN_NUMBERS) {
     s = s.replace(re, val);
   }
-  // Handle "X sau" / "X hundred" (e.g. "8 sau" -> "800") and "X hazaar" (e.g. "2 hazaar" -> "2000")
-  s = s.replace(/\b(\d{1,2})\s*(?:sau|सौ|hundred)\b/gi, (_, n) => String(Number(n) * 100));
-  s = s.replace(/\b(\d{1,2})\s*(?:hazaar|hajar|हजार|हज़ार|thousand)\b/gi, (_, n) => String(Number(n) * 1000));
+  // Handle "X sau" / "X hundred" and "X hazaar"
+  s = s.replace(/\b(\d{1,2})\s*(?:sau|सौ|hundred)(?=\s|$)/gi, (_, n) => String(Number(n) * 100));
+  s = s.replace(/\b(\d{1,2})\s*(?:hazaar|hajar|हजार|हज़ार|thousand)(?=\s|$)/gi, (_, n) => String(Number(n) * 1000));
   return s.replace(/\s+/g, ' ').trim();
 }
 
@@ -162,22 +191,24 @@ function extractGuestName(originalRaw, norm, roomNumber, mobileNumber, activeSta
 const LEARN_STOP_WORDS = new Set([
   'hai', 'hain', 'ka', 'ki', 'ke', 'ko', 'me', 'mein', 'se', 'par', 'pe',
   'the', 'a', 'an', 'is', 'are', 'to', 'of', 'in', 'for', 'please', 'bhai',
-  'bro', 'sir', 'ji', 'karo', 'kar', 'do', 'de', 'dena', 'karna', 'kardo'
+  'bro', 'sir', 'ji', 'karo', 'kar', 'do', 'de', 'dena', 'karna', 'kardo',
+  'है', 'हैं', 'का', 'की', 'के', 'को', 'में', 'से', 'पर', 'करो', 'कर', 'दो', 'दे'
 ]);
 
-function classifyWithLearnedBrain(rawText, brain) {
-  if (!brain) return null;
+function classifyWithLearnedBrain(rawText, hotelBrain) {
+  const baseBrain = getBaseHotelBrain();
   const cleanLower = String(rawText || '').trim().toLowerCase();
   if (!cleanLower) return null;
 
-  // 1. Exact or high-overlap phrase match
-  if (Array.isArray(brain.phrases) && brain.phrases.length > 0) {
-    const exact = brain.phrases.find((p) => p.phrase === cleanLower);
-    if (exact?.intent) return { intent: exact.intent, confidence: 1.0, source: 'phrase' };
+  // 1. Exact phrase match: Hotel's own learned phrases take top priority, then pre-trained corpus
+  if (Array.isArray(hotelBrain?.phrases)) {
+    const exactHotel = hotelBrain.phrases.find((p) => p.phrase === cleanLower);
+    if (exactHotel?.intent) return { intent: exactHotel.intent, confidence: 1.0, source: 'hotel_phrase' };
   }
+  const exactBase = baseBrain.phrases.find((p) => p.phrase === cleanLower);
+  if (exactBase?.intent) return { intent: exactBase.intent, confidence: 0.98, source: 'base_corpus' };
 
-  // 2. Naive-Bayes token scoring using hotel's own daily-updated tokenWeights
-  const weights = brain.tokenWeights || {};
+  // 2. Merged Naive-Bayes token scoring (Hotel MongoDB brain gets 2x boost over base corpus)
   const tokens = cleanLower
     .replace(/\b\d+\b/g, ' ')
     .replace(/[^a-z\u0900-\u097F\s]/g, ' ')
@@ -187,17 +218,29 @@ function classifyWithLearnedBrain(rawText, brain) {
 
   if (tokens.length === 0) return null;
 
+  const baseWeights = baseBrain.tokenWeights || {};
+  const hotelWeights = hotelBrain?.tokenWeights || {};
+
   const scores = {};
   let matchedTokens = 0;
 
   for (const tok of tokens) {
-    const intentMap = weights[tok];
-    if (!intentMap || typeof intentMap !== 'object') continue;
-    const tokTotal = Object.values(intentMap).reduce((s, v) => s + (Number(v) || 0), 0);
+    const combined = {};
+    if (baseWeights[tok]) {
+      for (const [intent, cnt] of Object.entries(baseWeights[tok])) {
+        combined[intent] = (combined[intent] || 0) + (Number(cnt) || 0);
+      }
+    }
+    if (hotelWeights[tok]) {
+      for (const [intent, cnt] of Object.entries(hotelWeights[tok])) {
+        combined[intent] = (combined[intent] || 0) + (Number(cnt) || 0) * 2;
+      }
+    }
+    const tokTotal = Object.values(combined).reduce((s, v) => s + v, 0);
     if (tokTotal <= 0) continue;
     matchedTokens++;
-    for (const [intent, cnt] of Object.entries(intentMap)) {
-      scores[intent] = (scores[intent] || 0) + (Number(cnt) || 0) / tokTotal;
+    for (const [intent, cnt] of Object.entries(combined)) {
+      scores[intent] = (scores[intent] || 0) + cnt / tokTotal;
     }
   }
 
@@ -213,8 +256,8 @@ function classifyWithLearnedBrain(rawText, brain) {
     }
   }
 
-  if (bestIntent && bestScore >= 0.55) {
-    return { intent: bestIntent, confidence: Math.round(bestScore * 100) / 100, source: 'model' };
+  if (bestIntent && bestScore >= 0.56) {
+    return { intent: bestIntent, confidence: Math.round(bestScore * 100) / 100, source: 'naive_bayes' };
   }
   return null;
 }
@@ -408,36 +451,8 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     if (/\bcheckout\b|\bstays?\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/checkouts', label: 'Active Stays & Checkouts' } };
   }
 
-  // 7. SELF-LEARNED HOTEL BRAIN (Naive-Bayes + Learned Phrases)
-  const learnedHit = classifyWithLearnedBrain(original, learnedBrain);
-  if (learnedHit?.intent) {
-    return {
-      intent: learnedHit.intent,
-      raw: original,
-      norm,
-      learnedMatch: true,
-      confidence: learnedHit.confidence,
-      entities: {
-        roomNumber: roomNumber || agentMemory?.lastRoomNumber || '',
-        guestName,
-        mobileNumber,
-        occupants,
-        durationDays: durationDays || (learnedHit.intent === 'EXTEND_STAY' ? 1 : null),
-        durationHours,
-        isMorningCheckout,
-        totalAmount,
-        paidAmount,
-        amount: paidAmount || totalAmount || 0,
-        extensionPayment: paidAmount || totalAmount || 0,
-        isFullPaid,
-        isHalfPaid,
-        paymentMethod: paymentMethod || (learnedHit.intent === 'CHECK_OUT' || learnedHit.intent === 'COLLECT_PAYMENT' ? 'Cash' : '')
-      }
-    };
-  }
-
-  // 8. MULTI-TURN FOLLOW-UP SLOT MERGING (True Conversational Agent Memory!)
-  // If receptionist just started Check-In on Room 104 and now says "Rahul Sharma 2 din 1800 rupaye" or "500 UPI advance"
+  // 7. MULTI-TURN FOLLOW-UP SLOT MERGING (Takes priority over fuzzy brain when actively filling Check-In slots!)
+  // If receptionist just started Check-In on Room 104 and now says "Rahul Sharma 9876543210" or "500 UPI advance"
   if (
     agentMemory?.lastIntent === 'CHECK_IN' &&
     agentMemory?.lastDraft &&
@@ -462,6 +477,34 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
         isFullPaid,
         isHalfPaid,
         paymentMethod: paymentMethod || prev.paymentMethod || ''
+      }
+    };
+  }
+
+  // 8. SELF-LEARNED HOTEL BRAIN + PRE-TRAINED INDIAN HOTEL CORPUS (Naive-Bayes + Learned Phrases)
+  const learnedHit = classifyWithLearnedBrain(original, learnedBrain);
+  if (learnedHit?.intent) {
+    return {
+      intent: learnedHit.intent,
+      raw: original,
+      norm,
+      learnedMatch: true,
+      confidence: learnedHit.confidence,
+      entities: {
+        roomNumber: roomNumber || agentMemory?.lastRoomNumber || '',
+        guestName,
+        mobileNumber,
+        occupants,
+        durationDays: durationDays || (learnedHit.intent === 'EXTEND_STAY' ? 1 : null),
+        durationHours,
+        isMorningCheckout,
+        totalAmount,
+        paidAmount,
+        amount: paidAmount || totalAmount || 0,
+        extensionPayment: paidAmount || totalAmount || 0,
+        isFullPaid,
+        isHalfPaid,
+        paymentMethod: paymentMethod || (learnedHit.intent === 'CHECK_OUT' || learnedHit.intent === 'COLLECT_PAYMENT' ? 'Cash' : '')
       }
     };
   }

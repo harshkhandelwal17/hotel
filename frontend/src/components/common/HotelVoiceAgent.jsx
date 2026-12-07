@@ -124,6 +124,15 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
   const startListeningRef = useRef(null);
   const autoListenRef = useRef(true);
   autoListenRef.current = autoListen;
+  const isOpenRef = useRef(false);
+  isOpenRef.current = isOpen;
+  const lastInputWasVoiceRef = useRef(false);
+
+  const maybeAutoListen = () => {
+    if (isOpenRef.current && autoListenRef.current && lastInputWasVoiceRef.current) {
+      startListeningRef.current?.();
+    }
+  };
 
   const [messages, setMessages] = useState([
     {
@@ -326,9 +335,10 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
   );
 
   const handleCommand = useCallback(
-    async (rawText) => {
+    async (rawText, fromVoice = false, overrideBrain = null) => {
       const clean = String(rawText || '').trim();
       if (!clean) return;
+      lastInputWasVoiceRef.current = Boolean(fromVoice);
       pushMsg('user', clean);
       setProcessing(true);
 
@@ -348,7 +358,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           rooms,
           activeStays,
           hasPendingAction: Boolean(pendingActionRef.current),
-          learnedBrain: voiceBrain,
+          learnedBrain: overrideBrain || voiceBrain,
           agentMemory: agentMemoryRef.current
         });
 
@@ -427,10 +437,23 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             matchedRoom = anyRoom;
           }
 
+          // Auto-resolve returning guest name from hotel guest directory when 10-digit mobile is spoken!
+          let resolvedGuestName = e.guestName || '';
+          if (!resolvedGuestName && e.mobileNumber && e.mobileNumber.length === 10) {
+            try {
+              const ampProp = globalProperty && globalProperty !== 'all' ? `&hostel=${encodeURIComponent(globalProperty)}` : '';
+              const gRes = await axios.get(`${API}/api/guests?mobile=${e.mobileNumber}${ampProp}`);
+              const hitGuest = gRes.data?.data?.[0];
+              if (hitGuest?.fullName) {
+                resolvedGuestName = hitGuest.fullName;
+              }
+            } catch (_) {}
+          }
+
           const draft = {
             roomId: matchedRoom?._id || '',
             roomNumber: matchedRoom?.roomNumber || '',
-            guestName: e.guestName || '',
+            guestName: resolvedGuestName,
             mobileNumber: e.mobileNumber || '',
             occupants: e.occupants || null,
             durationDays: e.durationDays || (e.durationHours ? 0 : 1),
@@ -490,7 +513,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
               `All details are ready for Room ${draft.roomNumber}, ${draft.guestName}, total ${draft.totalAmount} rupees. Say confirm to submit.`,
               voiceLang,
               voiceSpeakEnabled,
-              () => { if (autoListenRef.current) startListeningRef.current?.(); }
+              () => { maybeAutoListen(); }
             );
           } else {
             const nextAsk = missing.slice(0, 2).join(' aur ');
@@ -513,7 +536,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
               `Room ${draft.roomNumber || ''} is set. Now please tell me ${missing.slice(0, 2).join(' and ')}.`,
               voiceLang,
               voiceSpeakEnabled,
-              () => { if (autoListenRef.current) startListeningRef.current?.(); }
+              () => { maybeAutoListen(); }
             );
           }
           return;
@@ -581,7 +604,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             `Room ${act.roomNumber}, ${act.guestName}, balance ${balance} rupees via ${act.paymentMethod}. Say confirm to check out.`,
             voiceLang,
             voiceSpeakEnabled,
-            () => { if (autoListenRef.current) startListeningRef.current?.(); }
+            () => { maybeAutoListen(); }
           );
           return;
         }
@@ -619,7 +642,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             `Extend Room ${act.roomNumber} by ${days} days. Say confirm to proceed.`,
             voiceLang,
             voiceSpeakEnabled,
-            () => { if (autoListenRef.current) startListeningRef.current?.(); }
+            () => { maybeAutoListen(); }
           );
           return;
         }
@@ -661,7 +684,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
             `Collect ${amt} rupees via ${act.paymentMethod} for Room ${act.roomNumber}. Say confirm to proceed.`,
             voiceLang,
             voiceSpeakEnabled,
-            () => { if (autoListenRef.current) startListeningRef.current?.(); }
+            () => { maybeAutoListen(); }
           );
           return;
         }
@@ -810,13 +833,14 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
         hostel: globalProperty && globalProperty !== 'all' ? globalProperty : undefined
       };
       const res = await axios.post(`${API}/api/voice-agent/learn`, body);
+      const updatedBrain = res.data?.data || voiceBrain;
       if (res.data?.data) {
         apiCache.set(`voice_brain_${globalProperty}`, res.data.data);
         setVoiceBrain(res.data.data);
       }
       toast({ message: `🧠 Agent ne "${phrase}" → ${label} seekh liya!`, type: 'success' });
-      pushMsg('agent', `🧠 Seekh liya! Ab "${phrase}" bolne par main hamesha ${label} karunga.`);
-      speakReply('सीख लिया! अब मैं हमेशा याद रखूंगा।', 'Learned! I will remember that from now on.', voiceLang, voiceSpeakEnabled);
+      pushMsg('agent', `🧠 Seekh liya! Ab "${phrase}" → ${label} execute kar raha hoon...`);
+      await handleCommand(phrase, false, updatedBrain);
     } catch (_) {}
   };
 
@@ -876,7 +900,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
       setInterimText('');
       const spoken = finalTranscript.trim();
       if (spoken) {
-        handleCommand(spoken);
+        handleCommand(spoken, true);
       }
     };
 
