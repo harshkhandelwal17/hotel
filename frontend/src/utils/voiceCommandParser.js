@@ -83,6 +83,7 @@ export function normalizeSpokenText(raw) {
     .replace(/चेक\s*इन|चेकइन|चेकिंग|चेकीन|चेकन|check[\s-]*in|\bchecking\b/gi, 'checkin')
     .replace(/रूम|रुम|कमरा|कमरे|\bkamra\b|\bkamre\b/gi, 'room')
     .replace(/रुपये|रुपए|रुपया|\brupaye\b|\brupaya\b|\brupees?\b|\brs\.?(?=\s|\d|$)|₹/gi, 'rupees')
+    .replace(/नंबर|नम्बर|\bno\.?(?=\s|\d|$)/gi, 'number')
     .replace(/रेट|किराया|किराए|\bkiraya\b|\btariff\b/gi, 'rate')
     .replace(/नकद|नगद|कैश|\bnakad\b/gi, 'cash')
     .replace(/यूपीआई|फोनपे|फोन\s*पे|गूगल\s*पे|पेटीएम|phonepe|gpay|google\s*pay|paytm|online|ऑनलाइन/gi, 'upi')
@@ -132,6 +133,9 @@ export function normalizeSpokenText(raw) {
     .replace(/समरी|ओवरव्यू|ब्रीफिंग|\bsummary\b|\boverview\b|\bbriefing\b/gi, 'summary')
     .replace(/रजिस्टर|डेबुक|\bregister\b|\bdaybook\b/gi, 'register');
 
+  // Protect Hindi verb "दो" ("kar do", "de do", "bata do", "likh do", "dal do") from turning into number "2"!
+  s = s.replace(/(कर|दे|बता|दिखा|खोल|लिख|डाल|बना|निकाल|भेज|जोड़|हटा)\s+दो(?=\s|$)/g, '$1 do');
+
   // Replace Roman/English number words
   for (const [re, val] of ROMAN_NUMBERS) {
     s = s.replace(re, val);
@@ -143,10 +147,11 @@ export function normalizeSpokenText(raw) {
 }
 
 function extractPaymentMethod(norm) {
-  if (/\bupi\b/i.test(norm)) return 'UPI';
-  if (/\bcard\b/i.test(norm)) return 'Card';
-  if (/\bkhata\b/i.test(norm)) return 'Khata';
-  if (/\bcash\b/i.test(norm)) return 'Cash';
+  const payNorm = String(norm || '').replace(/\b(?:aadhaar|aadhar|pan|voter\s*id|id|ration)\s*card\b/gi, ' ');
+  if (/\bupi\b/i.test(payNorm)) return 'UPI';
+  if (/\bcard\b/i.test(payNorm)) return 'Card';
+  if (/\bkhata\b/i.test(payNorm)) return 'Khata';
+  if (/\bcash\b/i.test(payNorm)) return 'Cash';
   return '';
 }
 
@@ -262,7 +267,7 @@ function extractMobile(rawNorm) {
   return { mobile: '', matchedRaw: '' };
 }
 
-function extractGuestName(originalRaw, norm, roomNumber, mobileNumber, activeStays = []) {
+function extractGuestName(originalRaw, norm, roomNumber, mobileNumber, activeStays = [], askedSlot = '') {
   // 1. If matching an existing active stay guest name (for checkout/extend/payment/room query)
   const lowerOrig = originalRaw.toLowerCase();
   for (const st of activeStays || []) {
@@ -286,7 +291,14 @@ function extractGuestName(originalRaw, norm, roomNumber, mobileNumber, activeSta
     if (cand.length >= 2) return cand;
   }
 
-  // 3. Never guess a Guest Name from a natural question or conversational sentence unless "name/naam/नाम" was explicitly spoken!
+  // 3. Only allow leftover-word name fallback when the agent explicitly asked for guestName,
+  // OR when a 10-digit mobileNumber was spoken in the same one-shot walk-in command.
+  // This prevents random Hindi/Hinglish phrases ("फुल पेड", "रूम खाली है", "इंदौर से") from leaking into guestName!
+  if (askedSlot !== 'guestName' && !mobileNumber) {
+    return '';
+  }
+
+  // Never guess a Guest Name from a natural question or conversational sentence unless "name/naam/नाम" was explicitly spoken!
   if (
     /\?|\b(?:kya|kyu|kyon|kaise|kaisa|kab|kahan|kaha|kitna|kitni|kitne|kaun|kon|what|why|how|when|where|who|which|tell|explain|about|batao|samjhao)\b/i.test(originalRaw) ||
     /(?:क्या|क्यों|कैसे|कैसा|कब|कहाँ|कहां|कितना|कितनी|कितने|कौन|बताओ|समझाओ)/.test(originalRaw)
@@ -767,8 +779,9 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   const normWithoutMobile = mobileRaw ? step2Info.normWithoutStep2.replace(mobileRaw, ' ') : step2Info.normWithoutStep2;
   const roomNumber = extractRoomNumber(normWithoutMobile, rooms);
   const paymentMethod = extractPaymentMethod(normWithoutMobile);
+  const askedSlot = agentMemory?.lastAskedSlot || '';
   const explicitNameGiven = /(?:name|naam|नाम)\s*[:\-]?\s*[A-Za-z\u0900-\u097F]/i.test(original);
-  const rawGuestName = extractGuestName(original, normWithoutMobile, roomNumber, mobileNumber, activeStays);
+  const rawGuestName = extractGuestName(original, normWithoutMobile, roomNumber, mobileNumber, activeStays, askedSlot);
   // Protect existing guestName: if address/ID/gender was spoken without explicitly saying "name ...", NEVER overwrite existing guestName!
   const guestName = (step2Info.address || step2Info.idProofNumber || step2Info.gender) && !explicitNameGiven
     ? ''
@@ -815,7 +828,6 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   else if (/\b(?:single|akela|akele)\b/i.test(original) || /(?:अकेला|अकेले)/.test(original)) occupants = 1;
 
   // Contextual Bare-Answer Resolution during active CHECK_IN (e.g. agent asked "Kitne guests?" and user says "2" or "1")
-  const askedSlot = agentMemory?.lastAskedSlot || '';
   if (agentMemory?.lastIntent === 'CHECK_IN' && askedSlot === 'occupants' && occupants === null) {
     const bareOcc = (normWithoutMobile.match(/\b(\d{1,2})\b/g) || []).map(Number).find((n) => n >= 1 && n <= 20);
     if (bareOcc) occupants = bareOcc;
@@ -825,7 +837,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   let paidAmount = null;
   let explicitTariff = false;
   const isFullPaid = /\b(?:full\s*paid|full\s*payment|pura\s*(?:jama|paid|payment|diya)|poora\s*(?:jama|paid)|sab\s*jama)\b/i.test(original)
-    || /(?:पूरा\s*(?:जमा|पेमेंट|दिया)|फुल\s*पेड)/.test(original);
+    || /(?:पूरा\s*(?:जमा|पेमेंट|पेड|दिया)|फुल\s*(?:पेड|पेमेंट|पे))/.test(original);
   const isHalfPaid = /\b(?:half\s*paid|aadha|adha|50\s*%)\b/i.test(original)
     || /(?:आधा\s*(?:जमा|दिया|पेमेंट))/.test(original);
   const explicitZeroAdvance = /\b(?:0\s*advance|advance\s*0|no\s*advance|koi\s*advance\s*nahi|baad\s*me\s*denge|baad\s*me|kuch\s*nahi|abhi\s*nahi|unpaid|zero)\b/i.test(norm)
@@ -870,25 +882,30 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     if (/^(?:nahi|nahin|no|na|zero|baad\s*me|नहीं|जीरो)$/i.test(original.trim())) {
       paidAmount = 0;
     } else {
-      const bareAmt = (normWithoutMobile.match(/\b(\d{1,6})\b/g) || []).map(Number).find((n) => n >= 0 && String(n) !== roomNumber);
+      const bareAmt = (normWithoutMobile.match(/\b(\d{1,6})\b/g) || []).map(Number).find((n) => (n === 0 || n >= 10) && String(n) !== roomNumber);
       if (bareAmt !== undefined) paidAmount = bareAmt;
     }
   }
 
   // Generic numeric money extraction fallback (numbers >= 50 that aren't roomNumber or mobile)
+  // Guard: a single unlabelled number ONLY sets totalAmount when a money/rate cue is present or askedSlot === 'rate',
+  // preventing house numbers / sector numbers / stray digits from polluting Room Rate!
+  const hasMoneyOrRateCue =
+    /\b(?:rupees|rate|tariff|price|kiraya|total|bill|charge|me|cash|upi|card|khata)\b/i.test(normWithoutMobile) ||
+    /(?:रुपये|रुपए|रुपया|किराया|रेट|में)/.test(original);
   const moneyNums = (normWithoutMobile.match(/\b\d{2,6}\b/g) || [])
     .map(Number)
     .filter((n) => n >= 50 && String(n) !== roomNumber && (!mobileNumber || !mobileNumber.includes(String(n))));
 
   if (totalAmount === null && moneyNums.length > 0 && !(agentMemory?.lastIntent === 'CHECK_IN' && askedSlot === 'payment')) {
-    if (moneyNums.length >= 2) {
+    if (moneyNums.length >= 2 && (hasMoneyOrRateCue || askedSlot === 'rate' || agentMemory?.lastIntent === 'CHECK_IN')) {
       totalAmount = Math.max(moneyNums[0], moneyNums[1]);
       explicitTariff = true;
       if (paidAmount === null) paidAmount = Math.min(moneyNums[0], moneyNums[1]);
     } else if (paidAmount === null) {
       if (agentMemory?.lastIntent === 'COLLECT_PAYMENT' || agentMemory?.lastIntent === 'CHECK_OUT') {
         paidAmount = moneyNums[0];
-      } else {
+      } else if (hasMoneyOrRateCue || askedSlot === 'rate') {
         totalAmount = moneyNums[0];
         explicitTariff = true;
       }
