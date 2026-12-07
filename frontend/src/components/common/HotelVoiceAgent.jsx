@@ -186,7 +186,15 @@ function speakReply(hiText, enText, lang = 'hi-IN', enabled = true, onDone = nul
   }
 }
 
-export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
+export default function HotelVoiceAgent({
+  globalProperty = 'all',
+  user,
+  onOpenPoliceReport,
+  onOpenShortcuts,
+  onOpenLanguageSettings,
+  onOpenChangePassword,
+  onOpenCommandPalette
+}) {
   const navigate = useNavigate();
   const location = useLocation();
   const toast = useToast();
@@ -678,13 +686,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           if (aiRes.data?.success && aiRes.data?.data?.intent) {
             const d = aiRes.data.data;
             const prov = String(aiRes.data.provider || '');
-            setAiProviderBadge(
-              prov.startsWith('ollama:')
-                ? `🦙 ${prov.replace(/^ollama:/i, '')}`
-                : prov.startsWith('gemini:')
-                  ? '✨ Gemini AI'
-                  : 'Open-Source AI'
-            );
+            setAiProviderBadge(prov.startsWith('ollama:') ? `🦙 ${prov.replace(/^ollama:/i, '')}` : 'Open-Source AI');
             if (d.intent === 'HUMAN_TALK') {
               parsed = {
                 intent: 'HUMAN_TALK',
@@ -822,6 +824,30 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           const msg = 'Theek hai, action cancel kar diya gaya.';
           pushMsg('agent', msg);
           speakReply('ठीक है, कैंसिल कर दिया गया है।', 'Action cancelled.', voiceLang, voiceSpeakEnabled);
+          return;
+        }
+
+        // 2A. OPEN GLOBAL SYSTEM MODALS (Police Report, Shortcuts, Language, Change Password, Command Palette)
+        if (parsed.intent === 'OPEN_MODAL') {
+          const modalKey = parsed.entities?.modal;
+          const modalLabel = parsed.entities?.label || 'Modal';
+          const MODAL_HANDLERS = {
+            police_report: onOpenPoliceReport,
+            shortcuts: onOpenShortcuts,
+            language: onOpenLanguageSettings,
+            change_password: onOpenChangePassword,
+            command_palette: onOpenCommandPalette
+          };
+          const fn = MODAL_HANDLERS[modalKey];
+          if (fn) {
+            fn();
+            const msg = `✅ ${modalLabel} khol diya hai!`;
+            pushMsg('agent', msg);
+            speakReply(`${modalLabel} खोल दिया गया है।`, `Opened ${modalLabel}.`, voiceLang, voiceSpeakEnabled);
+          } else {
+            pushMsg('agent', `⚠️ ${modalLabel} abhi is screen par available nahi hai.`);
+            speakReply('यह विकल्प अभी उपलब्ध नहीं है।', `${modalLabel} is not available right now.`, voiceLang, voiceSpeakEnabled);
+          }
           return;
         }
 

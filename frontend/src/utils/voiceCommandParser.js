@@ -1204,6 +1204,23 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     return { intent: 'QUERY_ROOM', raw: original, norm, entities: { roomNumber } };
   }
 
+  // 5B. INTENT: OPEN GLOBAL SYSTEM MODALS (Police Report, Shortcuts, Language, Change Password, Command Palette)
+  if (/\b(?:police\s*report|police\s*verification|c[\s-]*form|police\s*register)\b/i.test(original) || /(?:पुलिस\s*रिपोर्ट|पुलिस\s*वेरिफिकेशन|पुलिस\s*रजिस्टर)/.test(original)) {
+    return { intent: 'OPEN_MODAL', raw: original, norm, entities: { modal: 'police_report', label: 'Police Verification Report' } };
+  }
+  if (/\b(?:shortcuts?|keyboard\s*shortcuts?)\b/i.test(original) || /शॉर्टकट/.test(original)) {
+    return { intent: 'OPEN_MODAL', raw: original, norm, entities: { modal: 'shortcuts', label: 'Keyboard Shortcuts' } };
+  }
+  if (/\b(?:language\s*settings?|change\s*language|bhasha\s*(?:change|badlo|settings?))\b/i.test(original) || /(?:भाषा\s*(?:बदलो|सेटिंग))/.test(original)) {
+    return { intent: 'OPEN_MODAL', raw: original, norm, entities: { modal: 'language', label: 'Language Settings' } };
+  }
+  if (/\b(?:change\s*password|password\s*(?:change|badlo|update))\b/i.test(original) || /(?:पासवर्ड\s*बदलो)/.test(original)) {
+    return { intent: 'OPEN_MODAL', raw: original, norm, entities: { modal: 'change_password', label: 'Change Password' } };
+  }
+  if (/\b(?:command\s*palette)\b/i.test(original)) {
+    return { intent: 'OPEN_MODAL', raw: original, norm, entities: { modal: 'command_palette', label: 'Command Palette' } };
+  }
+
   // 6. INTENT: NAVIGATION ACROSS ALL 15 SOFTWARE TABS (including "history open karo"!)
   if (/\b(?:kholo|open|dikhao|show|go\s*to|jao|le\s*chalo)\b/i.test(`${lower} ${original}`) || /(?:खोलो|दिखाओ|जाओ|ले\s*चलो)/.test(original)) {
     if (/\bhistory\b/i.test(lower)) {
@@ -1215,16 +1232,16 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     }
     if (/\bdashboard\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/dashboard', label: 'Dashboard' } };
     if (/\bcheckin\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/checkin', label: 'Check-In' } };
-    if (/\breservations\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/reservations', label: 'Reservations' } };
+    if (/\breservations\b|\bbookings?\b/i.test(`${lower} ${original}`)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/reservations', label: 'Reservations' } };
     if (/\brestaurant\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/restaurant', label: 'Restaurant POS' } };
     if (/\blaundry\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/laundry', label: 'Laundry' } };
     if (/\bota\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/ota-sync', label: 'OTA Sync' } };
-    if (/\breports\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/admin/reports', label: 'Financial Reports' } };
+    if (/\breports\b|\bgst\s*report\b|\bshift\s*handover\b/i.test(`${lower} ${original}`)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/admin/reports', label: 'Financial Reports' } };
     if (/\bstaff\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/admin/staff', label: 'Manage Staff' } };
     if (/\b(?:hostels?|propert(?:y|ies)|hotels?)\b/i.test(original)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/admin/hostels', label: 'Manage Properties' } };
     if (/\b(?:manage\s*rooms?|room\s*settings?|tariff\s*settings?)\b/i.test(original)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/admin/rooms', label: 'Manage Rooms' } };
-    if (/\b(?:guests?|directory)\b/i.test(original) || /(?:गेस्ट\s*डायरेक्टरी)/.test(original)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/guests', label: 'Guest Directory' } };
-    if (/\bregister\b|\bexpenses\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/register', label: 'Daily Register & Expenses' } };
+    if (/\b(?:guests?|customers?|clients?|directory)\b/i.test(original) || /(?:गेस्ट\s*डायरेक्टरी)/.test(original)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/guests', label: 'Guest Directory' } };
+    if (/\bregister\b|\bexpenses\b|\bdaybook\b|\bgalla\b/i.test(`${lower} ${original}`)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/register', label: 'Daily Register & Expenses' } };
     if (/\broom\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/rooms', label: 'Rooms View' } };
     if (/\bpayment\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/payments', label: 'Payments' } };
     if (/\bcheckout\b|\bstays?\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/checkouts', label: 'Active Stays & Checkouts' } };

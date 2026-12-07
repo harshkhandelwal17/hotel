@@ -1810,7 +1810,15 @@ const AppLayout = ({ children }) => {
       />
 
       {/* Smart Hotel Voice Assistant Agent */}
-      <HotelVoiceAgent globalProperty={globalProperty} user={user} />
+      <HotelVoiceAgent
+        globalProperty={globalProperty}
+        user={user}
+        onOpenPoliceReport={() => setShowPoliceModal(true)}
+        onOpenShortcuts={() => setShowShortcutsModal(true)}
+        onOpenLanguageSettings={() => setShowLangModal(true)}
+        onOpenChangePassword={() => setShowChangePasswordModal(true)}
+        onOpenCommandPalette={() => setShowCommandPalette(true)}
+      />
       
     </div>
   );

@@ -804,9 +804,8 @@ exports.interpretVoiceWithAI = async (req, res) => {
       }
     }
 
-    const geminiKey = process.env.GEMINI_API_KEY;
-    if (!chosenModel && !geminiKey) {
-      return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Ollama offline & no Gemini key' });
+    if (!chosenModel) {
+      return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Ollama offline — using local open-source NLP' });
     }
 
     const nowIst = new Date().toLocaleString('en-IN', {
@@ -828,7 +827,10 @@ Preferred Voice Language: ${voiceLang === 'hi-IN' ? 'Hindi/Hinglish' : 'Indian E
 Analyze the user's natural Hindi / Hinglish / English message (including STT typos like "चेकिंग" for check-in, "gusess 2" for 2 guests, "fetrus" for features, "histoy" for history) with conversation context and return ONLY valid JSON.
 
 INTENTS:
-CHECK_IN, CHECK_OUT, EXTEND_STAY, COLLECT_PAYMENT, CREATE_RESERVATION, ADD_EXPENSE, ROOM_MAINTENANCE, ROOM_ACTIVATE, ROOM_HOUSEKEEPING, SEND_REMINDER, QUERY_ANALYTICS, QUERY_COMPARE, QUERY_SUMMARY, QUERY_VACANT, QUERY_OCCUPIED, QUERY_OVERDUE, QUERY_COLLECTION, QUERY_EXPENSES, QUERY_DUES, QUERY_ARRIVALS, QUERY_RESTAURANT, QUERY_LAUNDRY, QUERY_OTA, QUERY_GUEST, QUERY_ROOM, QUERY_CAPABILITIES, QUERY_AUDIT_LOGS, UNIVERSAL_SEARCH, NAVIGATE, CONFIRM, CANCEL, RESET_FLOW, HUMAN_TALK.
+CHECK_IN, CHECK_OUT, EXTEND_STAY, COLLECT_PAYMENT, CREATE_RESERVATION, ADD_EXPENSE, ROOM_MAINTENANCE, ROOM_ACTIVATE, ROOM_HOUSEKEEPING, SEND_REMINDER, QUERY_ANALYTICS, QUERY_COMPARE, QUERY_SUMMARY, QUERY_VACANT, QUERY_OCCUPIED, QUERY_OVERDUE, QUERY_COLLECTION, QUERY_EXPENSES, QUERY_DUES, QUERY_ARRIVALS, QUERY_RESTAURANT, QUERY_LAUNDRY, QUERY_OTA, QUERY_GUEST, QUERY_ROOM, QUERY_CAPABILITIES, QUERY_AUDIT_LOGS, UNIVERSAL_SEARCH, NAVIGATE, OPEN_MODAL, CONFIRM, CANCEL, RESET_FLOW, HUMAN_TALK.
+
+MODALS (for OPEN_MODAL, set entities.modal to one of):
+"police_report" ("police report open karo", "police verification"), "shortcuts" ("keyboard shortcuts"), "language" ("language settings", "bhasha change"), "change_password" ("change password"), "command_palette" ("command palette").
 
 RULES:
 1. Preserve previously filled fields from activeFlow.lastDraft unless user updates them.
@@ -861,72 +863,31 @@ OUTPUT STRICT JSON ONLY:
       return JSON.parse(cleaned);
     };
 
+    // 100% Open-Source Self-Hosted Ollama (Zero 3rd-party APIs!)
     let aiResult = null;
-    let provider = '';
-
-    // 1. PRIMARY: Self-Hosted Open-Source Ollama (if running)
-    if (chosenModel) {
-      try {
-        const oRes = await fetch(`${ollamaUrl}/api/chat`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            model: chosenModel,
-            stream: false,
-            format: 'json',
-            options: { temperature: 0.2, num_predict: 380 },
-            messages: [
-              { role: 'system', content: systemPrompt },
-              { role: 'user', content: userContextMsg }
-            ]
-          }),
-          signal: AbortSignal.timeout(8000)
-        });
-        if (oRes.ok) {
-          const oJson = await oRes.json();
-          const content = oJson.message?.content;
-          if (content) {
-            aiResult = parseSafeJson(content);
-            provider = `ollama:${chosenModel}`;
-          }
-        }
-      } catch (_) {}
-    }
-
-    // 2. TEMPORARY TEST FALLBACK: Google Gemini Flash (while Ollama is being set up)
-    if (!aiResult && geminiKey) {
-      const geminiModels = ['gemini-flash-lite-latest', 'gemini-2.5-flash', 'gemini-2.0-flash'];
-      for (const model of geminiModels) {
-        try {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
-          const gemRes = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: `${systemPrompt}\n\nINPUT CONTEXT:\n${userContextMsg}` }] }],
-              generationConfig: {
-                temperature: 0.2,
-                maxOutputTokens: 420,
-                responseMimeType: 'application/json'
-              }
-            }),
-            signal: AbortSignal.timeout(5500)
-          });
-          if (gemRes.ok) {
-            const gemJson = await gemRes.json();
-            const content = gemJson.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (content) {
-              aiResult = parseSafeJson(content);
-              provider = `gemini:${model}`;
-              break;
-            }
-          }
-        } catch (_) {}
-      }
+    const oRes = await fetch(`${ollamaUrl}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: chosenModel,
+        stream: false,
+        format: 'json',
+        options: { temperature: 0.2, num_predict: 380 },
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userContextMsg }
+        ]
+      }),
+      signal: AbortSignal.timeout(8000)
+    });
+    if (oRes.ok) {
+      const oJson = await oRes.json();
+      const content = oJson.message?.content;
+      if (content) aiResult = parseSafeJson(content);
     }
 
     if (!aiResult || !aiResult.intent) {
-      return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'LLM unavailable' });
+      return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Ollama unavailable' });
     }
 
     const ent = aiResult.entities || {};
@@ -948,7 +909,7 @@ OUTPUT STRICT JSON ONLY:
 
     return res.status(200).json({
       success: true,
-      provider,
+      provider: `ollama:${chosenModel}`,
       data: {
         intent: aiResult.intent,
         isCorrection: Boolean(aiResult.isCorrection),
