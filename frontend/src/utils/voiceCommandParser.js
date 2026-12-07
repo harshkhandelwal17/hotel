@@ -275,12 +275,12 @@ function extractGuestName(originalRaw, norm, roomNumber, mobileNumber, activeSta
     }
   }
 
-  // 2. Explicit "name <X>" or "naam <X>" or "guest <X>"
-  const named = originalRaw.match(/(?:name|naam|नाम|guest|for|ke\s+liye)\s*[:\-]?\s*([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})/i);
+  // 2. Explicit "name <X>" or "naam <X>" or "guest name <X>" (NEVER bare "2 guest aaye hain"!)
+  const named = originalRaw.match(/(?:guest\s*(?:ka\s*)?name|guest\s*(?:ka\s*)?naam|name|naam|नाम)\s*[:\-]?\s*([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})/i);
   if (named) {
     const cand = named[1]
-      .replace(/\b(?:room|kamra|checkin|checkout|din|days|log|rupees|rupaye|cash|upi|card|advance|mobile|phone|number|karo|karna|hai|hain|ka|ko|me|se|ek|do|teen|char|paanch|one|two|three|four|five|single|couple|akela|akele)\b/gi, '')
-      .replace(/(?:एक|दो|तीन|चार|पांच|अकेला|अकेले|है|हैं)/g, '')
+      .replace(/\b(?:room|rooms|kamra|checkin|checkout|din|days|log|rupees|rupaye|cash|upi|card|advance|mobile|phone|number|karo|karna|hai|hain|ka|ko|me|se|ek|do|teen|char|paanch|one|two|three|four|five|single|couple|akela|akele|aaye|aaya|aayi|dena|chahiye)\b/gi, '')
+      .replace(/(?:एक|दो|तीन|चार|पांच|अकेला|अकेले|है|हैं|आए|आया|देना|चाहिए)/g, '')
       .replace(/\s+/g, ' ')
       .trim();
     if (cand.length >= 2) return cand;
@@ -300,8 +300,8 @@ function extractGuestName(originalRaw, norm, roomNumber, mobileNumber, activeSta
   if (mobileNumber) cleaned = cleaned.replace(new RegExp(mobileNumber, 'g'), ' ');
   cleaned = cleaned
     .replace(/\b\d+\b/g, ' ')
-    .replace(/\b(?:room|checkin|checkout|extend|payment|advance|days|hours|months|weeks|years|earn|backdated|occupants|rupees|cash|upi|card|khata|full|paid|half|morning|am|pm|karo|karna|kardo|kar|do|de|dena|hai|hain|ko|ka|ki|ke|me|mein|se|par|pe|for|with|and|the|a|an|please|bhai|bro|sir|madam|ji|new|walkin|walk|in|out|guest|directory|page|tab|list|record|history|mobile|phone|number|no|rate|tariff|price|total|bill|jama|diya|mila|lelo|lena|batao|dikhao|kholo|check|couple|single|vacant|dues|collection|reservations|nahi|nahin|no|haan|ha|han|yes|ok|okay|confirm|done|pakka|theek|thik|proceed|submit|cancel|ruko|stop|mat|reset|sorry|actually|change|update|badlo|badal|likh|set|add|bhi|aur|ab|bas|ya|ye|yeh|iska|unka|unki|unke|unhe|usko|uska|uski|uske|him|her|reminder|bhej|send|kitna|kitni|baaki|nayi|nai|zero|koi|baad|denge|naam|name|kal|yesterday|subah|raat|baje|aaya|tha|entry|booking|mene|maine|ek|one|two|three|four|five|six|seven|eight|nine|ten|akela|akele|good|afternoon|evening|night|hello|hi|hey|bye|thanks|thank|you|welcome|app|software|system|model|voice|agent|features|date|time|address|aadhaar|pancard|drivinglicense|voterid|passport|dalo|daalo|likho|male|female)\b/gi, ' ')
-    .replace(/(?:करो|करना|करदो|कर|दो|दे|देना|है|हैं|को|का|की|के|में|से|पर|भैया|भाई|सर|जी|नया|नई|एंट्री|गेस्ट|मोबाइल|फोन|नंबर|रेट|किराया|बिल|टोटल|पूरा|आधा|दिया|मिला|लेलो|लेना|बताओ|दिखाओ|खोलो|बुक|आया|आए|जा|रहे|छोड़|कितने|कितना|कौन|सा|आज|कल|और|नाम|नहीं|हाँ|हां|ठीक|कन्फर्म|कैंसिल|रुको|मत|बंद|रीसेट|बदलो|बदल|चेंज|लिख|भी|अब|बस|सॉरी|गलत|अरे|जीरो|शून्य|कोई|बाद|देंगे|एक|अकेला|अकेले|गुड|मॉर्निंग|मोर्निंग|आफ्टरनून|इवनिंग|ईवनिंग|नाइट|नाईट|हेलो|हैलो|हाय|बाय|थैंक|थैंक्स|शुक्रिया|धन्यवाद|वेलकम|बढ़िया|मस्त|अच्छा|सही|ओके|सॉफ्टवेयर|ऐप|एप्प|मॉडल|वॉइस|फीचर्स|डालो|लिखो|पता|एड्रेस|आधार|महिला|पुरुष)/g, ' ')
+    .replace(/\b(?:room|rooms|checkin|checkout|extend|payment|advance|days|hours|months|weeks|years|earn|backdated|occupants|rupees|cash|upi|card|khata|full|paid|half|morning|am|pm|karo|karna|kardo|kar|do|de|dena|hai|hain|ko|ka|ki|ke|me|mein|se|par|pe|for|with|and|the|a|an|please|bhai|bro|sir|madam|ji|new|walkin|walk|in|out|guest|guests|directory|page|tab|list|record|history|mobile|phone|number|no|rate|tariff|price|total|bill|jama|diya|mila|lelo|lena|batao|dikhao|kholo|check|couple|single|vacant|dues|collection|reservations|nahi|nahin|no|haan|ha|han|yes|ok|okay|confirm|done|pakka|theek|thik|proceed|submit|cancel|ruko|stop|mat|reset|sorry|actually|change|update|badlo|badal|likh|set|add|bhi|aur|ab|bas|ya|ye|yeh|iska|unka|unki|unke|unhe|usko|uska|uski|uske|him|her|reminder|bhej|send|kitna|kitni|baaki|nayi|nai|zero|koi|baad|denge|naam|name|kal|yesterday|subah|raat|baje|aaya|aaye|aayi|tha|the|ruke|rukega|rukenge|chahiye|entry|booking|mene|maine|ek|one|two|three|four|five|six|seven|eight|nine|ten|akela|akele|good|afternoon|evening|night|hello|hi|hey|bye|thanks|thank|you|welcome|app|software|system|model|voice|agent|features|date|time|address|aadhaar|pancard|drivinglicense|voterid|passport|dalo|daalo|likho|male|female)\b/gi, ' ')
+    .replace(/(?:करो|करना|करदो|देना|दो|दे|कर|है|हैं|को|का|की|के|में|से|पर|भैया|भाई|सर|जी|नया|नई|एंट्री|गेस्ट|रूम|कमरा|कमरे|मोबाइल|फोन|नंबर|रेट|किराया|बिल|टोटल|पूरा|आधा|दिया|मिला|लेलो|लेना|बताओ|दिखाओ|खोलो|बुक|आया|आए|आई|जा|रहे|रुके|रुकेंगे|छोड़|चाहिए|कितने|कितना|कौन|सा|आज|कल|और|नाम|नहीं|हाँ|हां|ठीक|कन्फर्म|कैंसिल|रुको|मत|बंद|रीसेट|बदलो|बदल|चेंज|लिख|भी|अब|बस|सॉरी|गलत|अरे|जीरो|शून्य|कोई|बाद|देंगे|एक|अकेला|अकेले|गुड|मॉर्निंग|मोर्निंग|आफ्टरनून|इवनिंग|ईवनिंग|नाइट|नाईट|हेलो|हैलो|हाय|बाय|थैंक|थैंक्स|शुक्रिया|धन्यवाद|वेलकम|बढ़िया|मस्त|अच्छा|सही|ओके|सॉफ्टवेयर|ऐप|एप्प|मॉडल|वॉइस|फीचर्स|डालो|लिखो|पता|एड्रेस|आधार|महिला|पुरुष)/g, ' ')
     .replace(/[^A-Za-z\u0900-\u097F\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
