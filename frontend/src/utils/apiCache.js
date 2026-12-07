@@ -76,11 +76,45 @@ export const prefetchRoute = (path, globalProperty = 'all') => {
 
   if (path === '/dashboard') {
     if (!apiCache.has(`dashboard_${globalProperty}`)) {
-      axios.get(`${API}/api/reports/dashboard${propQuery}`).then(res => {
-        const stats = res.data.data;
+      Promise.all([
+        axios.get(`${API}/api/reports/dashboard${propQuery}`),
+        axios.get(`${API}/api/reservations?status=Active${ampQuery}`).catch(() => ({ data: { data: [] } }))
+      ]).then(([statsRes, resvRes]) => {
+        const stats = statsRes.data.data;
         const stays = apiCache.get(`stays_active_${globalProperty}`) || [];
-        apiCache.set(`dashboard_${globalProperty}`, { stats, stays });
+        const reservations = resvRes.data?.data || [];
+        apiCache.set(`dashboard_${globalProperty}`, { stats, stays, reservations });
       }).catch(() => {});
+    }
+  }
+
+  if (path === '/reservations') {
+    if (!apiCache.has(`reservations_${globalProperty}`)) {
+      axios.get(`${API}/api/reservations${propQuery}`).then(res => {
+        apiCache.set(`reservations_${globalProperty}`, res.data?.data || []);
+      }).catch(() => {});
+    }
+  }
+
+  if (path === '/restaurant' || path === '/pos') {
+    const targetH = globalProperty !== 'all' ? globalProperty : '';
+    const hQuery = targetH ? `?hostel=${targetH}` : '';
+    if (targetH) {
+      if (!apiCache.has(`pos_menu_${targetH}`)) {
+        axios.get(`${API}/api/restaurant/menu${hQuery}`).then(res => {
+          if (res.data?.success) apiCache.set(`pos_menu_${targetH}`, res.data.data || []);
+        }).catch(() => {});
+      }
+      if (!apiCache.has(`pos_orders_${targetH}`)) {
+        axios.get(`${API}/api/restaurant/orders${hQuery}`).then(res => {
+          if (res.data?.success) apiCache.set(`pos_orders_${targetH}`, res.data.data || []);
+        }).catch(() => {});
+      }
+      if (!apiCache.has(`pos_stays_${targetH}`)) {
+        axios.get(`${API}/api/stays?hostel=${targetH}&status=Active`).then(res => {
+          if (res.data?.data) apiCache.set(`pos_stays_${targetH}`, res.data.data);
+        }).catch(() => {});
+      }
     }
   }
 };

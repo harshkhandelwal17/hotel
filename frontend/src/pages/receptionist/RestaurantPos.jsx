@@ -20,6 +20,7 @@ import {
   getRestaurantWhatsAppShareUrl 
 } from '../../utils/restaurantReceiptPrint';
 import DynamicUpiQr from '../../components/DynamicUpiQr';
+import { apiCache } from '../../utils/apiCache';
 
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
 
@@ -226,57 +227,93 @@ export default function RestaurantPos() {
     return user?.role !== 'superadmin' && currentHostelDoc && !currentHostelDoc.restaurantPosEnabled;
   }, [user, currentHostelDoc]);
 
-  // Load Hostels
+  // Load Hostels (0ms cache + silent refresh)
   useEffect(() => {
+    const cachedH = apiCache.get('pos_hostels');
+    if (cachedH && cachedH.length > 0) {
+      setHostels(cachedH);
+      const userH = user?.assignedHostel;
+      const userHostelId = typeof userH === 'object' ? userH?._id : userH;
+      const defaultH = (userHostelId && cachedH.some(h => h._id === userHostelId)) ? userHostelId : cachedH[0]._id;
+      setSelectedHostel(prev => prev || defaultH);
+    }
     axios.get(`${API}/api/hostels`)
       .then(res => {
         const list = res.data?.data || [];
+        apiCache.set('pos_hostels', list);
         setHostels(list);
         if (list.length > 0) {
           const userH = user?.assignedHostel;
           const userHostelId = typeof userH === 'object' ? userH?._id : userH;
           const defaultH = (userHostelId && list.some(h => h._id === userHostelId)) ? userHostelId : list[0]._id;
-          setSelectedHostel(defaultH);
+          setSelectedHostel(prev => prev || defaultH);
         }
       })
       .catch(() => {});
   }, [user]);
 
-  // Load Menu Items
+  // Load Menu Items (SWR 0ms render)
   const fetchMenu = async (hostelId = activeHostelId) => {
     if (!hostelId) return;
-    setLoadingMenu(true);
+    const cacheKey = `pos_menu_${hostelId}`;
+    const cached = apiCache.get(cacheKey);
+    if (cached) {
+      setMenuItems(cached);
+      setLoadingMenu(false);
+    } else {
+      setLoadingMenu(true);
+    }
     try {
       const res = await axios.get(`${API}/api/restaurant/menu?hostel=${hostelId}`);
       if (res.data?.success) {
-        setMenuItems(res.data.data || []);
+        const list = res.data.data || [];
+        apiCache.set(cacheKey, list);
+        setMenuItems(list);
       }
     } catch (err) {
-      toast({ message: (isHindi ? 'मेनू लोड करने में त्रुटि: ' : 'Failed to load menu: ') + (err.response?.data?.message || err.message), type: 'error' });
+      if (!cached) {
+        toast({ message: (isHindi ? 'मेनू लोड करने में त्रुटि: ' : 'Failed to load menu: ') + (err.response?.data?.message || err.message), type: 'error' });
+      }
     } finally {
       setLoadingMenu(false);
     }
   };
 
-  // Load Active Stays for Room dropdown
+  // Load Active Stays ONLY (prevents fetching all historical stays!)
   const fetchActiveStays = async (hostelId = activeHostelId) => {
     if (!hostelId) return;
+    const cacheKey = `pos_stays_${hostelId}`;
+    const cached = apiCache.get(cacheKey);
+    if (cached) {
+      setActiveStays(cached);
+    }
     try {
-      const res = await axios.get(`${API}/api/stays?hostel=${hostelId}`);
+      const res = await axios.get(`${API}/api/stays?hostel=${hostelId}&status=Active`);
       if (res.data?.data) {
-        setActiveStays(res.data.data.filter(s => s.status !== 'Checked Out' && s.status !== 'Cancelled'));
+        const activeList = res.data.data;
+        apiCache.set(cacheKey, activeList);
+        setActiveStays(activeList);
       }
     } catch (_) {}
   };
 
-  // Load Order History
+  // Load Order History (SWR 0ms render)
   const fetchOrders = async (hostelId = activeHostelId) => {
     if (!hostelId) return;
-    setLoadingOrders(true);
+    const cacheKey = `pos_orders_${hostelId}`;
+    const cached = apiCache.get(cacheKey);
+    if (cached) {
+      setOrders(cached);
+      setLoadingOrders(false);
+    } else {
+      setLoadingOrders(true);
+    }
     try {
       const res = await axios.get(`${API}/api/restaurant/orders?hostel=${hostelId}`);
       if (res.data?.success) {
-        setOrders(res.data.data || []);
+        const list = res.data.data || [];
+        apiCache.set(cacheKey, list);
+        setOrders(list);
       }
     } catch (_) {
     } finally {
@@ -290,7 +327,71 @@ export default function RestaurantPos() {
       fetchActiveStays(activeHostelId);
       fetchOrders(activeHostelId);
     }
-  }, [activeHostelId, activeTab, currentHostelDoc, isFeatureDisabled]);
+  }, [activeHostelId, currentHostelDoc, isFeatureDisabled]);
+
+  // Auto-sync when check-in / checkout occurs elsewhere in the app
+  useEffect(() => {
+    const onInvalidated = (e) => {
+      if (!activeHostelId || isFeatureDisabled) return;
+      const prefix = e?.detail?.prefix || '';
+      if (!prefix || prefix.includes('stays')) {
+        fetchActiveStays(activeHostelId);
+      }
+    };
+    window.addEventListener('hotelDataInvalidated', onInvalidated);
+    return () => window.removeEventListener('hotelDataInvalidated', onInvalidated);
+  }, [activeHostelId, isFeatureDisabled]);
+
+  // Recent named customers for 1-click Counter repeat + instant mobile lookup
+  const recentCounterCustomers = useMemo(() => {
+    const seen = new Set();
+    const list = [];
+    const skipNames = new Set(['walk-in guest', 'dine-in guest', 'in-house guest', '']);
+    for (const o of orders || []) {
+      const name = (o.guestName || '').trim();
+      const lower = name.toLowerCase();
+      if (skipNames.has(lower) || seen.has(lower)) continue;
+      seen.add(lower);
+      list.push({ name, phone: (o.guestPhone || '').trim() });
+      if (list.length >= 4) break;
+    }
+    return list;
+  }, [orders]);
+
+  const handleCustomerPhoneChange = (val) => {
+    setGuestPhone(val);
+    const digits = val.replace(/\D/g, '');
+    const clean10 = digits.length > 10 ? digits.slice(-10) : digits;
+    if (clean10.length !== 10 || guestName.trim()) return;
+
+    // 1. Instant 0ms lookup from recent POS orders or active in-house guests
+    const orderHit = (orders || []).find(
+      (o) => (o.guestPhone || '').replace(/\D/g, '').endsWith(clean10) &&
+        o.guestName && !['Walk-in Guest', 'Dine-In Guest', 'In-House Guest'].includes(o.guestName)
+    );
+    if (orderHit) {
+      setGuestName(orderHit.guestName);
+      return;
+    }
+    const stayHit = (activeStays || []).find(
+      (s) => (s.guest?.mobileNumber || '').replace(/\D/g, '').endsWith(clean10) && s.guest?.fullName
+    );
+    if (stayHit) {
+      setGuestName(stayHit.guest.fullName);
+      return;
+    }
+
+    // 2. Fallback lookup from hotel guest directory
+    const propFilter = activeHostelId ? `&hostel=${encodeURIComponent(activeHostelId)}` : '';
+    axios.get(`${API}/api/guests?mobile=${clean10}${propFilter}`)
+      .then((res) => {
+        const g = res.data?.data?.[0];
+        if (g?.fullName) {
+          setGuestName((prev) => prev.trim() || g.fullName);
+        }
+      })
+      .catch(() => {});
+  };
 
   // Active Running Orders (Open KOTs / Unpaid Table & Room Orders)
   const openRunningOrders = useMemo(() => {
@@ -1858,7 +1959,7 @@ export default function RestaurantPos() {
                         <input
                           type="text"
                           value={guestPhone}
-                          onChange={(e) => setGuestPhone(e.target.value)}
+                          onChange={(e) => handleCustomerPhoneChange(e.target.value)}
                           placeholder={isHindi ? 'मोबाइल (Optional)' : 'Mobile (Optional)'}
                           className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden focus:border-slate-400 font-mono"
                         />
@@ -1899,11 +2000,29 @@ export default function RestaurantPos() {
                         <input
                           type="text"
                           value={guestPhone}
-                          onChange={(e) => setGuestPhone(e.target.value)}
+                          onChange={(e) => handleCustomerPhoneChange(e.target.value)}
                           placeholder={isHindi ? 'मोबाइल (Optional)' : 'Mobile (Optional)'}
                           className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden focus:border-slate-400 font-mono"
                         />
                       </div>
+                      {!guestName.trim() && recentCounterCustomers.length > 0 && (
+                        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                          <span className="text-[9px] font-black text-slate-400 uppercase shrink-0">Recent:</span>
+                          {recentCounterCustomers.map((rc) => (
+                            <button
+                              key={rc.name}
+                              type="button"
+                              onClick={() => {
+                                setGuestName(rc.name);
+                                if (rc.phone) setGuestPhone(rc.phone);
+                              }}
+                              className="px-2 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md text-[10px] font-bold shrink-0 cursor-pointer"
+                            >
+                              {rc.name}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                       <input
                         type="text"
                         value={customTableOrRoom}

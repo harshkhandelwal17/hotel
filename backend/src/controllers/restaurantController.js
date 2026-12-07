@@ -59,14 +59,16 @@ async function resolveHostelId(inputHostel, reqUser) {
 // Helper to verify if Super Admin has enabled Restaurant & Food POS for this hostel
 async function checkHostelRestaurantPermission(targetHostelId, reqUser) {
   if (reqUser?.role === 'superadmin') return true;
-  const h = await Hostel.findById(targetHostelId).select('restaurantPosEnabled');
+  const h = await Hostel.findById(targetHostelId).select('restaurantPosEnabled').lean();
   return !!(h && h.restaurantPosEnabled);
 }
 
-// Shared guard: check ownership + (optional) active subscription + POS module toggle
+// Shared guard: check ownership + (optional) active subscription + POS module toggle in parallel
 async function authorizeRestaurantAccess(targetHostelId, reqUser, requireActive = false) {
-  await assertHostelAccess(reqUser, targetHostelId, requireActive);
-  const allowed = await checkHostelRestaurantPermission(targetHostelId, reqUser);
+  const [, allowed] = await Promise.all([
+    assertHostelAccess(reqUser, targetHostelId, requireActive),
+    checkHostelRestaurantPermission(targetHostelId, reqUser)
+  ]);
   if (!allowed) {
     const err = new Error('Restaurant & POS module is disabled for this property. Only Super Admin can activate it.');
     err.statusCode = 403;
@@ -93,7 +95,9 @@ exports.getMenuItems = async (req, res, next) => {
 
     await authorizeRestaurantAccess(hostelId, req.user, false);
 
-    let items = await MenuItem.find({ hostel: hostelId }).sort({ category: 1, sortOrder: 1, name: 1 });
+    let items = await MenuItem.find({ hostel: hostelId })
+      .sort({ category: 1, sortOrder: 1, name: 1 })
+      .lean();
 
     // Auto-seed initial popular menu items if hostel menu is completely empty
     if (items.length === 0) {
@@ -285,7 +289,8 @@ exports.getOrders = async (req, res, next) => {
       .populate('stay', 'room occupants guest checkInDate')
       .populate('billedBy', 'name role')
       .sort({ createdAt: -1 })
-      .limit(300);
+      .limit(300)
+      .lean();
 
     res.status(200).json({
       success: true,

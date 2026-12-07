@@ -187,11 +187,20 @@ export default function Reservations() {
   }, []);
 
   const fetchReservations = useCallback(async () => {
-    setLoading(true);
+    const cacheKey = `reservations_${globalProperty}`;
+    const cached = apiCache.get(cacheKey);
+    if (cached) {
+      setReservations(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     try {
       const q = globalProperty && globalProperty !== 'all' ? `?hostel=${globalProperty}` : '';
       const res = await axios.get(`${API}/api/reservations${q}`);
-      setReservations(res.data?.data || []);
+      const list = res.data?.data || [];
+      apiCache.set(cacheKey, list);
+      setReservations(list);
     } catch (err) {
       console.error('Failed to load reservations:', err);
     } finally {
