@@ -776,8 +776,9 @@ exports.interpretVoiceWithAI = async (req, res) => {
     const ollamaUrl = (process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/+$/, '');
     const preferredModels = [
       process.env.OLLAMA_MODEL,
-      'qwen2.5:7b',
+      'qwen2.5:1.5b',
       'qwen2.5:3b',
+      'qwen2.5:7b',
       'qwen2.5:latest',
       'llama3.2:3b',
       'llama3.2:latest',
