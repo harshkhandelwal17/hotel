@@ -371,6 +371,7 @@ export function printRestaurantReceipt(order, hostel = null, formatType = '80mm'
 <body>
 <div class="receipt-wrapper">
   <div class="header">
+    ${hostel?.logo ? `<img src="${hostel.logo}" alt="${esc(hotelName)}" style="max-height: 44px; max-width: 120px; object-fit: contain; margin: 0 auto 4px; display: block;" />` : ''}
     <div class="restaurant-name">${esc(hotelName)}</div>
     ${hotelAddress ? `<div class="sub-meta">${esc(hotelAddress)}</div>` : ''}
     ${hotelPhone ? `<div class="sub-meta">Tel: ${esc(hotelPhone)}</div>` : ''}

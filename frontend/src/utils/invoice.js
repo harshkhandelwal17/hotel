@@ -825,6 +825,7 @@ export const generateInvoiceHtml = (stay, payments = [], options = {}) => {
     <!-- HEADER -->
     <div class="header">
       <div>
+        ${inv.hostel?.logo ? `<img src="${inv.hostel.logo}" alt="${esc(inv.hostel.name || 'Logo')}" style="max-height: 54px; max-width: 140px; object-fit: contain; margin-bottom: 6px; display: block;" />` : ''}
         <h1 class="hotel-name">${esc(inv.hostel.name || 'HOTEL PROPERTY')}</h1>
         <div class="hotel-meta">
           ${inv.hostel.address ? `<div>${esc(inv.hostel.address)}</div>` : ''}
@@ -1978,6 +1979,7 @@ export const generateMergedInvoiceHtml = (stays = [], payments = [], options = {
     <!-- HEADER -->
     <div class="header">
       <div>
+        ${inv.hostel?.logo ? `<img src="${inv.hostel.logo}" alt="${esc(inv.hostel.name || 'Logo')}" style="max-height: 54px; max-width: 140px; object-fit: contain; margin-bottom: 6px; display: block;" />` : ''}
         <h1 class="hotel-name">${esc(inv.hostel.name || 'HOTEL PROPERTY')}</h1>
         <div class="hotel-meta">
           ${inv.hostel.address ? `<div>${esc(inv.hostel.address)}</div>` : ''}

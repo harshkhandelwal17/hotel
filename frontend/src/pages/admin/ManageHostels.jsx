@@ -19,7 +19,7 @@ const ManageProperties = () => {
   const initialFormState = {
     name: '', address: '', city: '', pincode: '', contactNumber: '', email: '', upiId: '', upiPayeeName: '',
     gstEnabled: false, gstin: '', taxInclusive: true, gstRate: 12, hsnSacCode: '996311',
-    state: '', invoicePrefix: 'INV', autoApplyGstOnCheckin: true
+    state: '', invoicePrefix: 'INV', autoApplyGstOnCheckin: true, logo: ''
   };
   const [formData, setFormData] = useState(initialFormState);
 
@@ -68,7 +68,8 @@ const ManageProperties = () => {
       hsnSacCode: prop.hsnSacCode || '996311',
       state: prop.state || '',
       invoicePrefix: prop.invoicePrefix || 'INV',
-      autoApplyGstOnCheckin: prop.autoApplyGstOnCheckin !== undefined ? Boolean(prop.autoApplyGstOnCheckin) : true
+      autoApplyGstOnCheckin: prop.autoApplyGstOnCheckin !== undefined ? Boolean(prop.autoApplyGstOnCheckin) : true,
+      logo: prop.logo || ''
     });
     setIsModalOpen(true);
   };
@@ -303,6 +304,60 @@ const ManageProperties = () => {
             <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
               <div className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1 min-h-0">
                 {formError && <div className="p-3 bg-rose-50 text-rose-700 text-xs font-semibold rounded-xl border border-rose-200/60">{formError}</div>}
+
+                {/* Hotel Logo Upload (for Bills & Receipts) */}
+                <div className="flex items-center gap-4 p-3 bg-slate-50 border border-slate-200 rounded-2xl">
+                  {formData.logo ? (
+                    <img src={formData.logo} alt="Hotel Logo" className="w-14 h-14 rounded-xl object-contain bg-white border border-slate-200 p-1 shrink-0" />
+                  ) : (
+                    <div className="w-14 h-14 rounded-xl bg-white border border-dashed border-slate-300 flex items-center justify-center text-[10px] font-bold text-slate-400 shrink-0 text-center leading-tight">
+                      No<br />Logo
+                    </div>
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide mb-1">Hotel Logo (Bills &amp; Receipts)</label>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <label className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg cursor-pointer transition-colors">
+                        {formData.logo ? 'Change Logo' : 'Upload Logo'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const reader = new FileReader();
+                            reader.onload = (ev) => {
+                              const img = new Image();
+                              img.onload = () => {
+                                const maxDim = 240;
+                                const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+                                const canvas = document.createElement('canvas');
+                                canvas.width = Math.round(img.width * scale);
+                                canvas.height = Math.round(img.height * scale);
+                                const ctx = canvas.getContext('2d');
+                                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                                const dataUrl = canvas.toDataURL('image/png');
+                                setFormData((prev) => ({ ...prev, logo: dataUrl }));
+                              };
+                              img.src = ev.target.result;
+                            };
+                            reader.readAsDataURL(file);
+                          }}
+                        />
+                      </label>
+                      {formData.logo && (
+                        <button
+                          type="button"
+                          onClick={() => setFormData((prev) => ({ ...prev, logo: '' }))}
+                          className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold rounded-lg cursor-pointer transition-colors"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
 
                 <div>
                   <label className="block text-xs font-bold text-slate-600 uppercase tracking-wide mb-1.5">Hotel / Property Name <span className="text-rose-500">*</span></label>
