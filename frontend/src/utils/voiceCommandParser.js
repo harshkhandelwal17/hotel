@@ -104,6 +104,12 @@ export function normalizeSpokenText(raw) {
     .replace(/कलेक्शन|कमाई|हिसाब|गल्ला|ड्रॉअर|\bgalla\b|\bcollection\b|\bdrawer\b/gi, 'collection')
     .replace(/पेमेंट|भुगतान|पैसा|पैसे|\bpaisa\b|\bpaise\b|\bpayment\b/gi, 'payment')
     .replace(/डैशबोर्ड|होम/gi, 'dashboard')
+    .replace(/ओपन|ऑपन|खोलो|खोलना|खोल\s*दो|\bopn\b/gi, 'open')
+    .replace(/हिस्ट्री|हिस्टरी|\bhistoy\b|\bhistry\b|\bhistory\b/gi, 'history')
+    .replace(/फीचर्स|फिचर्स|फीचर|\bfetrus\b|\bfeaturs\b|\bfeatures?\b/gi, 'features')
+    .replace(/सॉफ्टवेयर|ऐप|एप्प|\bsftware\b|\bsoftware\b|\bapp\b/gi, 'app')
+    .replace(/तारीख|तारीक|डेट|\btarikh\b|\btareekh\b|\bdate\b/gi, 'date')
+    .replace(/समय|टाइम|वक्त|\bsamay\b|\bwaqt\b|\btime\b/gi, 'time')
     .replace(/रेस्टोरेंट|रेस्तरां|किचन|फूड|खाना|खाने|\brestaurant\b|\bpos\b|\bkot\b|\bkitchen\b|\bfood\b/gi, 'restaurant')
     .replace(/लॉन्ड्री|लांड्री|धोबी|कपड़े|कपडे|\blaundry\b|\bdhobi\b|\blinen\b/gi, 'laundry')
     .replace(/खर्चा|खर्चे|एक्सपेंस|\bkharcha\b|\bkharche\b|\bexpenses?\b/gi, 'expenses')
@@ -394,6 +400,187 @@ function extractTimeRange(norm, original) {
   return { range: 'today', days: 1, months: 0, explicit: false };
 }
 
+function levenshtein(a, b) {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const dp = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+  for (let i = 0; i <= a.length; i++) dp[i][0] = i;
+  for (let j = 0; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+    }
+  }
+  return dp[a.length][b.length];
+}
+
+// Fuzzy-correct common English/Hinglish STT typos (edit distance <= 1 for short words, <= 2 for >=6 char words)
+const CANONICAL_VOCAB = [
+  'checkin', 'checkout', 'extend', 'payment', 'advance', 'vacant', 'occupied', 'overdue',
+  'collection', 'expenses', 'dues', 'arrivals', 'reservations', 'restaurant', 'laundry',
+  'dashboard', 'register', 'history', 'features', 'reports', 'summary', 'maintenance',
+  'reminder', 'compare', 'search', 'audit', 'guest', 'staff', 'rooms', 'open'
+];
+
+function fuzzyCanonicalize(normText) {
+  return String(normText || '')
+    .split(/\s+/)
+    .map((word) => {
+      if (!/^[a-z]{4,}$/i.test(word)) return word;
+      const lw = word.toLowerCase();
+      if (CANONICAL_VOCAB.includes(lw)) return lw;
+      const maxDist = lw.length >= 6 ? 2 : 1;
+      let best = word;
+      let bestDist = maxDist + 1;
+      for (const canon of CANONICAL_VOCAB) {
+        if (Math.abs(canon.length - lw.length) > maxDist) continue;
+        const d = levenshtein(lw, canon);
+        if (d < bestDist) {
+          bestDist = d;
+          best = canon;
+        }
+      }
+      return best;
+    })
+    .join(' ');
+}
+
+function matchHumanSmallTalkAndUtility(originalRaw, norm) {
+  const raw = String(originalRaw || '').trim();
+  const lower = raw.toLowerCase();
+  const lnorm = String(norm || '').toLowerCase();
+
+  // 1. Live Date / Day ("aaj kya date hai", "aaj kaun sa din hai", "today's date")
+  if (
+    (/\bdate\b/i.test(lnorm) && (/\b(?:aaj|today|kya|what|kaun|batao)\b/i.test(lower) || /(?:आज|क्या|कौन|बताओ)/.test(raw))) ||
+    /\b(?:aaj\s*kaun\s*sa\s*din|what\s*day\s*is\s*it|today'?s?\s*day)\b/i.test(lower) ||
+    /(?:आज\s*कौन\s*सा\s*दिन|आज\s*क्या\s*दिन)/.test(raw)
+  ) {
+    const now = new Date();
+    const enDate = now.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    const hiDate = now.toLocaleDateString('hi-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    return {
+      intent: 'HUMAN_TALK',
+      entities: {
+        text: `📅 Aaj ${enDate} hai.`,
+        hi: `आज ${hiDate} है।`,
+        en: `Today is ${enDate}.`
+      }
+    };
+  }
+
+  // 2. Live Time ("abhi kya time hua hai", "kitne baje hain", "what time is it")
+  if (
+    (/\btime\b/i.test(lnorm) && (/\b(?:abhi|now|kya|what|hua|batao|kitna)\b/i.test(lower) || /(?:अभी|क्या|हुआ|बताओ|कितना)/.test(raw))) ||
+    /\b(?:kitne\s*baje|kya\s*baje)\b/i.test(lower) ||
+    /(?:कितने\s*बजे|क्या\s*बजे)/.test(raw)
+  ) {
+    const now = new Date();
+    const tStr = now.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true });
+    return {
+      intent: 'HUMAN_TALK',
+      entities: {
+        text: `⏰ Abhi ${tStr} baje hain.`,
+        hi: `अभी ${tStr} बजे हैं।`,
+        en: `The current time is ${tStr}.`
+      }
+    };
+  }
+
+  // 3. Quick Reception Calculator ("1800 * 3", "1800 into 3", "2500 minus 500", "1500 ka 12 percent")
+  const pctMatch = lnorm.match(/\b(\d+(?:\.\d+)?)\s*(?:ka|of)\s*(\d+(?:\.\d+)?)\s*(?:%|percent|प्रतिशत)\b/i);
+  if (pctMatch) {
+    const base = Number(pctMatch[1]);
+    const pct = Number(pctMatch[2]);
+    const part = Math.round((base * pct) / 100);
+    const total = base + part;
+    return {
+      intent: 'HUMAN_TALK',
+      entities: {
+        text: `🧮 ₹${base.toLocaleString('en-IN')} ka ${pct}% = ₹${part.toLocaleString('en-IN')} (Total with ${pct}% = ₹${total.toLocaleString('en-IN')}).`,
+        hi: `${base} का ${pct} प्रतिशत ${part} होता है, और जोड़ने पर कुल ${total} रुपये बनते हैं।`,
+        en: `${pct} percent of ${base} is ${part}, making a total of ${total}.`
+      }
+    };
+  }
+  const calcMatch = lnorm.match(/\b(\d+(?:\.\d+)?)\s*(\+|\-|x|\*|\/|plus|minus|into|guna|गुणा|जोड़|घटा|divide|divided\s*by)\s*(\d+(?:\.\d+)?)\b/i);
+  if (calcMatch) {
+    const a = Number(calcMatch[1]);
+    const op = calcMatch[2].toLowerCase();
+    const b = Number(calcMatch[3]);
+    let res = 0;
+    let sym = '+';
+    if (op === '+' || op === 'plus' || op === 'जोड़') { res = a + b; sym = '+'; }
+    else if (op === '-' || op === 'minus' || op === 'घटा') { res = a - b; sym = '-'; }
+    else if (op === '*' || op === 'x' || op === 'into' || op === 'guna' || op === 'गुणा') { res = a * b; sym = '×'; }
+    else if ((op === '/' || op.startsWith('divide')) && b !== 0) { res = Math.round((a / b) * 100) / 100; sym = '÷'; }
+    return {
+      intent: 'HUMAN_TALK',
+      entities: {
+        text: `🧮 ${a} ${sym} ${b} = ${res.toLocaleString('en-IN')}`,
+        hi: `${a} और ${b} का हिसाब ${res} होता है।`,
+        en: `${a} ${sym} ${b} equals ${res}.`
+      }
+    };
+  }
+
+  // 4. Greetings & Natural Human Small Talk
+  if (/^(?:hello|hi|hey|namaste|namaskar|good\s*(?:morning|afternoon|evening)|हेलो|हैलो|नमस्ते|नमस्कार|हाय|सुप्रभात)(?:\s+(?:nx|bhai|bro|sir|agent|ji))?[!.?]*$/i.test(raw)) {
+    return {
+      intent: 'HUMAN_TALK',
+      entities: {
+        text: '🙏 Namaste! Main NX Smart Hotel Assistant hoon — bataiye kya madad karoon? (Check-In, Check-Out, Collection, Rooms, ya koi bhi sawaal!)',
+        hi: 'नमस्ते! मैं एनएक्स स्मार्ट होटल असिस्टेंट हूँ। बताइए क्या मदद करूँ?',
+        en: 'Hello! I am your NX Smart Hotel Assistant. How can I help you today?'
+      }
+    };
+  }
+  if (/\b(?:kaise\s*ho|kya\s*haal|how\s*are\s*you|sab\s*theek)\b/i.test(lower) || /(?:कैसे\s*हो|क्या\s*हाल|सब\s*ठीक)/.test(raw)) {
+    return {
+      intent: 'HUMAN_TALK',
+      entities: {
+        text: '😊 Main ekdam badhiya hoon! Aap bataiye, hotel me aaj kaun sa kaam karwana hai?',
+        hi: 'मैं एकदम बढ़िया हूँ! बताइए होटल का कौन सा काम करना है?',
+        en: 'I am doing great! Tell me what hotel task you would like me to handle.'
+      }
+    };
+  }
+  if (/\b(?:tum\s*kaun\s*ho|aap\s*kaun\s*ho|who\s*are\s*you|tumhara\s*naam|your\s*name)\b/i.test(lower) || /(?:तुम\s*कौन\s*हो|आप\s*कौन\s*हो|तुम्हारा\s*नाम)/.test(raw)) {
+    return {
+      intent: 'HUMAN_TALK',
+      entities: {
+        text: '🤖 Main NX AI Voice Operating System hoon — aapke hotel ka smart assistant! Main voice se Check-In, Check-Out, Payments, Expenses, Reports, Search, aur Reminders sab chala sakta hoon.',
+        hi: 'मैं एनएक्स एआई वॉइस ऑपरेटिंग सिस्टम हूँ, आपके होटल का स्मार्ट असिस्टेंट।',
+        en: 'I am the NX AI Voice Operating System, your smart hotel operations assistant.'
+      }
+    };
+  }
+  if (/^(?:thanks|thank\s*you|shukriya|dhanyavaad|dhanyawad|nice|great|awesome|mast|badhiya|good\s*job|धन्यवाद|शुक्रिया|बढ़िया|मस्त)[!.?]*$/i.test(raw)) {
+    return {
+      intent: 'HUMAN_TALK',
+      entities: {
+        text: '😊 Welcome! Koi aur kaam ho to bas bol dijiye, main sun raha hoon.',
+        hi: 'आपका स्वागत है! कोई और काम हो तो बताइए, मैं सुन रहा हूँ।',
+        en: 'You are welcome! Just say the word whenever you need anything else.'
+      }
+    };
+  }
+  if (/^(?:bye|goodbye|ok\s*bye|good\s*night|alvida|बाय|शुभ\s*रात्रि)[!.?]*$/i.test(raw)) {
+    return {
+      intent: 'HUMAN_TALK',
+      entities: {
+        text: '👋 Bye! Jab zaroorat ho bas "Hello NX" bol dena!',
+        hi: 'बाय! जब ज़रूरत हो बस हेलो एनएक्स बोल देना।',
+        en: 'Goodbye! Just say Hello NX whenever you need me.'
+      }
+    };
+  }
+
+  return null;
+}
+
 function matchHospitalityKnowledge(originalRaw) {
   const lower = String(originalRaw || '').toLowerCase();
   const isQuestion = /\b(?:kya|what|kaise|how|kitna|kitni|lagta|explain|matlab|help|madad|batao|features|guide)\b/i.test(lower)
@@ -419,12 +606,29 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     agentMemory = null
   } = context;
   const original = String(rawTranscript || '').trim();
-  const norm = normalizeSpokenText(original);
+  const norm = fuzzyCanonicalize(normalizeSpokenText(original));
   const lower = norm.toLowerCase();
 
   // 0A. Explicit Reset / Start Fresh
   if (/^(?:reset|start\s*over|naya\s*shuru|naye\s*se|fresh\s*start|clear\s*form|नया\s*शुरू|रीसेट)/i.test(original.trim())) {
     return { intent: 'RESET_FLOW', raw: original, norm, entities: {} };
+  }
+
+  // 0A2. Natural Human Talk, Live Date/Time & Instant Calculator (Always works naturally!)
+  if (!hasPendingAction) {
+    const humanHit = matchHumanSmallTalkAndUtility(original, norm);
+    if (humanHit) {
+      return { ...humanHit, raw: original, norm };
+    }
+  }
+
+  // 0A3. App Features / Capabilities Discovery ("kitne features hain is app me", "kya kya kar sakte ho")
+  if (
+    (/\bfeatures\b/i.test(lower) && (/\b(?:app|kitne|kitna|kya|all|sabhi|list|batao|hain|hai|what|how\s*many)\b/i.test(`${lower} ${original}`) || /(?:कितने|क्या|सभी|बताओ)/.test(original))) ||
+    /\b(?:kya\s*kya\s*kar\s*sakte|what\s*can\s*you\s*do|all\s*modules|kitne\s*module)\b/i.test(original) ||
+    /(?:क्या\s*क्या\s*कर\s*सकते|कितने\s*मॉड्यूल|इस\s*ऐप\s*में\s*क्या)/.test(original)
+  ) {
+    return { intent: 'QUERY_CAPABILITIES', raw: original, norm, entities: {} };
   }
 
   // Extract ALL entities upfront so out-of-order speech & live corrections work everywhere
@@ -832,8 +1036,8 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   // 3. INTENT: COLLECT PAYMENT (on existing room — works even if room OR amount is missing, but NEVER hijack "kitna paisa baaki hai?" dues query!)
   if (
     (/\bpayment\b|\badvance\b|\bjama\b|\bcollect\b|\breceive\b/i.test(lower)) &&
-    !/\bcheckin\b|\bdues\b/i.test(lower) &&
-    !/\b(?:kitna|kitni|kiska|batao)\b/i.test(original) &&
+    !/\bcheckin\b|\bdues\b|\bhistory\b|\bopen\b/i.test(lower) &&
+    !/\b(?:kitna|kitni|kiska|batao|dikhao|kholo|show|page|list)\b/i.test(original) &&
     agentMemory?.lastIntent !== 'CHECK_IN' &&
     agentMemory?.lastIntent !== 'CHECK_OUT' &&
     agentMemory?.lastIntent !== 'EXTEND_STAY'
@@ -952,7 +1156,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   if (/\bota\b/i.test(lower) && !/\b(?:kholo|open|jao)\b/i.test(original) && !/\b(?:kya\s*hota|what\s*is|kaise)\b/i.test(original)) {
     return { intent: 'QUERY_OTA', raw: original, norm, entities: {} };
   }
-  if (!/\b(?:directory|page|tab)\b/i.test(original) && ((/\b(?:guest\s*record|guest\s*history|customer\s*detail|purana\s*guest|pehle\s*aaya)\b/i.test(original) || /(?:गेस्ट\s*(?:रिकॉर्ड|हिस्ट्री)|पुराना\s*गेस्ट|पहले\s*आया)/.test(original)) || (/\bguest\b/i.test(original) && (guestName || mobileNumber) && !/\bcheckin\b/i.test(lower)))) {
+  if (!/\b(?:directory|page|tab|kholo|open)\b/i.test(`${lower} ${original}`) && ((/\b(?:guest\s*record|guest\s*history|customer\s*detail|purana\s*guest|pehle\s*aaya)\b/i.test(original) || /(?:गेस्ट\s*(?:रिकॉर्ड|हिस्ट्री)|पुराना\s*गेस्ट|पहले\s*आया)/.test(original)) || (/\bguest\b/i.test(original) && (guestName || mobileNumber) && !/\bcheckin\b/i.test(lower)))) {
     return { intent: 'QUERY_GUEST', raw: original, norm, entities: { guestName, mobileNumber } };
   }
   if (/\bcollection\b|\bdrawer\b|\bkamai\b|\bhisab\b/i.test(lower) && !roomNumber) {
@@ -968,8 +1172,15 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     return { intent: 'QUERY_ROOM', raw: original, norm, entities: { roomNumber } };
   }
 
-  // 6. INTENT: NAVIGATION ACROSS ALL 15 SOFTWARE TABS
-  if (/\b(?:kholo|open|dikhao|show|go\s*to|jao|le\s*chalo)\b/i.test(original) || /(?:खोलो|दिखाओ|जाओ|ले\s*चलो)/.test(original)) {
+  // 6. INTENT: NAVIGATION ACROSS ALL 15 SOFTWARE TABS (including "history open karo"!)
+  if (/\b(?:kholo|open|dikhao|show|go\s*to|jao|le\s*chalo)\b/i.test(`${lower} ${original}`) || /(?:खोलो|दिखाओ|जाओ|ले\s*चलो)/.test(original)) {
+    if (/\bhistory\b/i.test(lower)) {
+      if (/\bpayment\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/payments', label: 'Payment History' } };
+      if (/\bguests?\b|गेस्ट/i.test(original)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/guests', label: 'Guest History' } };
+      if (/\breservations\b|\bbooking\b/i.test(`${lower} ${original}`)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/reservations', label: 'Booking History' } };
+      if (/\bcheckout\b|\bstay\b/i.test(`${lower} ${original}`)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/checkouts', label: 'Stay & Checkout History' } };
+      return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/register', label: 'Daily Register & History' } };
+    }
     if (/\bdashboard\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/dashboard', label: 'Dashboard' } };
     if (/\bcheckin\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/checkin', label: 'Check-In' } };
     if (/\breservations\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/reservations', label: 'Reservations' } };

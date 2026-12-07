@@ -140,9 +140,15 @@ function playWakeChime() {
  * Natural Voice Output: speaks proper Devanagari Hindi for hi-IN (so TTS sounds natural & crystal clear!)
  * and crisp Indian English for en-IN.
  */
+let _globalAfterSpeakHook = null;
+
 function speakReply(hiText, enText, lang = 'hi-IN', enabled = true, onDone = null) {
+  const runDone = () => {
+    if (onDone) onDone();
+    else if (_globalAfterSpeakHook) _globalAfterSpeakHook();
+  };
   if (!enabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
-    if (onDone) setTimeout(onDone, 250);
+    setTimeout(runDone, 250);
     return;
   }
   try {
@@ -169,7 +175,7 @@ function speakReply(hiText, enText, lang = 'hi-IN', enabled = true, onDone = nul
     const finish = () => {
       if (fired) return;
       fired = true;
-      if (onDone) onDone();
+      runDone();
     };
     utter.onend = finish;
     utter.onerror = finish;
@@ -215,15 +221,45 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
   const wakeRecognitionRef = useRef(null);
   const wakeRestartTimerRef = useRef(null);
   const wakeDeniedRef = useRef(false);
+  const manualMicPausedRef = useRef(false);
+  const processingRef = useRef(false);
+  processingRef.current = processing;
+  const openMicRestartTimerRef = useRef(null);
   const isOpenRef = useRef(false);
   isOpenRef.current = isOpen;
   const lastInputWasVoiceRef = useRef(false);
 
-  const maybeAutoListen = () => {
-    if (isOpenRef.current && autoListenRef.current && lastInputWasVoiceRef.current) {
-      startListeningRef.current?.();
+  const maybeAutoListen = useCallback(() => {
+    if (isOpenRef.current && autoListenRef.current && !manualMicPausedRef.current) {
+      if (openMicRestartTimerRef.current) clearTimeout(openMicRestartTimerRef.current);
+      openMicRestartTimerRef.current = setTimeout(() => {
+        if (isOpenRef.current && autoListenRef.current && !manualMicPausedRef.current && !isListeningRef.current) {
+          startListeningRef.current?.();
+        }
+      }, 260);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    _globalAfterSpeakHook = maybeAutoListen;
+    return () => {
+      if (_globalAfterSpeakHook === maybeAutoListen) _globalAfterSpeakHook = null;
+    };
+  }, [maybeAutoListen]);
+
+  // Unified speak helper: speaks reply AND automatically keeps listening while panel is open!
+  const speakAndListen = useCallback(
+    (hiText, enText, keepListening = true) => {
+      speakReply(
+        hiText,
+        enText,
+        voiceLang,
+        voiceSpeakEnabled,
+        keepListening ? () => { maybeAutoListen(); } : null
+      );
+    },
+    [maybeAutoListen, voiceLang, voiceSpeakEnabled]
+  );
 
   const [messages, setMessages] = useState([
     {
@@ -598,11 +634,12 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
 
       try {
         // 0. Global hands-free STOP command
-        if (/^(?:ruko|stop|band\s*karo|chup|quiet|रुको|बंद\s*करो)$/i.test(clean)) {
+        if (/^(?:ruko|stop|band\s*karo|mic\s*band|chup|quiet|रुको|बंद\s*करो)$/i.test(clean)) {
+          manualMicPausedRef.current = true;
           clearActiveFlow();
-          const msg = 'Theek hai, hands-free mic band kar diya hai.';
+          const msg = 'Theek hai, mic pause kar diya hai. Dubara bolne ke liye Mic dabaye ya "Hello NX" bolein.';
           pushMsg('agent', msg);
-          speakReply('ठीक है, माइक बंद कर दिया है।', 'Okay, microphone stopped.', voiceLang, voiceSpeakEnabled);
+          speakReply('ठीक है, माइक बंद कर दिया है।', 'Okay, microphone paused.', voiceLang, voiceSpeakEnabled);
           return;
         }
 
@@ -614,6 +651,39 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           learnedBrain: overrideBrain || voiceBrain,
           agentMemory: agentMemoryRef.current
         });
+
+        // 0A2. Natural Human Talk, Date/Time & Instant Calculator
+        if (parsed.intent === 'HUMAN_TALK') {
+          const { text, hi, en } = parsed.entities || {};
+          pushMsg('agent', text || hi || en);
+          const isBye = /\b(?:bye|goodbye|alvida|good\s*night)\b|बाय|शुभ\s*रात्रि/i.test(clean);
+          if (isBye) manualMicPausedRef.current = true;
+          speakAndListen(hi, en, !isBye);
+          return;
+        }
+
+        // 0A3. Live App Features & Capabilities Discovery ("kitne features hain is app me")
+        if (parsed.intent === 'QUERY_CAPABILITIES') {
+          let caps = [];
+          try {
+            const cRes = await axios.get(`${API}/api/voice-agent/capabilities`);
+            caps = cRes.data?.data || [];
+          } catch (_) {}
+          const modules = [...new Set(caps.map((c) => c.module))];
+          const msg =
+            `✨ NX AI Voice OS me kul ${caps.length || 21} smart features hain (${modules.length || 10} modules me):\n` +
+            `• Front Desk: Walk-in & Backdated Check-In, Check-Out, Stay Extend, Reservations\n` +
+            `• Finance & BI: Payments, Expenses, Pending Dues, 1-Month/Custom Earning Analytics, Month Comparison\n` +
+            `• Operations: Rooms, Maintenance, Housekeeping, Restaurant POS, Laundry, OTA Sync\n` +
+            `• Smart Tools: Universal Search, WhatsApp Reminders, Guest Directory, Audit Logs, Date/Time & Calculator!`;
+          pushMsg('agent', msg);
+          speakAndListen(
+            `इस ऐप में कुल ${caps.length || 21} स्मार्ट फीचर्स हैं: वॉइस चेक इन और बैकडेटेड एंट्री, चेक आउट, स्टे एक्सटेंड, रिजर्वेशन, पेमेंट और खर्चा एंट्री, मंथली कमाई रिपोर्ट, रूम मेंटेनेंस, रेस्टोरेंट पीओएस, लॉन्ड्री, व्हाट्सएप रिमाइंडर और यूनिवर्सल सर्च।`,
+            `This app has ${caps.length || 21} smart voice capabilities across front desk, finance, reports, restaurant POS, laundry, room maintenance, WhatsApp reminders, and universal search.`,
+            true
+          );
+          return;
+        }
 
         // 0B. RESET_FLOW command
         if (parsed.intent === 'RESET_FLOW') {
@@ -1378,41 +1448,6 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           return;
         }
 
-        if (parsed.intent === 'QUERY_ANALYTICS') {
-          const { range = 'last_30_days', days = 0, months = 0, focus = 'earning' } = parsed.entities || {};
-          const params = new URLSearchParams({ range });
-          if (days) params.set('days', String(days));
-          if (months) params.set('months', String(months));
-          if (globalProperty && globalProperty !== 'all') params.set('hostel', globalProperty);
-          const aRes = await axios.get(`${API}/api/voice-agent/analytics?${params.toString()}`);
-          const d = aRes.data?.data || {};
-          const periodEn = d.labelEn || 'Selected Period';
-          const periodHi = d.labelHi || 'इस अवधि';
-          let msg = '';
-          let hiSpoken = '';
-          let enSpoken = '';
-          if (focus === 'expenses') {
-            msg = `🧾 ${periodEn} ka Kharcha: ₹${(d.totalExpenses || 0).toLocaleString('en-IN')} (${d.expenseCount || 0} entries) • Total Collection: ₹${(d.totalCollected || 0).toLocaleString('en-IN')} • Net Profit: ₹${(d.netProfit || 0).toLocaleString('en-IN')}.`;
-            hiSpoken = `${periodHi} में कुल खर्चा ${d.totalExpenses || 0} रुपये हुआ है। कुल कमाई ${d.totalCollected || 0} रुपये और नेट प्रॉफिट ${d.netProfit || 0} रुपये है।`;
-            enSpoken = `${periodEn} expenses are ${d.totalExpenses || 0} rupees. Total collection is ${d.totalCollected || 0} and net profit is ${d.netProfit || 0} rupees.`;
-          } else if (focus === 'restaurant') {
-            msg = `🍽️ ${periodEn} Restaurant Sales: ₹${(d.foodSales || 0).toLocaleString('en-IN')} (${d.foodOrdersCount || 0} orders) • Overall Hotel Collection: ₹${(d.totalCollected || 0).toLocaleString('en-IN')}.`;
-            hiSpoken = `${periodHi} में रेस्टोरेंट से ${d.foodSales || 0} रुपये की सेल हुई है, कुल ${d.foodOrdersCount || 0} ऑर्डर आए।`;
-            enSpoken = `${periodEn} restaurant sales are ${d.foodSales || 0} rupees from ${d.foodOrdersCount || 0} orders.`;
-          } else {
-            msg =
-              `📊 ${periodEn} Earning Report:\n` +
-              `• Total Collection: ₹${(d.totalCollected || 0).toLocaleString('en-IN')} (Cash ₹${(d.cashCollected || 0).toLocaleString('en-IN')}, UPI ₹${(d.upiCollected || 0).toLocaleString('en-IN')}, Card ₹${(d.cardCollected || 0).toLocaleString('en-IN')})\n` +
-              `• Expenses: ₹${(d.totalExpenses || 0).toLocaleString('en-IN')} • Net Earning (Profit): ₹${(d.netProfit || 0).toLocaleString('en-IN')}\n` +
-              `• Check-Ins: ${d.checkInsCount || 0} • Restaurant POS: ₹${(d.foodSales || 0).toLocaleString('en-IN')}`;
-            hiSpoken = `${periodHi} में आपकी कुल कमाई ${d.totalCollected || 0} रुपये हुई है। खर्चा ${d.totalExpenses || 0} रुपये घटाकर नेट प्रॉफिट ${d.netProfit || 0} रुपये है। कुल ${d.checkInsCount || 0} चेक इन हुए।`;
-            enSpoken = `In ${periodEn}, your total collection is ${d.totalCollected || 0} rupees, expenses ${d.totalExpenses || 0} rupees, and net profit is ${d.netProfit || 0} rupees across ${d.checkInsCount || 0} check-ins.`;
-          }
-          pushMsg('agent', msg, { quickLink: { label: 'Reports Dekho →', to: '/admin/reports' } });
-          speakReply(hiSpoken, enSpoken, voiceLang, voiceSpeakEnabled);
-          return;
-        }
-
         if (parsed.intent === 'QUERY_SUMMARY') {
           const snap = await fetchSnapshot();
           const rm = snap.rooms || {};
@@ -1776,7 +1811,12 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
     setWakeStandbyActive(false);
   }, []);
 
-  const stopListening = useCallback(() => {
+  const stopListening = useCallback((isManual = true) => {
+    if (isManual) manualMicPausedRef.current = true;
+    if (openMicRestartTimerRef.current) {
+      clearTimeout(openMicRestartTimerRef.current);
+      openMicRestartTimerRef.current = null;
+    }
     try {
       recognitionRef.current?.stop();
     } catch (_) {}
@@ -1789,6 +1829,11 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
       setIsOpen(true);
       toast({ message: 'Voice mic Chrome/Edge me chalta hai — aap niche type karke bhi command de sakte hain!', type: 'info' });
       return;
+    }
+    manualMicPausedRef.current = false;
+    if (openMicRestartTimerRef.current) {
+      clearTimeout(openMicRestartTimerRef.current);
+      openMicRestartTimerRef.current = null;
     }
     // Pause background "Hello NX" wake listener so both recognizers never fight over the mic
     stopWakeListener();
@@ -1826,6 +1871,7 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
       setIsListening(false);
       setInterimText('');
       if (event.error === 'not-allowed') {
+        manualMicPausedRef.current = true;
         toast({ message: 'Microphone permission allow karein browser address bar me.', type: 'error' });
       }
     };
@@ -1835,6 +1881,13 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
       const spoken = finalTranscript.trim();
       if (spoken) {
         handleCommand(spoken, true);
+      } else if (isOpenRef.current && autoListenRef.current && !manualMicPausedRef.current && !processingRef.current) {
+        // Keep mic alive continuously while Voice Panel is open (no more repeated manual clicks!)
+        openMicRestartTimerRef.current = setTimeout(() => {
+          if (isOpenRef.current && autoListenRef.current && !manualMicPausedRef.current && !processingRef.current && !isListeningRef.current) {
+            startListeningRef.current?.();
+          }
+        }, 420);
       }
     };
 
@@ -1845,6 +1898,22 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
       setIsListening(false);
     }
   }, [handleCommand, speechSupported, stopWakeListener, toast, voiceLang]);
+
+  // Auto-start listening when the Voice Panel opens (if Auto ON), and clean up timer when closed
+  useEffect(() => {
+    if (isOpen && autoListen && speechSupported && !isListening && !manualMicPausedRef.current) {
+      const t = setTimeout(() => {
+        if (isOpenRef.current && autoListenRef.current && !manualMicPausedRef.current && !isListeningRef.current) {
+          startListeningRef.current?.();
+        }
+      }, 280);
+      return () => clearTimeout(t);
+    }
+    if (!isOpen && openMicRestartTimerRef.current) {
+      clearTimeout(openMicRestartTimerRef.current);
+      openMicRestartTimerRef.current = null;
+    }
+  }, [isOpen, autoListen, speechSupported]);
 
   startListeningRef.current = startListening;
 
@@ -1986,7 +2055,15 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
       {/* Floating Voice Agent Trigger Pill */}
       <button
         type="button"
-        onClick={() => (isOpen ? (isListening ? stopListening() : startListening()) : setIsOpen(true))}
+        onClick={() => {
+          if (isOpen) {
+            if (isListening) stopListening(true);
+            else startListening();
+          } else {
+            manualMicPausedRef.current = false;
+            setIsOpen(true);
+          }
+        }}
         className={`fixed bottom-20 lg:bottom-6 right-4 lg:right-6 z-40 flex items-center gap-2 px-3.5 py-2.5 rounded-full shadow-2xl border transition-all active:scale-95 cursor-pointer ${
           isListening
             ? 'bg-rose-600 text-white border-rose-400 animate-pulse ring-4 ring-rose-500/30'
