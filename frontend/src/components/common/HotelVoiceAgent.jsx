@@ -677,8 +677,14 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           );
           if (aiRes.data?.success && aiRes.data?.data?.intent) {
             const d = aiRes.data.data;
-            const modelTag = String(aiRes.data.provider || '').replace(/^ollama:/i, '');
-            setAiProviderBadge(modelTag ? `🦙 ${modelTag}` : 'Open-Source LLM');
+            const prov = String(aiRes.data.provider || '');
+            setAiProviderBadge(
+              prov.startsWith('ollama:')
+                ? `🦙 ${prov.replace(/^ollama:/i, '')}`
+                : prov.startsWith('gemini:')
+                  ? '✨ Gemini AI'
+                  : 'Open-Source AI'
+            );
             if (d.intent === 'HUMAN_TALK') {
               parsed = {
                 intent: 'HUMAN_TALK',

@@ -787,30 +787,26 @@ exports.interpretVoiceWithAI = async (req, res) => {
     const nowMs = Date.now();
     if (nowMs - _ollamaProbeCache.checkedAt < 30000) {
       chosenModel = _ollamaProbeCache.model;
-      if (!chosenModel) {
-        return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Ollama offline (cached)' });
-      }
     } else {
       try {
         const tagsRes = await fetch(`${ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(700) });
-        if (!tagsRes.ok) {
-          _ollamaProbeCache = { checkedAt: nowMs, model: '' };
-          return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Ollama not running' });
+        if (tagsRes.ok) {
+          const tagsJson = await tagsRes.json();
+          const installed = (tagsJson.models || []).map((m) => m.name);
+          chosenModel =
+            installed.length > 0
+              ? preferredModels.find((p) => installed.some((inst) => inst === p || inst.startsWith(p.split(':')[0]))) || installed[0]
+              : '';
         }
-        const tagsJson = await tagsRes.json();
-        const installed = (tagsJson.models || []).map((m) => m.name);
-        chosenModel =
-          installed.length > 0
-            ? preferredModels.find((p) => installed.some((inst) => inst === p || inst.startsWith(p.split(':')[0]))) || installed[0]
-            : '';
         _ollamaProbeCache = { checkedAt: nowMs, model: chosenModel };
-        if (!chosenModel) {
-          return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'No Ollama model installed' });
-        }
       } catch (_) {
         _ollamaProbeCache = { checkedAt: nowMs, model: '' };
-        return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Ollama offline — using local NLP' });
       }
+    }
+
+    const geminiKey = process.env.GEMINI_API_KEY;
+    if (!chosenModel && !geminiKey) {
+      return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Ollama offline & no Gemini key' });
     }
 
     const nowIst = new Date().toLocaleString('en-IN', {
@@ -865,32 +861,72 @@ OUTPUT STRICT JSON ONLY:
       return JSON.parse(cleaned);
     };
 
-    const oRes = await fetch(`${ollamaUrl}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: chosenModel,
-        stream: false,
-        format: 'json',
-        options: { temperature: 0.2, num_predict: 380 },
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userContextMsg }
-        ]
-      }),
-      signal: AbortSignal.timeout(8000)
-    });
+    let aiResult = null;
+    let provider = '';
 
-    if (!oRes.ok) {
-      return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Ollama error' });
+    // 1. PRIMARY: Self-Hosted Open-Source Ollama (if running)
+    if (chosenModel) {
+      try {
+        const oRes = await fetch(`${ollamaUrl}/api/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: chosenModel,
+            stream: false,
+            format: 'json',
+            options: { temperature: 0.2, num_predict: 380 },
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userContextMsg }
+            ]
+          }),
+          signal: AbortSignal.timeout(8000)
+        });
+        if (oRes.ok) {
+          const oJson = await oRes.json();
+          const content = oJson.message?.content;
+          if (content) {
+            aiResult = parseSafeJson(content);
+            provider = `ollama:${chosenModel}`;
+          }
+        }
+      } catch (_) {}
     }
 
-    const oJson = await oRes.json();
-    const content = oJson.message?.content;
-    const aiResult = content ? parseSafeJson(content) : null;
+    // 2. TEMPORARY TEST FALLBACK: Google Gemini Flash (while Ollama is being set up)
+    if (!aiResult && geminiKey) {
+      const geminiModels = ['gemini-flash-lite-latest', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+      for (const model of geminiModels) {
+        try {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
+          const gemRes = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: `${systemPrompt}\n\nINPUT CONTEXT:\n${userContextMsg}` }] }],
+              generationConfig: {
+                temperature: 0.2,
+                maxOutputTokens: 420,
+                responseMimeType: 'application/json'
+              }
+            }),
+            signal: AbortSignal.timeout(5500)
+          });
+          if (gemRes.ok) {
+            const gemJson = await gemRes.json();
+            const content = gemJson.candidates?.[0]?.content?.parts?.[0]?.text;
+            if (content) {
+              aiResult = parseSafeJson(content);
+              provider = `gemini:${model}`;
+              break;
+            }
+          }
+        } catch (_) {}
+      }
+    }
 
     if (!aiResult || !aiResult.intent) {
-      return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Invalid JSON from Ollama' });
+      return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'LLM unavailable' });
     }
 
     const ent = aiResult.entities || {};
@@ -912,7 +948,7 @@ OUTPUT STRICT JSON ONLY:
 
     return res.status(200).json({
       success: true,
-      provider: `ollama:${chosenModel}`,
+      provider,
       data: {
         intent: aiResult.intent,
         isCorrection: Boolean(aiResult.isCorrection),
