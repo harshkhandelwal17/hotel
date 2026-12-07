@@ -1340,10 +1340,15 @@ exports.deleteStay = async (req, res, next) => {
     // 2. Delete all payments associated with this stay
     await Payment.deleteMany({ stay: stay._id }).catch(() => {});
 
-    // 3. Delete laundry orders if any
+    // 3. Delete laundry orders & unlink/cancel room-folio restaurant orders if any
     try {
       const LaundryOrder = require('../models/LaundryOrder');
       await LaundryOrder.deleteMany({ stay: stay._id }).catch(() => {});
+      const RestaurantOrder = require('../models/RestaurantOrder');
+      await RestaurantOrder.updateMany(
+        { stay: stay._id, paymentStatus: 'Charged to Room' },
+        { $set: { paymentStatus: 'Cancelled', stay: null, notes: 'Auto-cancelled: linked stay deleted' } }
+      ).catch(() => {});
     } catch (_) {}
 
     // 4. Delete notifications tied to this stay
