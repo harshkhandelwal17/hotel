@@ -23,10 +23,11 @@ import { useToast } from '../ui/Toast';
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
 
 const QUICK_PROMPTS = [
+  'Aaj ka poora summary batao',
   'Kitne room khali hain?',
-  'Aaj ka collection kitna hua?',
-  'Pending dues batao',
-  'Aaj ke arrivals kaun hain?'
+  'Aaj ka kharcha aur collection?',
+  'Restaurant sale & laundry status',
+  'Pending dues batao'
 ];
 
 const TEACH_INTENTS = [
@@ -34,10 +35,16 @@ const TEACH_INTENTS = [
   { intent: 'CHECK_OUT', label: 'Check-Out' },
   { intent: 'EXTEND_STAY', label: 'Extend' },
   { intent: 'COLLECT_PAYMENT', label: 'Payment' },
+  { intent: 'QUERY_SUMMARY', label: 'Full Summary' },
   { intent: 'QUERY_VACANT', label: 'Vacant Rooms' },
+  { intent: 'QUERY_OCCUPIED', label: 'Occupancy' },
+  { intent: 'QUERY_OVERDUE', label: 'Overdue' },
   { intent: 'QUERY_COLLECTION', label: 'Collection' },
+  { intent: 'QUERY_EXPENSES', label: 'Expenses' },
   { intent: 'QUERY_DUES', label: 'Pending Dues' },
   { intent: 'QUERY_ARRIVALS', label: 'Arrivals' },
+  { intent: 'QUERY_RESTAURANT', label: 'Restaurant' },
+  { intent: 'QUERY_LAUNDRY', label: 'Laundry' },
   { intent: 'NAV_RESERVATIONS', label: 'Reservations' },
   { intent: 'NAV_POS', label: 'Restaurant POS' },
   { intent: 'NAV_ROOMS', label: 'Rooms' },
@@ -284,6 +291,20 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
         }
       })
       .catch(() => {});
+
+    // Daily background auto-training from hotel's own live room types & restaurant menu items
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const trainKey = `hotel_voice_autotrain_${globalProperty}`;
+    try {
+      if (localStorage.getItem(trainKey) !== todayKey) {
+        localStorage.setItem(trainKey, todayKey);
+        axios
+          .post(`${API}/api/voice-agent/auto-train`, {
+            hostel: globalProperty && globalProperty !== 'all' ? globalProperty : undefined
+          })
+          .catch(() => {});
+      }
+    } catch (_) {}
   }, [isOpen, globalProperty, user]);
 
   const reinforceBrain = useCallback(
@@ -926,7 +947,175 @@ export default function HotelVoiceAgent({ globalProperty = 'all', user }) {
           return;
         }
 
-        // 7. LIVE QUERIES
+        // 7. LIVE QUERIES ACROSS ALL SOFTWARE TABS
+        const fetchSnapshot = async () => {
+          const propQuery = globalProperty && globalProperty !== 'all' ? `?hostel=${globalProperty}` : '';
+          const snapRes = await axios.get(`${API}/api/voice-agent/snapshot${propQuery}`);
+          return snapRes.data?.data || {};
+        };
+
+        if (parsed.intent === 'KNOWLEDGE_QA') {
+          const { hi, en } = parsed.entities || {};
+          const msg = voiceLang === 'hi-IN' ? hi : en;
+          pushMsg('agent', `💡 ${msg}`);
+          speakReply(hi, en, voiceLang, voiceSpeakEnabled);
+          return;
+        }
+
+        if (parsed.intent === 'QUERY_SUMMARY') {
+          const snap = await fetchSnapshot();
+          const rm = snap.rooms || {};
+          const col = snap.collection || {};
+          const exp = snap.expenses || {};
+          const du = snap.dues || {};
+          const rest = snap.restaurant || {};
+          const laun = snap.laundry || {};
+          const dep = snap.departures || {};
+          const msg =
+            `🏨 Aaj ka Full Hotel Overview:\n` +
+            `• Occupancy: ${rm.occupancyPct || 0}% (${rm.occupiedRooms || 0}/${rm.totalRooms || 0} rooms, ${rm.vacantRooms || 0} khali, ADR ₹${rm.adr || 0})\n` +
+            `• Collection: ₹${(col.todayTotalCollected || 0).toLocaleString('en-IN')} (Cash ₹${col.todayCash || 0}, UPI ₹${col.todayUpi || 0}, Drawer ₹${col.netCashInDrawer || 0})\n` +
+            `• Expenses: ₹${(exp.todayExpensesTotal || 0).toLocaleString('en-IN')} • Pending Dues: ₹${(du.totalPendingDues || 0).toLocaleString('en-IN')}\n` +
+            `• Restaurant POS: ${rest.todayOrdersCount || 0} orders (₹${(rest.todayFoodSales || 0).toLocaleString('en-IN')}) • Laundry: ${laun.totalPiecesAtLaundry || 0} pcs • Overdue: ${dep.overdueCount || 0}`;
+          pushMsg('agent', msg, { quickLink: { label: 'Dashboard Dekho →', to: '/dashboard' } });
+          speakReply(
+            `आज की होटल रिपोर्ट: ${rm.occupancyPct || 0} प्रतिशत ऑक्यूपेंसी, ${rm.vacantRooms || 0} रूम खाली हैं। आज का कलेक्शन ${col.todayTotalCollected || 0} रुपये, खर्चा ${exp.todayExpensesTotal || 0} रुपये, बकाया ${du.totalPendingDues || 0} रुपये, और रेस्टोरेंट सेल ${rest.todayFoodSales || 0} रुपये हुई है।`,
+            `Today's hotel summary: ${rm.occupancyPct || 0}% occupancy with ${rm.vacantRooms || 0} rooms vacant. Collection ${col.todayTotalCollected || 0} rupees, expenses ${exp.todayExpensesTotal || 0}, pending dues ${du.totalPendingDues || 0}, and restaurant sales ${rest.todayFoodSales || 0} rupees.`,
+            voiceLang,
+            voiceSpeakEnabled
+          );
+          return;
+        }
+
+        if (parsed.intent === 'QUERY_OCCUPIED') {
+          const snap = await fetchSnapshot();
+          const rm = snap.rooms || {};
+          const msg = `🏨 Occupancy: ${rm.occupancyPct || 0}% — ${rm.occupiedRooms || 0} rooms occupied, ${rm.vacantRooms || 0} vacant (Total ${rm.totalRooms || 0}) • ADR: ₹${(rm.adr || 0).toLocaleString('en-IN')}.`;
+          pushMsg('agent', msg, { quickLink: { label: 'Active Stays Dekho →', to: '/checkouts' } });
+          speakReply(
+            `अभी ${rm.occupiedRooms || 0} रूम भरे हुए हैं और ${rm.vacantRooms || 0} रूम खाली हैं। कुल ऑक्यूपेंसी ${rm.occupancyPct || 0} प्रतिशत है।`,
+            `${rm.occupiedRooms || 0} rooms are occupied and ${rm.vacantRooms || 0} are vacant. Occupancy is ${rm.occupancyPct || 0} percent.`,
+            voiceLang,
+            voiceSpeakEnabled
+          );
+          return;
+        }
+
+        if (parsed.intent === 'QUERY_OVERDUE') {
+          const snap = await fetchSnapshot();
+          const dep = snap.departures || {};
+          const overList = (dep.overdueRooms || []).map((x) => `Rm ${x.room} (${x.guest})`).join(', ');
+          const todayList = (dep.todayDepartureRooms || []).map((x) => `Rm ${x.room} (${x.guest})`).join(', ');
+          const msg =
+            `⏰ Overdue Checkouts: ${dep.overdueCount || 0}${overList ? ` (${overList})` : ''}\n` +
+            `📅 Aaj ke Departures: ${dep.todayDeparturesCount || 0}${todayList ? ` (${todayList})` : ''}`;
+          pushMsg('agent', msg, { quickLink: { label: 'Checkouts Kholo →', to: '/checkouts' } });
+          speakReply(
+            `अभी ${dep.overdueCount || 0} रूम का चेकआउट ओवरड्यू है, और आज कुल ${dep.todayDeparturesCount || 0} रूम के चेकआउट होने हैं।`,
+            `${dep.overdueCount || 0} checkouts are overdue, and ${dep.todayDeparturesCount || 0} departures are scheduled today.`,
+            voiceLang,
+            voiceSpeakEnabled
+          );
+          return;
+        }
+
+        if (parsed.intent === 'QUERY_EXPENSES') {
+          const snap = await fetchSnapshot();
+          const exp = snap.expenses || {};
+          const topStr = (exp.topExpenses || []).map((e) => `${e.title}: ₹${e.amount}`).join(', ');
+          const msg = `🧾 Aaj ka Kharcha: ₹${(exp.todayExpensesTotal || 0).toLocaleString('en-IN')} (${exp.count || 0} entries, Cash ₹${(exp.todayCashExpenses || 0).toLocaleString('en-IN')})${topStr ? ` • ${topStr}` : ''}.`;
+          pushMsg('agent', msg, { quickLink: { label: 'Daily Register Kholo →', to: '/register' } });
+          speakReply(
+            `आज का कुल खर्चा ${exp.todayExpensesTotal || 0} रुपये है, जिसमें कैश खर्चा ${exp.todayCashExpenses || 0} रुपये हुआ है।`,
+            `Today's total expenses are ${exp.todayExpensesTotal || 0} rupees across ${exp.count || 0} entries.`,
+            voiceLang,
+            voiceSpeakEnabled
+          );
+          return;
+        }
+
+        if (parsed.intent === 'QUERY_RESTAURANT') {
+          const snap = await fetchSnapshot();
+          const rest = snap.restaurant || {};
+          const msg = `🍽️ Aaj ki Restaurant POS Sale: ₹${(rest.todayFoodSales || 0).toLocaleString('en-IN')} • Total Orders: ${rest.todayOrdersCount || 0} • Pending Bills: ${rest.pendingFoodOrders || 0}.`;
+          pushMsg('agent', msg, { quickLink: { label: 'Restaurant POS Kholo →', to: '/restaurant' } });
+          speakReply(
+            `आज रेस्टोरेंट में कुल ${rest.todayOrdersCount || 0} ऑर्डर आए हैं और ${rest.todayFoodSales || 0} रुपये की सेल हुई है।`,
+            `Today's restaurant sales are ${rest.todayFoodSales || 0} rupees from ${rest.todayOrdersCount || 0} orders.`,
+            voiceLang,
+            voiceSpeakEnabled
+          );
+          return;
+        }
+
+        if (parsed.intent === 'QUERY_LAUNDRY') {
+          const snap = await fetchSnapshot();
+          const laun = snap.laundry || {};
+          const msg =
+            laun.pendingOrdersCount > 0
+              ? `🧺 Laundry Pending: ${laun.pendingOrdersCount} batch(es), total ${laun.totalPiecesAtLaundry || 0} kapde dhobi ke paas hain${laun.vendors?.length ? ` (${laun.vendors.join(', ')})` : ''}.`
+              : '🧺 Abhi laundry me koi pending kapde nahi hain!';
+          pushMsg('agent', msg, { quickLink: { label: 'Laundry Page Kholo →', to: '/laundry' } });
+          speakReply(
+            laun.pendingOrdersCount > 0
+              ? `लॉन्ड्री में अभी ${laun.totalPiecesAtLaundry || 0} कपड़े पेंडिंग हैं।`
+              : 'अभी लॉन्ड्री में कोई कपड़ा पेंडिंग नहीं है।',
+            laun.pendingOrdersCount > 0
+              ? `${laun.totalPiecesAtLaundry || 0} pieces are currently pending at laundry.`
+              : 'No laundry orders are pending right now.',
+            voiceLang,
+            voiceSpeakEnabled
+          );
+          return;
+        }
+
+        if (parsed.intent === 'QUERY_OTA') {
+          const snap = await fetchSnapshot();
+          const ota = snap.ota || {};
+          const msg = ota.enabled
+            ? `🌐 OTA Sync Active hai! Connected channels: ${ota.activeChannels?.join(', ') || 'None yet'}.`
+            : '🌐 OTA Sync abhi OFF hai. Aap OTA Sync tab se MakeMyTrip, Goibibo ya Booking.com jod sakte hain.';
+          pushMsg('agent', msg, { quickLink: { label: 'OTA Sync Kholo →', to: '/ota-sync' } });
+          speakReply(
+            ota.enabled ? `ओटीए सिंक चालू है।` : 'ओटीए सिंक अभी बंद है।',
+            ota.enabled ? `OTA sync is active.` : 'OTA sync is currently disabled.',
+            voiceLang,
+            voiceSpeakEnabled
+          );
+          return;
+        }
+
+        if (parsed.intent === 'QUERY_GUEST') {
+          const { guestName: qName, mobileNumber: qMob } = parsed.entities || {};
+          const searchVal = qMob || qName || '';
+          if (!searchVal) {
+            const msg = 'Kis guest ka record dhundna hai? Guest ka naam ya 10-digit mobile number bolein.';
+            pushMsg('agent', msg, { quickLink: { label: 'Guest Directory Kholo →', to: '/guests' } });
+            speakReply('किस गेस्ट का रिकॉर्ड ढूंढना है? कृपया नाम या मोबाइल नंबर बोलें।', 'Which guest should I look up?', voiceLang, voiceSpeakEnabled);
+            return;
+          }
+          const propAmp = globalProperty && globalProperty !== 'all' ? `&hostel=${encodeURIComponent(globalProperty)}` : '';
+          const gParam = qMob ? `mobile=${encodeURIComponent(qMob)}` : `search=${encodeURIComponent(searchVal)}`;
+          const gRes = await axios.get(`${API}/api/guests?${gParam}${propAmp}`).catch(() => ({ data: { data: [] } }));
+          const list = gRes.data?.data || [];
+          if (list.length === 0) {
+            const msg = `"${searchVal}" naam ya number ka koi guest record nahi mila.`;
+            pushMsg('agent', msg, { quickLink: { label: 'Guest Directory Kholo →', to: '/guests' } });
+            speakReply(`${searchVal} का कोई गेस्ट रिकॉर्ड नहीं मिला।`, `No guest found matching ${searchVal}.`, voiceLang, voiceSpeakEnabled);
+          } else {
+            const g = list[0];
+            const msg = `👤 Guest mila: ${g.fullName} • Mobile: ${g.phone || '—'} • Total Visits: ${g.totalVisits || 1}${g.city ? ` • City: ${g.city}` : ''}.`;
+            pushMsg('agent', msg, { quickLink: { label: `${g.fullName} Profile →`, to: `/guests/${g._id}` } });
+            speakReply(
+              `गेस्ट ${g.fullName} मिल गए हैं, मोबाइल नंबर ${g.phone || ''}। ये पहले ${g.totalVisits || 1} बार आ चुके हैं।`,
+              `Found guest ${g.fullName}, phone ${g.phone || ''}, total visits ${g.totalVisits || 1}.`,
+              voiceLang,
+              voiceSpeakEnabled
+            );
+          }
+          return;
+        }
+
         if (parsed.intent === 'QUERY_VACANT') {
           const vacant = rooms.filter((r) => r.status === 'Active' && !r.isOccupied);
           if (vacant.length === 0) {

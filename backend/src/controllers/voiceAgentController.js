@@ -1,6 +1,15 @@
 const mongoose = require('mongoose');
 const VoiceAgentMemory = require('../models/VoiceAgentMemory');
 const Hostel = require('../models/Hostel');
+const Room = require('../models/Room');
+const Stay = require('../models/Stay');
+const Payment = require('../models/Payment');
+const Expense = require('../models/Expense');
+const RestaurantOrder = require('../models/RestaurantOrder');
+const MenuItem = require('../models/MenuItem');
+const LaundryOrder = require('../models/LaundryOrder');
+const OtaConfig = require('../models/OtaConfig');
+const User = require('../models/User');
 const { assertHostelAccess } = require('../utils/hostelAccess');
 
 const VALID_INTENTS = new Set([
@@ -9,9 +18,17 @@ const VALID_INTENTS = new Set([
   'EXTEND_STAY',
   'COLLECT_PAYMENT',
   'QUERY_VACANT',
+  'QUERY_OCCUPIED',
+  'QUERY_OVERDUE',
   'QUERY_COLLECTION',
+  'QUERY_EXPENSES',
   'QUERY_DUES',
   'QUERY_ARRIVALS',
+  'QUERY_RESTAURANT',
+  'QUERY_LAUNDRY',
+  'QUERY_GUEST',
+  'QUERY_OTA',
+  'QUERY_SUMMARY',
   'QUERY_ROOM',
   'NAVIGATE'
 ]);
@@ -133,19 +150,23 @@ exports.learnVoiceCommand = async (req, res, next) => {
       }
     }
 
-    // 2. Update Naive-Bayes token weights (corrections carry 3x weight so agent adapts immediately!)
+    // 2. Update Naive-Bayes unigram + bi-gram weights (corrections carry 3x weight so agent adapts immediately!)
     const weightDelta = isCorrection ? 3 : 1;
     const weights = { ...(mem.tokenWeights || {}) };
-    for (const tok of tokens) {
+    const bigrams = [];
+    for (let i = 0; i < tokens.length - 1; i++) {
+      bigrams.push(`${tokens[i]}_${tokens[i + 1]}`);
+    }
+    for (const tok of [...tokens, ...bigrams]) {
       if (!weights[tok] || typeof weights[tok] !== 'object') {
         weights[tok] = {};
       }
       weights[tok][intent] = (Number(weights[tok][intent]) || 0) + weightDelta;
     }
-    // Cap vocabulary size to top 500 tokens so document stays tiny & ultra-fast
+    // Cap vocabulary size to top 800 tokens/bigrams so document stays tiny & ultra-fast
     const vocabKeys = Object.keys(weights);
-    if (vocabKeys.length > 500) {
-      vocabKeys.slice(0, vocabKeys.length - 500).forEach((k) => delete weights[k]);
+    if (vocabKeys.length > 800) {
+      vocabKeys.slice(0, vocabKeys.length - 800).forEach((k) => delete weights[k]);
     }
     mem.tokenWeights = weights;
     mem.markModified('tokenWeights');
@@ -173,6 +194,220 @@ exports.learnVoiceCommand = async (req, res, next) => {
         totalCommands: mem.totalCommands,
         successfulCommands: mem.successfulCommands,
         correctionsLearned: mem.correctionsLearned,
+        lastTrainedAt: mem.lastTrainedAt
+      }
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Full-Software Live Intelligence Snapshot across EVERY tab (Rooms, Stays, Collection, Expenses, POS, Laundry, OTA, Staff)
+// @route   GET /api/voice-agent/snapshot
+// @access  Private
+exports.getHotelLiveSnapshot = async (req, res, next) => {
+  try {
+    const hostelId = await resolveTargetHostel(req);
+    const hostelFilter = hostelId ? { hostel: new mongoose.Types.ObjectId(hostelId) } : {};
+
+    const now = new Date();
+    const startOfToday = new Date(now);
+    startOfToday.setHours(0, 0, 0, 0);
+    const endOfToday = new Date(now);
+    endOfToday.setHours(23, 59, 59, 999);
+
+    const [
+      rooms,
+      activeStays,
+      todayPayments,
+      todayExpenses,
+      todayFoodOrders,
+      pendingLaundry,
+      otaConfig,
+      staffCount
+    ] = await Promise.all([
+      Room.find({ ...hostelFilter, status: 'Active' }).select('roomNumber isOccupied price24h roomType').lean(),
+      Stay.find({ ...hostelFilter, status: 'Active' })
+        .populate('room', 'roomNumber')
+        .populate('guest', 'fullName phone')
+        .select('room guest totalAmount paidAmount expectedCheckOutDate')
+        .lean(),
+      Payment.find({ ...hostelFilter, paymentDate: { $gte: startOfToday, $lte: endOfToday } })
+        .select('amount paymentMethod')
+        .lean(),
+      Expense.find({ ...hostelFilter, expenseDate: { $gte: startOfToday, $lte: endOfToday } })
+        .select('title category amount paymentMethod')
+        .lean(),
+      RestaurantOrder.find({
+        ...hostelFilter,
+        createdAt: { $gte: startOfToday, $lte: endOfToday },
+        paymentStatus: { $ne: 'Cancelled' }
+      })
+        .select('totalAmount paymentStatus orderType')
+        .lean(),
+      LaundryOrder.find({ ...hostelFilter, status: 'Sent' })
+        .select('vendorName totalPiecesSent totalAmount')
+        .lean(),
+      hostelId ? OtaConfig.findOne({ hostel: hostelId }).select('enabled channels').lean() : Promise.resolve(null),
+      User.countDocuments({ ...(hostelId ? { assignedHostel: hostelId } : {}), role: { $in: ['receptionist', 'admin'] }, isActive: true })
+    ]);
+
+    const totalRooms = rooms.length;
+    const occupiedRooms = rooms.filter((r) => r.isOccupied).length;
+    const vacantRooms = totalRooms - occupiedRooms;
+    const occupancyPct = totalRooms > 0 ? Math.round((occupiedRooms / totalRooms) * 100) : 0;
+
+    let todayCash = 0;
+    let todayUpi = 0;
+    let todayCard = 0;
+    for (const p of todayPayments) {
+      const amt = Number(p.amount) || 0;
+      if (p.paymentMethod === 'Cash') todayCash += amt;
+      else if (p.paymentMethod === 'UPI') todayUpi += amt;
+      else if (p.paymentMethod === 'Card') todayCard += amt;
+    }
+    const todayTotalCollected = todayPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+
+    let todayCashExpenses = 0;
+    let todayExpensesTotal = 0;
+    for (const ex of todayExpenses) {
+      const amt = Number(ex.amount) || 0;
+      todayExpensesTotal += amt;
+      if (ex.paymentMethod === 'Cash') todayCashExpenses += amt;
+    }
+
+    const todayFoodSales = todayFoodOrders.reduce((s, o) => s + (Number(o.totalAmount) || 0), 0);
+    const pendingFoodOrders = todayFoodOrders.filter((o) => o.paymentStatus === 'Pending').length;
+
+    const totalPiecesAtLaundry = pendingLaundry.reduce((s, l) => s + (Number(l.totalPiecesSent) || 0), 0);
+    const overdueStays = activeStays.filter((s) => s.expectedCheckOutDate && new Date(s.expectedCheckOutDate) < now);
+    const todayDepartures = activeStays.filter(
+      (s) => s.expectedCheckOutDate && new Date(s.expectedCheckOutDate) >= startOfToday && new Date(s.expectedCheckOutDate) <= endOfToday
+    );
+    const withDues = activeStays
+      .map((s) => ({
+        room: s.room?.roomNumber || '—',
+        guest: s.guest?.fullName || 'Guest',
+        due: Math.max(0, (Number(s.totalAmount) || 0) - (Number(s.paidAmount) || 0))
+      }))
+      .filter((x) => x.due > 0);
+    const totalPendingDues = withDues.reduce((s, x) => s + x.due, 0);
+
+    const activeRoomRevenue = activeStays.reduce((s, st) => s + (Number(st.totalAmount) || 0), 0);
+    const adr = activeStays.length > 0 ? Math.round(activeRoomRevenue / activeStays.length) : 0;
+
+    const activeOtaChannels = (otaConfig?.channels || []).filter((c) => c.enabled).map((c) => c.name);
+
+    res.status(200).json({
+      success: true,
+      data: {
+        rooms: { totalRooms, occupiedRooms, vacantRooms, occupancyPct, adr },
+        collection: {
+          todayTotalCollected,
+          todayCash,
+          todayUpi,
+          todayCard,
+          netCashInDrawer: Math.max(0, todayCash - todayCashExpenses)
+        },
+        expenses: {
+          todayExpensesTotal,
+          todayCashExpenses,
+          count: todayExpenses.length,
+          topExpenses: todayExpenses.slice(0, 4).map((e) => ({ title: e.title, amount: e.amount }))
+        },
+        dues: {
+          roomsCount: withDues.length,
+          totalPendingDues,
+          top: withDues.slice(0, 5)
+        },
+        departures: {
+          overdueCount: overdueStays.length,
+          overdueRooms: overdueStays.slice(0, 6).map((s) => ({ room: s.room?.roomNumber || '—', guest: s.guest?.fullName || 'Guest' })),
+          todayDeparturesCount: todayDepartures.length,
+          todayDepartureRooms: todayDepartures.slice(0, 6).map((s) => ({ room: s.room?.roomNumber || '—', guest: s.guest?.fullName || 'Guest' }))
+        },
+        restaurant: {
+          todayOrdersCount: todayFoodOrders.length,
+          todayFoodSales,
+          pendingFoodOrders
+        },
+        laundry: {
+          pendingOrdersCount: pendingLaundry.length,
+          totalPiecesAtLaundry,
+          vendors: [...new Set(pendingLaundry.map((l) => l.vendorName).filter(Boolean))].slice(0, 4)
+        },
+        ota: {
+          enabled: Boolean(otaConfig?.enabled),
+          activeChannels: activeOtaChannels
+        },
+        staff: { activeStaffCount: staffCount }
+      }
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Auto-train hotel's own AI model from its live Room Types & Restaurant Menu Items (Daily Self-Upgrade)
+// @route   POST /api/voice-agent/auto-train
+// @access  Private
+exports.autoTrainHotelBrain = async (req, res, next) => {
+  try {
+    const hostelId = await resolveTargetHostel(req);
+    if (!hostelId) {
+      return res.status(200).json({ success: true, message: 'No property selected for auto-training' });
+    }
+
+    const [rooms, menuItems, memExisting] = await Promise.all([
+      Room.find({ hostel: hostelId }).select('roomType').lean(),
+      MenuItem.find({ hostel: hostelId, isAvailable: { $ne: false } }).select('name category').limit(60).lean(),
+      VoiceAgentMemory.findOne({ hostel: hostelId })
+    ]);
+
+    const mem = memExisting || new VoiceAgentMemory({ hostel: hostelId });
+    const weights = { ...(mem.tokenWeights || {}) };
+    let learnedTokens = 0;
+
+    // 1. Learn hotel's actual room categories -> QUERY_VACANT / CHECK_IN
+    const roomTypes = [...new Set(rooms.map((r) => String(r.roomType || '').toLowerCase().trim()).filter(Boolean))];
+    for (const rt of roomTypes) {
+      for (const tok of tokenizeForLearning(rt)) {
+        if (!weights[tok]) weights[tok] = {};
+        if (!weights[tok].QUERY_VACANT) {
+          weights[tok].QUERY_VACANT = 1;
+          learnedTokens++;
+        }
+      }
+    }
+
+    // 2. Learn hotel's actual restaurant menu items -> QUERY_RESTAURANT
+    for (const item of menuItems) {
+      for (const tok of tokenizeForLearning(`${item.name || ''} ${item.category || ''}`)) {
+        if (!weights[tok]) weights[tok] = {};
+        if (!weights[tok].QUERY_RESTAURANT) {
+          weights[tok].QUERY_RESTAURANT = 1;
+          learnedTokens++;
+        }
+      }
+    }
+
+    if (learnedTokens > 0) {
+      const vocabKeys = Object.keys(weights);
+      if (vocabKeys.length > 800) {
+        vocabKeys.slice(0, vocabKeys.length - 800).forEach((k) => delete weights[k]);
+      }
+      mem.tokenWeights = weights;
+      mem.markModified('tokenWeights');
+      mem.lastTrainedAt = new Date();
+      await mem.save();
+    }
+
+    res.status(200).json({
+      success: true,
+      data: {
+        learnedTokens,
+        roomTypesLearned: roomTypes.length,
+        menuItemsScanned: menuItems.length,
         lastTrainedAt: mem.lastTrainedAt
       }
     });

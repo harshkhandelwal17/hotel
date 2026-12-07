@@ -1,4 +1,4 @@
-import { getBaseHotelBrain } from './hotelVoiceDataset.js';
+import { getBaseHotelBrain, extractTokensAndBigrams, HOSPITALITY_KNOWLEDGE } from './hotelVoiceDataset.js';
 
 /**
  * 100% In-House Smart Hindi / Hinglish / English NLP Command Parser for Hotel Operations.
@@ -99,7 +99,15 @@ export function normalizeSpokenText(raw) {
     .replace(/कलेक्शन|कमाई|हिसाब|गल्ला|ड्रॉअर|\bgalla\b|\bcollection\b|\bdrawer\b/gi, 'collection')
     .replace(/पेमेंट|भुगतान|पैसा|पैसे|\bpaisa\b|\bpaise\b|\bpayment\b/gi, 'payment')
     .replace(/डैशबोर्ड|होम/gi, 'dashboard')
-    .replace(/रेस्टोरेंट|किचन|फूड|\brestaurant\b|\bpos\b/gi, 'restaurant')
+    .replace(/रेस्टोरेंट|रेस्तरां|किचन|फूड|खाना|खाने|\brestaurant\b|\bpos\b|\bkot\b|\bkitchen\b|\bfood\b/gi, 'restaurant')
+    .replace(/लॉन्ड्री|लांड्री|धोबी|कपड़े|कपडे|\blaundry\b|\bdhobi\b|\blinen\b/gi, 'laundry')
+    .replace(/खर्चा|खर्चे|एक्सपेंस|\bkharcha\b|\bkharche\b|\bexpenses?\b/gi, 'expenses')
+    .replace(/ऑक्यूपेंसी|भरे|भरा|\boccupancy\b|\boccupied\b|\bbhare\b|\binhouse\b|\bin-house\b/gi, 'occupied')
+    .replace(/ओवरड्यू|डिपार्चर|\boverdue\b|\bdepartures?\b/gi, 'overdue')
+    .replace(/ओटीए|मेकमाईट्रिप|गोआईबीबो|\bota\b|\bmakemytrip\b|\bgoibibo\b|\bbooking\.com\b|\bagoda\b/gi, 'ota')
+    .replace(/रिपोर्ट्स|रिपोर्ट|\breports?\b/gi, 'reports')
+    .replace(/स्टाफ|\bstaff\b|\breceptionists?\b/gi, 'staff')
+    .replace(/समरी|ओवरव्यू|ब्रीफिंग|\bsummary\b|\boverview\b|\bbriefing\b/gi, 'summary')
     .replace(/रजिस्टर|डेबुक|\bregister\b|\bdaybook\b/gi, 'register');
 
   // Replace Roman/English number words
@@ -181,7 +189,7 @@ function extractGuestName(originalRaw, norm, roomNumber, mobileNumber, activeSta
   if (mobileNumber) cleaned = cleaned.replace(new RegExp(mobileNumber, 'g'), ' ');
   cleaned = cleaned
     .replace(/\b\d+\b/g, ' ')
-    .replace(/\b(?:room|checkin|checkout|extend|payment|advance|days|hours|occupants|rupees|cash|upi|card|khata|full|paid|half|morning|am|pm|karo|karna|kardo|kar|do|de|dena|hai|hain|ko|ka|ki|ke|me|mein|se|par|pe|for|with|and|the|a|an|please|bhai|bro|sir|madam|new|walkin|walk|in|out|guest|mobile|phone|number|no|rate|tariff|price|total|bill|jama|diya|mila|lelo|lena|batao|dikhao|kholo|check|couple|single|vacant|dues|collection|reservations|nahi|nahin|no|haan|ha|han|yes|ok|okay|confirm|done|pakka|theek|thik|proceed|submit|cancel|ruko|stop|mat|reset|sorry|actually|change|update|badlo|badal|likh|set|add|bhi|aur|ab|bas|ya|ye|yeh|iska|unka|unko|zero|koi|baad|denge|naam|name)\b/gi, ' ')
+    .replace(/\b(?:room|checkin|checkout|extend|payment|advance|days|hours|occupants|rupees|cash|upi|card|khata|full|paid|half|morning|am|pm|karo|karna|kardo|kar|do|de|dena|hai|hain|ko|ka|ki|ke|me|mein|se|par|pe|for|with|and|the|a|an|please|bhai|bro|sir|madam|new|walkin|walk|in|out|guest|directory|page|tab|list|record|history|mobile|phone|number|no|rate|tariff|price|total|bill|jama|diya|mila|lelo|lena|batao|dikhao|kholo|check|couple|single|vacant|dues|collection|reservations|nahi|nahin|no|haan|ha|han|yes|ok|okay|confirm|done|pakka|theek|thik|proceed|submit|cancel|ruko|stop|mat|reset|sorry|actually|change|update|badlo|badal|likh|set|add|bhi|aur|ab|bas|ya|ye|yeh|iska|unka|unko|zero|koi|baad|denge|naam|name)\b/gi, ' ')
     .replace(/(?:करो|करना|करदो|कर|दो|दे|देना|है|हैं|को|का|की|के|में|से|पर|भैया|भाई|सर|जी|नया|नई|एंट्री|गेस्ट|मोबाइल|फोन|नंबर|रेट|किराया|बिल|टोटल|पूरा|आधा|दिया|मिला|लेलो|लेना|बताओ|दिखाओ|खोलो|बुक|आया|आए|जा|रहे|छोड़|कितने|कितना|कौन|सा|आज|कल|और|नाम|नहीं|हाँ|हां|ठीक|कन्फर्म|कैंसिल|रुको|मत|बंद|रीसेट|बदलो|बदल|चेंज|लिख|भी|अब|बस|सॉरी|गलत|अरे|जीरो|शून्य|कोई|बाद|देंगे)/g, ' ')
     .replace(/[^A-Za-z\u0900-\u097F\s]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -216,56 +224,66 @@ function classifyWithLearnedBrain(rawText, hotelBrain) {
   const exactBase = baseBrain.phrases.find((p) => p.phrase === cleanLower);
   if (exactBase?.intent) return { intent: exactBase.intent, confidence: 0.98, source: 'base_corpus' };
 
-  // 2. Merged Naive-Bayes token scoring (Hotel MongoDB brain gets 2x boost over base corpus)
-  const tokens = cleanLower
-    .replace(/\b\d+\b/g, ' ')
-    .replace(/[^a-z\u0900-\u097F\s]/g, ' ')
-    .split(/\s+/)
-    .map((t) => t.trim())
-    .filter((t) => t.length >= 2 && !LEARN_STOP_WORDS.has(t));
-
-  if (tokens.length === 0) return null;
+  // 2. Merged Unigram + Bi-gram Naive-Bayes scoring (Hotel MongoDB brain gets 2x boost over base corpus)
+  const { tokens, bigrams } = extractTokensAndBigrams(cleanLower);
+  const features = [...tokens, ...bigrams];
+  if (features.length === 0) return null;
 
   const baseWeights = baseBrain.tokenWeights || {};
   const hotelWeights = hotelBrain?.tokenWeights || {};
 
   const scores = {};
-  let matchedTokens = 0;
+  let totalFeatureWeight = 0;
 
-  for (const tok of tokens) {
+  for (const feat of features) {
+    const isBigram = feat.includes('_');
+    const mult = isBigram ? 1.8 : 1.0;
     const combined = {};
-    if (baseWeights[tok]) {
-      for (const [intent, cnt] of Object.entries(baseWeights[tok])) {
+    if (baseWeights[feat]) {
+      for (const [intent, cnt] of Object.entries(baseWeights[feat])) {
         combined[intent] = (combined[intent] || 0) + (Number(cnt) || 0);
       }
     }
-    if (hotelWeights[tok]) {
-      for (const [intent, cnt] of Object.entries(hotelWeights[tok])) {
+    if (hotelWeights[feat]) {
+      for (const [intent, cnt] of Object.entries(hotelWeights[feat])) {
         combined[intent] = (combined[intent] || 0) + (Number(cnt) || 0) * 2;
       }
     }
     const tokTotal = Object.values(combined).reduce((s, v) => s + v, 0);
     if (tokTotal <= 0) continue;
-    matchedTokens++;
+    totalFeatureWeight += mult;
     for (const [intent, cnt] of Object.entries(combined)) {
-      scores[intent] = (scores[intent] || 0) + cnt / tokTotal;
+      scores[intent] = (scores[intent] || 0) + (cnt / tokTotal) * mult;
     }
   }
 
-  if (matchedTokens === 0) return null;
+  if (totalFeatureWeight <= 0) return null;
 
   let bestIntent = null;
   let bestScore = 0;
   for (const [intent, sc] of Object.entries(scores)) {
-    const normScore = sc / matchedTokens;
+    const normScore = sc / totalFeatureWeight;
     if (normScore > bestScore) {
       bestScore = normScore;
       bestIntent = intent;
     }
   }
 
-  if (bestIntent && bestScore >= 0.56) {
-    return { intent: bestIntent, confidence: Math.round(bestScore * 100) / 100, source: 'naive_bayes' };
+  if (bestIntent && bestScore >= 0.54) {
+    return { intent: bestIntent, confidence: Math.round(bestScore * 100) / 100, source: 'naive_bayes_bigram' };
+  }
+  return null;
+}
+
+function matchHospitalityKnowledge(originalRaw) {
+  const lower = String(originalRaw || '').toLowerCase();
+  const isQuestion = /\b(?:kya|what|kaise|how|kitna|kitni|lagta|explain|matlab|help|madad|batao|features|guide)\b/i.test(lower)
+    || /(?:क्या|कैसे|कितना|कितनी|लगता|मतलब|मदद|समझाओ|बताओ)/.test(originalRaw);
+  if (!isQuestion) return null;
+  for (const item of HOSPITALITY_KNOWLEDGE) {
+    if (item.keywords.some((kw) => lower.includes(kw))) {
+      return item;
+    }
   }
   return null;
 }
@@ -615,9 +633,33 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     };
   }
 
-  // 5. INTENT: LIVE QUERIES
+  // 5. INTENT: LIVE QUERIES ACROSS EVERY TAB IN THE SOFTWARE
+  if (/\bsummary\b/i.test(lower) || /\b(?:hotel\s*ka\s*haal|sab\s*kuch\s*batao|full\s*hotel\s*status|poora\s*summary|puri\s*report)\b/i.test(original) || /(?:पूरा\s*हाल|पूरी\s*रिपोर्ट|सब\s*कुछ\s*बताओ)/.test(original)) {
+    return { intent: 'QUERY_SUMMARY', raw: original, norm, entities: {} };
+  }
   if (/\bvacant\b/i.test(lower) && /\broom\b/i.test(lower)) {
     return { intent: 'QUERY_VACANT', raw: original, norm, entities: {} };
+  }
+  if (/\boccupied\b/i.test(lower) || /\b(?:in\s*house\s*guests?|kitne\s*guest\s*ruke|hotel\s*kitna\s*bhara)\b/i.test(original) || /(?:कितने\s*गेस्ट\s*रुके|होटल\s*कितना\s*भरा)/.test(original)) {
+    return { intent: 'QUERY_OCCUPIED', raw: original, norm, entities: {} };
+  }
+  if (/\boverdue\b/i.test(lower) || /\b(?:aaj\s*kaun\s*jaane\s*wala|time\s*nikal\s*gaya|late\s*checkout\s*kaun|aaj\s*kitne\s*checkout)\b/i.test(original) || /(?:आज\s*कौन\s*जाने\s*वाला|टाइम\s*निकल\s*गया|आज\s*कितने\s*चेकआउट)/.test(original)) {
+    return { intent: 'QUERY_OVERDUE', raw: original, norm, entities: {} };
+  }
+  if (/\bexpenses\b/i.test(lower) && !/\b(?:kholo|open|dikhao|show|jao)\b/i.test(original)) {
+    return { intent: 'QUERY_EXPENSES', raw: original, norm, entities: {} };
+  }
+  if (/\brestaurant\b/i.test(lower) && !/\b(?:kholo|open|jao)\b/i.test(original) && (/\b(?:sale|sales|bill|order|orders|kitna|kitni|kitne|kamai|collection|batao|status)\b/i.test(original) || /(?:सेल|कितनी|कितने|कमाई|बिल|ऑर्डर|बताओ)/.test(original))) {
+    return { intent: 'QUERY_RESTAURANT', raw: original, norm, entities: {} };
+  }
+  if (/\blaundry\b/i.test(lower) && !/\b(?:kholo|open|jao)\b/i.test(original)) {
+    return { intent: 'QUERY_LAUNDRY', raw: original, norm, entities: {} };
+  }
+  if (/\bota\b/i.test(lower) && !/\b(?:kholo|open|jao)\b/i.test(original) && !/\b(?:kya\s*hota|what\s*is|kaise)\b/i.test(original)) {
+    return { intent: 'QUERY_OTA', raw: original, norm, entities: {} };
+  }
+  if (!/\b(?:directory|page|tab)\b/i.test(original) && ((/\b(?:guest\s*record|guest\s*history|customer\s*detail|purana\s*guest|pehle\s*aaya)\b/i.test(original) || /(?:गेस्ट\s*(?:रिकॉर्ड|हिस्ट्री)|पुराना\s*गेस्ट|पहले\s*आया)/.test(original)) || (/\bguest\b/i.test(original) && (guestName || mobileNumber) && !/\bcheckin\b/i.test(lower)))) {
+    return { intent: 'QUERY_GUEST', raw: original, norm, entities: { guestName, mobileNumber } };
   }
   if (/\bcollection\b|\bdrawer\b|\bkamai\b|\bhisab\b/i.test(lower) && !roomNumber) {
     return { intent: 'QUERY_COLLECTION', raw: original, norm, entities: {} };
@@ -628,19 +670,33 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   if (/\barrivals?\b|\baaj\s*ki\s*booking\b|\btoday.*reservations?\b/i.test(lower) || /(?:आज\s*की\s*बुकिंग|कौन\s*आने\s*वाला|अराइवल)/.test(original)) {
     return { intent: 'QUERY_ARRIVALS', raw: original, norm, entities: {} };
   }
-  if (roomNumber && (/\b(?:kaun|kon|who|status|detail|bill|kiska|kitna)\b/i.test(original) || /(?:कौन|स्टेटस|बिल|कितना|किसका|रुका)/.test(original))) {
+  if (roomNumber && (/\b(?:kaun|kon|who|status|detail|bill|kiska|kitna|rate)\b/i.test(original) || /(?:कौन|स्टेटस|बिल|कितना|किसका|रुका|किराया)/.test(original))) {
     return { intent: 'QUERY_ROOM', raw: original, norm, entities: { roomNumber } };
   }
 
-  // 6. INTENT: NAVIGATION
-  if (/\b(?:kholo|open|dikhao|show|go\s*to|jao)\b/i.test(original)) {
+  // 6. INTENT: NAVIGATION ACROSS ALL 15 SOFTWARE TABS
+  if (/\b(?:kholo|open|dikhao|show|go\s*to|jao|le\s*chalo)\b/i.test(original) || /(?:खोलो|दिखाओ|जाओ|ले\s*चलो)/.test(original)) {
     if (/\bdashboard\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/dashboard', label: 'Dashboard' } };
+    if (/\bcheckin\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/checkin', label: 'Check-In' } };
     if (/\breservations\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/reservations', label: 'Reservations' } };
     if (/\brestaurant\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/restaurant', label: 'Restaurant POS' } };
-    if (/\bregister\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/register', label: 'Daily Register' } };
+    if (/\blaundry\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/laundry', label: 'Laundry' } };
+    if (/\bota\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/ota-sync', label: 'OTA Sync' } };
+    if (/\breports\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/admin/reports', label: 'Financial Reports' } };
+    if (/\bstaff\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/admin/staff', label: 'Manage Staff' } };
+    if (/\b(?:hostels?|propert(?:y|ies)|hotels?)\b/i.test(original)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/admin/hostels', label: 'Manage Properties' } };
+    if (/\b(?:manage\s*rooms?|room\s*settings?|tariff\s*settings?)\b/i.test(original)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/admin/rooms', label: 'Manage Rooms' } };
+    if (/\b(?:guests?|directory)\b/i.test(original) || /(?:गेस्ट\s*डायरेक्टरी)/.test(original)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/guests', label: 'Guest Directory' } };
+    if (/\bregister\b|\bexpenses\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/register', label: 'Daily Register & Expenses' } };
     if (/\broom\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/rooms', label: 'Rooms View' } };
     if (/\bpayment\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/payments', label: 'Payments' } };
     if (/\bcheckout\b|\bstays?\b/i.test(lower)) return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/checkouts', label: 'Active Stays & Checkouts' } };
+  }
+
+  // 6B. HOSPITALITY & SOFTWARE EXPERT Q&A (Built-in open-source hotel glossary)
+  const knowledgeHit = matchHospitalityKnowledge(original);
+  if (knowledgeHit) {
+    return { intent: 'KNOWLEDGE_QA', raw: original, norm, entities: { hi: knowledgeHit.hi, en: knowledgeHit.en } };
   }
 
   // 7. UNIVERSAL MULTI-TURN FOLLOW-UP & LIVE CORRECTION MERGER (Works for ALL 4 Flows!)

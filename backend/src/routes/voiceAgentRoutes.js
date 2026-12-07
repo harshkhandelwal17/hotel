@@ -1,10 +1,17 @@
 const express = require('express');
 const router = express.Router();
 const { protect } = require('../middlewares/auth');
-const { getVoiceBrain, learnVoiceCommand } = require('../controllers/voiceAgentController');
+const {
+  getVoiceBrain,
+  learnVoiceCommand,
+  getHotelLiveSnapshot,
+  autoTrainHotelBrain
+} = require('../controllers/voiceAgentController');
 
 router.use(protect);
 router.get('/brain', getVoiceBrain);
+router.get('/snapshot', getHotelLiveSnapshot);
 router.post('/learn', learnVoiceCommand);
+router.post('/auto-train', autoTrainHotelBrain);
 
 module.exports = router;
