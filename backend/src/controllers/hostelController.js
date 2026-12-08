@@ -165,6 +165,12 @@ exports.updateHostel = async (req, res, next) => {
       if (req.body.upiId !== undefined) updateData.upiId = String(req.body.upiId).trim();
       if (req.body.upiPayeeName !== undefined) updateData.upiPayeeName = String(req.body.upiPayeeName).trim();
       if (req.body.fssaiNumber !== undefined) updateData.fssaiNumber = String(req.body.fssaiNumber).trim();
+      if (req.body.restaurantGstRate !== undefined) {
+        const rate = Number(req.body.restaurantGstRate);
+        if (Number.isFinite(rate) && rate >= 0 && rate <= 28) {
+          updateData.restaurantGstRate = rate;
+        }
+      }
 
       if (Object.keys(updateData).length === 0) {
         return res.status(403).json({

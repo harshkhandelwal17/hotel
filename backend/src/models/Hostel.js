@@ -134,6 +134,12 @@ const hostelSchema = new mongoose.Schema({
     trim: true,
     default: ''
   },
+  restaurantGstRate: {
+    type: Number,
+    default: 5,
+    min: 0,
+    max: 28
+  },
   taxInclusive: {
     type: Boolean,
     default: true

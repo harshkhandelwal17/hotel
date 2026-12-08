@@ -329,16 +329,24 @@ export default function RestaurantPos() {
     }
   };
 
-  // Restore saved GST rate whenever property switches
+  // Restore saved GST rate from Hostel DB (cross-device) or localStorage whenever property switches
   useEffect(() => {
     if (!activeHostelId) return;
+    if (currentHostelDoc && currentHostelDoc.restaurantGstRate !== undefined && currentHostelDoc.restaurantGstRate !== null) {
+      const dbRate = Number(currentHostelDoc.restaurantGstRate);
+      if (!Number.isNaN(dbRate)) {
+        setTaxPercent(dbRate);
+        try { localStorage.setItem(`pos_default_gst_${activeHostelId}`, String(dbRate)); } catch (_) {}
+        return;
+      }
+    }
     try {
       const saved = localStorage.getItem(`pos_default_gst_${activeHostelId}`);
       if (saved !== null && saved !== '' && !Number.isNaN(Number(saved))) {
         setTaxPercent(Number(saved));
       }
     } catch (_) {}
-  }, [activeHostelId]);
+  }, [activeHostelId, currentHostelDoc]);
 
   const handleChangeTaxPercent = (val) => {
     const num = Number.isFinite(Number(val)) ? Number(val) : 0;
@@ -349,6 +357,9 @@ export default function RestaurantPos() {
         localStorage.setItem(`pos_default_gst_${activeHostelId}`, String(num));
       }
     } catch (_) {}
+    if (activeHostelId) {
+      axios.put(`${API}/api/hostels/${activeHostelId}`, { restaurantGstRate: num }).catch(() => {});
+    }
   };
 
   useEffect(() => {
