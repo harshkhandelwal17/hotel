@@ -661,6 +661,7 @@ export default function RestaurantPos() {
       if (activeRunningOrderId === order._id) {
         clearCart();
       }
+      apiCache.invalidate();
       fetchOrders(activeHostelId);
     } catch (err) {
       toast({ message: (isHindi ? 'कैंसिल करने में त्रुटि: ' : 'Failed to cancel: ') + (err.response?.data?.message || err.message), type: 'error' });
@@ -883,6 +884,7 @@ export default function RestaurantPos() {
       if (activeRunningOrderId === order._id) {
         clearCart();
       }
+      apiCache.invalidate();
       fetchOrders(activeHostelId);
       toast({ message: isHindi ? `⚡ ऑर्डर #${settled.orderNumber} सेटल हुआ!` : `⚡ Order #${settled.orderNumber} settled successfully!`, type: 'success' });
     } catch (err) {
@@ -952,6 +954,13 @@ export default function RestaurantPos() {
     try {
       let createdOrder;
       if (activeRunningOrderId) {
+        // Sync any items added/modified in cart before settling the running KOT
+        if (Array.isArray(payload.items) && payload.items.length > 0) {
+          await axios.put(`${API}/api/restaurant/orders/${activeRunningOrderId}/items`, {
+            items: payload.items,
+            replaceItems: true
+          });
+        }
         // Settle the existing pending order
         const res = await axios.put(`${API}/api/restaurant/orders/${activeRunningOrderId}/settle`, {
           paymentMethod: effectiveMethod,
@@ -982,8 +991,9 @@ export default function RestaurantPos() {
       setCompletedOrder(createdOrder);
       toast({ message: isHindi ? '⚡ बिल सफलतापूर्वक जनरेट एवं प्रिंट हुआ!' : '⚡ Bill generated & printed successfully!', type: 'success' });
 
-      // Reset cart
+      // Reset cart & invalidate shared cache so Checkout sees Room Folio charges immediately
       clearCart();
+      apiCache.invalidate();
       fetchOrders(activeHostelId);
     } catch (err) {
       toast({ message: (isHindi ? 'ऑर्डर में त्रुटि: ' : 'Order failed: ') + (err.response?.data?.message || err.message), type: 'error' });
@@ -1000,17 +1010,27 @@ export default function RestaurantPos() {
     try {
       let orderDoc;
       if (activeRunningOrderId) {
+        const isQuick = Boolean(pendingOrderPayload.isQuickSettle);
+        if (!isQuick && Array.isArray(pendingOrderPayload.items) && pendingOrderPayload.items.length > 0) {
+          await axios.put(`${API}/api/restaurant/orders/${activeRunningOrderId}/items`, {
+            items: pendingOrderPayload.items,
+            replaceItems: true
+          });
+        }
+        const settleStayId = isQuick
+          ? (pendingOrderPayload.stay ? (typeof pendingOrderPayload.stay === 'object' ? pendingOrderPayload.stay._id : pendingOrderPayload.stay) : null)
+          : (selectedStayId || null);
         const res = await axios.put(`${API}/api/restaurant/orders/${activeRunningOrderId}/settle`, {
           paymentMethod: 'UPI',
-          discount,
-          taxPercent,
-          stayId: selectedStayId || null,
+          discount: isQuick ? (pendingOrderPayload.discount || 0) : discount,
+          taxPercent: isQuick ? (pendingOrderPayload.taxPercent ?? 5) : taxPercent,
+          stayId: settleStayId,
           guestName: pendingOrderPayload.guestName,
           guestPhone: pendingOrderPayload.guestPhone,
-          isB2B,
-          companyName,
-          gstin,
-          billingAddress
+          isB2B: isQuick ? Boolean(pendingOrderPayload.isB2B) : isB2B,
+          companyName: isQuick ? (pendingOrderPayload.companyName || '') : companyName,
+          gstin: isQuick ? (pendingOrderPayload.gstin || '') : gstin,
+          billingAddress: isQuick ? (pendingOrderPayload.billingAddress || '') : billingAddress
         });
         orderDoc = res.data?.data;
       } else {
@@ -1021,7 +1041,12 @@ export default function RestaurantPos() {
       printRestaurantReceipt(orderDoc, currentHostelDoc, preferredPrintFormat);
       setCompletedOrder(orderDoc);
       toast({ message: isHindi ? 'यूपीआई भुगतान एवं बिल सफल!' : 'UPI payment & bill printed!', type: 'success' });
-      clearCart();
+      if (pendingOrderPayload.isQuickSettle) {
+        setActiveRunningOrderId(null);
+      } else {
+        clearCart();
+      }
+      apiCache.invalidate();
       fetchOrders(activeHostelId);
     } catch (err) {
       toast({ message: err.message, type: 'error' });
@@ -3344,7 +3369,13 @@ export default function RestaurantPos() {
               <h3 className="text-sm font-black text-slate-900">
                 {isHindi ? 'क्यूआर स्कैन करके भुगतान करें' : 'Scan QR to Pay Food Bill'}
               </h3>
-              <button onClick={() => setShowUpiModal(false)} className="p-1 text-slate-400 hover:text-slate-700 rounded-full">
+              <button onClick={() => {
+                setShowUpiModal(false);
+                if (pendingOrderPayload?.isQuickSettle) {
+                  setActiveRunningOrderId(null);
+                  setPendingOrderPayload(null);
+                }
+              }} className="p-1 text-slate-400 hover:text-slate-700 rounded-full">
                 <X size={18} />
               </button>
             </div>
@@ -3360,7 +3391,13 @@ export default function RestaurantPos() {
             <div className="flex items-center gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setShowUpiModal(false)}
+                onClick={() => {
+                  setShowUpiModal(false);
+                  if (pendingOrderPayload?.isQuickSettle) {
+                    setActiveRunningOrderId(null);
+                    setPendingOrderPayload(null);
+                  }
+                }}
                 className="flex-1 py-2 text-xs font-bold text-slate-600 bg-slate-100 rounded-xl"
               >
                 {isHindi ? 'रद्द करें' : 'Cancel'}
@@ -3444,7 +3481,7 @@ export default function RestaurantPos() {
                 <button
                   type="button"
                   onClick={() => {
-                    setPendingOrderPayload(settleModalOrder);
+                    setPendingOrderPayload({ ...settleModalOrder, isQuickSettle: true });
                     setActiveRunningOrderId(settleModalOrder._id);
                     setShowUpiModal(true);
                     setSettleModalOrder(null);
