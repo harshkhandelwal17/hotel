@@ -2360,8 +2360,15 @@ const CheckIn = () => {
   const isStep2Valid = guests.every((g, idx) => {
     // Every guest must have a name
     if (!g.fullName || !g.fullName.trim()) return false;
-    // Only primary guest MUST have a valid 10-digit mobile
     const cleanMobile = (g.mobileNumber || '').replace(/\D/g, '');
+    if (g.isForeignGuest) {
+      // Foreign / International Guest: accept 7-15 digit international phone OR email, plus Nationality & Passport/ID
+      if (idx === 0 && cleanMobile.length < 7 && !(g.email || '').trim()) return false;
+      if (idx === 0 && !(g.nationality || '').trim()) return false;
+      if (idx === 0 && !((g.passportNumber || g.idProofNumber || '').trim())) return false;
+      return true;
+    }
+    // Indian Guest: primary guest MUST have a valid 10-digit mobile
     if (idx === 0 && cleanMobile.length !== 10) return false;
     return true;
   });
@@ -4563,6 +4570,42 @@ const CheckIn = () => {
                 {/* FORM */}
 
                 <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-6 relative">
+                  {/* Indian vs Foreign / International Guest (FRRO Form-C) Toggle */}
+                  <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+                    <div>
+                      <p className="text-xs font-black text-slate-900">Guest Residency / Compliance Type</p>
+                      <p className="text-[11px] text-slate-500">Switch to Foreign Guest for Passport, Visa &amp; FRRO Form-C details (+Country Code allowed).</p>
+                    </div>
+                    <div className="inline-flex bg-white p-1 rounded-xl border border-slate-200 shadow-2xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleGuestChange(index, 'isForeignGuest', false);
+                          handleGuestChange(index, 'nationality', 'India');
+                          handleGuestChange(index, 'cFormStatus', 'Not Applicable');
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                          !guest.isForeignGuest ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Indian Guest
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleGuestChange(index, 'isForeignGuest', true);
+                          handleGuestChange(index, 'idProofType', 'Passport');
+                          if (!guest.nationality || guest.nationality === 'India') handleGuestChange(index, 'nationality', '');
+                          if (!guest.cFormStatus || guest.cFormStatus === 'Not Applicable') handleGuestChange(index, 'cFormStatus', 'Pending');
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                          guest.isForeignGuest ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        🌍 Foreign Guest (Form-C)
+                      </button>
+                    </div>
+                  </div>
 
                   {guest.isSearching && (
                     <div className="absolute top-6 right-6 text-xs font-bold text-blue-500 flex items-center gap-1 bg-blue-50 px-3 py-1.5 rounded-full">
@@ -4577,7 +4620,7 @@ const CheckIn = () => {
                   {/* MOBILE */}
                   <div>
                     <label className="block text-[10px] font-black text-gray-500 uppercase tracking-widest mb-2">
-                      Mobile Number{' '}
+                      {guest.isForeignGuest ? 'International Phone / WhatsApp' : 'Mobile Number'}{' '}
                       {index === 0 && (
                         <span className="text-red-500">*</span>
                       )}
@@ -4588,8 +4631,12 @@ const CheckIn = () => {
 
                     <input
                       type="tel"
-                      required={index === 0}
-                      placeholder={index === 0 ? "10-digit mobile" : "Mobile (optional)"}
+                      required={index === 0 && !guest.isForeignGuest}
+                      placeholder={
+                        guest.isForeignGuest
+                          ? '+1 555 123 4567 / +44...'
+                          : (index === 0 ? '10-digit mobile' : 'Mobile (optional)')
+                      }
                       value={guest.mobileNumber}
                       onChange={(e) =>
                         handleGuestChange(
@@ -4630,6 +4677,145 @@ const CheckIn = () => {
                       className="w-full px-5 py-4 bg-gray-50 border-2 border-gray-100 rounded-2xl focus:border-black focus:ring-0 outline-none font-black text-lg text-gray-900 transition-colors"
                     />
                   </div>
+
+                  {/* FOREIGN GUEST / FRRO FORM-C DETAILS PANEL */}
+                  {guest.isForeignGuest && (
+                    <div className="md:col-span-2 p-4 sm:p-5 rounded-2xl bg-indigo-50/60 border-2 border-indigo-200/70 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-black text-indigo-900 uppercase tracking-wider">
+                          🌍 Foreign Guest Passport, Visa &amp; FRRO Form-C Details
+                        </span>
+                        <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800">
+                          Submit Form-C within 24h of arrival
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Nationality / Country *</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. USA, UK, Germany, UAE"
+                            value={guest.nationality || ''}
+                            onChange={(e) => handleGuestChange(index, 'nationality', e.target.value)}
+                            className="w-full px-3.5 py-2.5 bg-white border border-indigo-200 rounded-xl text-sm font-bold outline-none focus:border-indigo-600"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Passport Number *</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. Z1234567"
+                            value={guest.passportNumber || ''}
+                            onChange={(e) => {
+                              const val = e.target.value.toUpperCase();
+                              handleGuestChange(index, 'passportNumber', val);
+                              handleGuestChange(index, 'idProofType', 'Passport');
+                              handleGuestChange(index, 'idProofNumber', val);
+                            }}
+                            className="w-full px-3.5 py-2.5 bg-white border border-indigo-200 rounded-xl text-sm font-bold uppercase outline-none focus:border-indigo-600"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Passport Expiry</label>
+                          <input
+                            type="date"
+                            value={guest.passportExpiry || ''}
+                            onChange={(e) => handleGuestChange(index, 'passportExpiry', e.target.value)}
+                            className="w-full px-3.5 py-2.5 bg-white border border-indigo-200 rounded-xl text-sm font-bold outline-none"
+                          />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Visa Number</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. IN12345678"
+                            value={guest.visaNumber || ''}
+                            onChange={(e) => handleGuestChange(index, 'visaNumber', e.target.value.toUpperCase())}
+                            className="w-full px-3.5 py-2.5 bg-white border border-indigo-200 rounded-xl text-sm font-bold uppercase outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Visa Type</label>
+                          <select
+                            value={guest.visaType || ''}
+                            onChange={(e) => handleGuestChange(index, 'visaType', e.target.value)}
+                            className="w-full px-3.5 py-2.5 bg-white border border-indigo-200 rounded-xl text-sm font-bold outline-none"
+                          >
+                            <option value="">Select Visa Type</option>
+                            <option value="Tourist">Tourist</option>
+                            <option value="e-Visa">e-Visa</option>
+                            <option value="Business">Business</option>
+                            <option value="Medical">Medical</option>
+                            <option value="OCI">OCI</option>
+                            <option value="Nepal/Bhutan Exempt">Nepal/Bhutan Exempt</option>
+                            <option value="Other">Other</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Visa Expiry</label>
+                          <input
+                            type="date"
+                            value={guest.visaExpiry || ''}
+                            onChange={(e) => handleGuestChange(index, 'visaExpiry', e.target.value)}
+                            className="w-full px-3.5 py-2.5 bg-white border border-indigo-200 rounded-xl text-sm font-bold outline-none"
+                          />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                        <div>
+                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">India Arrival Date</label>
+                          <input
+                            type="date"
+                            value={guest.indiaArrivalDate || ''}
+                            onChange={(e) => handleGuestChange(index, 'indiaArrivalDate', e.target.value)}
+                            className="w-full px-3.5 py-2.5 bg-white border border-indigo-200 rounded-xl text-sm font-bold outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Arrived From</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. Delhi / London"
+                            value={guest.arrivedFrom || ''}
+                            onChange={(e) => handleGuestChange(index, 'arrivedFrom', e.target.value)}
+                            className="w-full px-3.5 py-2.5 bg-white border border-indigo-200 rounded-xl text-sm font-bold outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Next Destination</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. Jaipur / Mumbai"
+                            value={guest.nextDestination || ''}
+                            onChange={(e) => handleGuestChange(index, 'nextDestination', e.target.value)}
+                            className="w-full px-3.5 py-2.5 bg-white border border-indigo-200 rounded-xl text-sm font-bold outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Form-C Status &amp; Ref</label>
+                          <div className="flex gap-1.5">
+                            <select
+                              value={guest.cFormStatus || 'Pending'}
+                              onChange={(e) => handleGuestChange(index, 'cFormStatus', e.target.value)}
+                              className="w-1/2 px-2 py-2.5 bg-white border border-indigo-200 rounded-xl text-xs font-bold outline-none"
+                            >
+                              <option value="Pending">Pending</option>
+                              <option value="Submitted">Submitted</option>
+                            </select>
+                            <input
+                              type="text"
+                              placeholder="Ref #"
+                              value={guest.cFormNumber || ''}
+                              onChange={(e) => handleGuestChange(index, 'cFormNumber', e.target.value.toUpperCase())}
+                              className="w-1/2 px-2 py-2.5 bg-white border border-indigo-200 rounded-xl text-xs font-bold uppercase outline-none"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {/* ID & DEMOGRAPHICS: ID TYPE, ID NUMBER (WITH VERHOEFF CHECK), GENDER & DOB */}
                   <div className="grid grid-cols-2 gap-4">

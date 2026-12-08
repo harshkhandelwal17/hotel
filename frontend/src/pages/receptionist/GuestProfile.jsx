@@ -343,7 +343,21 @@ const GuestProfile = () => {
                   • {guest.address}
                 </span>
               )}
+              {(guest.isForeignGuest || guest.passportNumber) && (
+                <span className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-800 px-3 py-1 rounded-xl border border-indigo-200 font-bold">
+                  🌍 {guest.nationality || 'International'} • Form-C: {guest.cFormStatus || 'Pending'}
+                </span>
+              )}
             </div>
+
+            {(guest.isForeignGuest || guest.passportNumber) && (
+              <div className="mt-3 p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                <div><span className="text-indigo-600 font-semibold block text-[10px] uppercase">Passport</span><strong className="text-indigo-950">{guest.passportNumber || guest.idProofNumber || '—'}</strong>{guest.passportExpiry ? ` (Exp ${guest.passportExpiry})` : ''}</div>
+                <div><span className="text-indigo-600 font-semibold block text-[10px] uppercase">Visa</span><strong className="text-indigo-950">{guest.visaNumber || '—'}</strong> {guest.visaType ? `(${guest.visaType})` : ''}</div>
+                <div><span className="text-indigo-600 font-semibold block text-[10px] uppercase">Arrival / Route</span><strong className="text-indigo-950">{guest.arrivedFrom || '—'} → {guest.nextDestination || '—'}</strong></div>
+                <div><span className="text-indigo-600 font-semibold block text-[10px] uppercase">FRRO Form-C</span><strong className="text-indigo-950">{guest.cFormStatus || 'Pending'}{guest.cFormNumber ? ` (#${guest.cFormNumber})` : ''}</strong></div>
+              </div>
+            )}
             
             {(guest.idProofImage || guest.idProofImageBack) && (
               <div className="mt-3.5 flex flex-wrap gap-2">

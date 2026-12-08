@@ -107,7 +107,14 @@ const GuestDirectory = () => {
                           {guest.fullName?.charAt(0) || '?'}
                         </div>
                         <div>
-                          <p className="font-black text-gray-900 text-base group-hover:text-indigo-700 transition-colors">{guest.fullName}</p>
+                          <div className="flex items-center gap-2">
+                            <p className="font-black text-gray-900 text-base group-hover:text-indigo-700 transition-colors">{guest.fullName}</p>
+                            {(guest.isForeignGuest || guest.passportNumber) && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                🌍 {guest.nationality || 'Foreign'}
+                              </span>
+                            )}
+                          </div>
                           <p className="text-xs font-bold text-gray-500 mt-0.5 sm:hidden">{guest.mobileNumber || 'No Mobile'}</p>
                         </div>
                       </div>

@@ -55,6 +55,79 @@ const guestSchema = new mongoose.Schema({
     trim: true,
     default: ''
   },
+  // Foreign / International Guest (FRRO Form-C) Compliance Fields
+  isForeignGuest: {
+    type: Boolean,
+    default: false
+  },
+  nationality: {
+    type: String,
+    trim: true,
+    default: 'India'
+  },
+  passportNumber: {
+    type: String,
+    trim: true,
+    uppercase: true,
+    default: ''
+  },
+  passportCountry: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  passportExpiry: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  visaNumber: {
+    type: String,
+    trim: true,
+    uppercase: true,
+    default: ''
+  },
+  visaType: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  visaExpiry: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  indiaArrivalDate: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  arrivedFrom: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  nextDestination: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  purposeOfVisit: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  cFormNumber: {
+    type: String,
+    trim: true,
+    uppercase: true,
+    default: ''
+  },
+  cFormStatus: {
+    type: String,
+    enum: ['Not Applicable', 'Pending', 'Submitted'],
+    default: 'Not Applicable'
+  },
   gstin: {
     type: String,
     trim: true,

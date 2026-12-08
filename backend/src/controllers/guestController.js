@@ -66,7 +66,10 @@ exports.getGuests = async (req, res, next) => {
       filter.$or = [
         { fullName: regex },
         { mobileNumber: regex },
-        { idProofNumber: regex }
+        { idProofNumber: regex },
+        { passportNumber: regex },
+        { nationality: regex },
+        { cFormNumber: regex }
       ];
     }
 

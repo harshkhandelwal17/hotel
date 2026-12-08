@@ -817,6 +817,7 @@ export default function PoliceReportModal({ isOpen, onClose, stays = [], hostels
                         </div>
                         <p className="text-[10px] text-gray-500 truncate mt-0.5">
                           {g.idProofType} • {g.address}
+                          {(g.isForeignGuest || g.passportNumber) ? ` • 🌍 ${g.nationality || 'Foreign'} (Form-C: ${g.cFormStatus || 'Pending'})` : ''}
                         </p>
                       </div>
 
