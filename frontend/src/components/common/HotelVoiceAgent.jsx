@@ -2418,9 +2418,53 @@ export default function HotelVoiceAgent({
           return;
         }
 
-        // 8. UNKNOWN FALLBACK — Offer 1-Tap "Teach Agent" so hotel's own brain learns this phrase permanently!
+        // 8. SMART HOTEL-DOMAIN CATCH-ALL + UNIVERSAL SEARCH (NEVER say "yeh kya hai" for hotel topics!)
+        const isHotelDomainQuery =
+          /\b(?:hotel|hostel|room|rooms|kamra|guest|guests|bill|invoice|rate|tariff|kiraya|gst|tax|booking|reservation|staff|receptionist|cash|upi|card|payment|food|menu|kitchen|restaurant|laundry|ota|report|profit|loss|discount|broker|commission|print|grc|id|aadhaar|police|housekeeping|safai|cleaning|maintenance|dues|checkout|checkin|stay|revenue|collection|expense|kharcha)\b/i.test(clean) ||
+          /(?:होटल|रूम|कमरा|गेस्ट|बिल|किराया|जीएसटी|बुकिंग|स्टाफ|कैश|पेमेंट|खाना|लॉन्ड्री|रिपोर्ट|मुनाफा|ब्रोकर|आधार|पुलिस|सफाई|मेंटेनेंस|बकाया|चेकआउट|चेकइन|कलेक्शन|खर्चा)/.test(clean);
+
+        try {
+          const propAmp = globalProperty && globalProperty !== 'all' ? `&hostel=${encodeURIComponent(globalProperty)}` : '';
+          const sRes = await axios.get(`${API}/api/voice-agent/search?q=${encodeURIComponent(clean)}${propAmp}`);
+          const d = sRes.data?.data || {};
+          const hits = [];
+          if ((d.guests || []).length > 0) hits.push(`Guests: ${d.guests.slice(0, 3).map((g) => `${g.fullName} (${g.phone || '—'})`).join(', ')}`);
+          if ((d.stays || []).length > 0) hits.push(`Stays: ${d.stays.slice(0, 3).map((s) => `Room ${s.room?.roomNumber || '—'} • ${s.guest?.fullName || ''}`).join(', ')}`);
+          if ((d.rooms || []).length > 0) hits.push(`Rooms: ${d.rooms.slice(0, 3).map((r) => `Room ${r.roomNumber} (${r.isOccupied ? 'Occupied' : 'Vacant'}, ₹${r.price24h || 0})`).join(', ')}`);
+          if ((d.reservations || []).length > 0) hits.push(`Bookings: ${d.reservations.slice(0, 3).map((rv) => `${rv.guestName} (#${rv.reservationNumber})`).join(', ')}`);
+          if ((d.expenses || []).length > 0) hits.push(`Expenses: ${d.expenses.slice(0, 3).map((ex) => `${ex.title} ₹${ex.amount}`).join(', ')}`);
+
+          if (hits.length > 0) {
+            const msg = `🔎 "${clean}" ke liye hotel me yeh live records mile:\n• ${hits.join('\n• ')}`;
+            pushMsg('agent', msg);
+            speakReply(`होटल रिकॉर्ड में ${hits.length} मैच मिले हैं, स्क्रीन पर देख सकते हैं।`, `Found matching hotel records on screen.`, voiceLang, voiceSpeakEnabled);
+            return;
+          }
+        } catch (_) {}
+
+        if (isHotelDomainQuery) {
+          const propQuery = globalProperty && globalProperty !== 'all' ? `?hostel=${globalProperty}` : '';
+          try {
+            const snapRes = await axios.get(`${API}/api/voice-agent/snapshot${propQuery}`);
+            const sn = snapRes.data?.data || {};
+            const msg =
+              `🏨 Hotel Live Status: Vacant Rooms ${sn.rooms?.vacantRooms ?? '—'}/${sn.rooms?.totalRooms ?? '—'} • ` +
+              `Aaj Collection ₹${(sn.collection?.todayTotalCollected || 0).toLocaleString('en-IN')} • ` +
+              `Pending Dues ₹${(sn.dues?.totalPendingDues || 0).toLocaleString('en-IN')}.\n` +
+              `Aap seedhe bol sakte hain: "Check-In karo", "Room 104 checkout", "Aaj ka cash batao", ya "Harsh ki detail batao".`;
+            pushMsg('agent', msg, { quickLink: { label: 'Reports & Dashboard →', to: '/reports' } });
+            speakReply(
+              `होटल में अभी ${sn.rooms?.vacantRooms ?? 0} रूम खाली हैं और आज का कलेक्शन ${sn.collection?.todayTotalCollected || 0} रुपये है।`,
+              `Hotel has ${sn.rooms?.vacantRooms ?? 0} vacant rooms and today's collection is ${sn.collection?.todayTotalCollected || 0} rupees.`,
+              voiceLang,
+              voiceSpeakEnabled
+            );
+            return;
+          } catch (_) {}
+        }
+
         const helpMsg =
-          'Mujhe yeh naya phrase samajh nahi aaya — niche 1 tap me sikha dein ki iska matlab kya hai, main hamesha ke liye yaad rakh lunga!';
+          'Mujhe yeh phrase exact samajh nahi aaya — niche 1 tap me sikha dein ki iska matlab kya hai, main hamesha ke liye yaad rakh lunga!';
         pushMsg('agent', helpMsg, { teachPhrase: clean });
         speakReply(
           'यह नया कमांड है, नीचे दिए गए बटन से मुझे सिखा दें।',

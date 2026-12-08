@@ -1505,10 +1505,17 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   }
 
   if (
-    (/\b(?:total\s*revenue|overall\s*revenue|total\s*kamai|month\s*revenue|revenue)\b/i.test(original) || /(?:कुल\s*रेवेन्यू|टोटल\s*रेवेन्यू|टोटल\s*कमाई)/.test(original)) &&
+    (/\b(?:total\s*revenue|overall\s*revenue|total\s*kamai|month\s*revenue|revenue|profit|munafa|pnl|p&l|net\s*income|fayda)\b/i.test(original) || /(?:कुल\s*रेवेन्यू|टोटल\s*रेवेन्यू|टोटल\s*कमाई|मुनाफा|फायदा|प्रॉफिट)/.test(original)) &&
     !/\bcompare\b|\btulna\b/i.test(lower)
   ) {
     return { intent: 'QUERY_REVENUE', raw: original, norm, entities: {} };
+  }
+
+  if (
+    (/\b(?:room\s*rate|tariff|kiraya|price\s*list|rooms?\s*kitne\s*ka)\b/i.test(original) || /(?:रूम\s*(?:रेट|किराया)|कितने\s*का\s*है)/.test(original)) &&
+    !roomNumber && !occupants && !mobileNumber
+  ) {
+    return { intent: 'QUERY_VACANT', raw: original, norm, entities: {} };
   }
 
   const detailNameM = original.match(/(?:^|\b(?:mujhe|batao|show)\s+)([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})\s+(?:ki|ka|ke)\s+(?:detail|details|data|record|profile|info|डिटेल|डाटा|रिकॉर्ड)/i);
@@ -1538,6 +1545,12 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   }
 
   // 5B. INTENT: OPEN GLOBAL SYSTEM MODALS (Police Report, Shortcuts, Language, Change Password, Command Palette)
+  if (/\b(?:grc|registration\s*card|invoice|bill\s*print|receipt|print\s*bill)\b/i.test(original) || /(?:बिल\s*प्रिंट|रसीद|जीआरसी)/.test(original)) {
+    return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/checkouts', label: 'Stays & Billing (GRC / Invoice)' } };
+  }
+  if (/\b(?:gst|tax|discount|broker|commission|extra\s*bed)\b/i.test(original) || /(?:जीएसटी|टैक्स|डिस्काउंट|ब्रोकर|कमीशन|एक्स्ट्रा\s*बेड)/.test(original)) {
+    return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/checkin', label: 'Check-In (GST / Broker / Discount)' } };
+  }
   if (/\b(?:police\s*report|police\s*verification|c[\s-]*form|police\s*register)\b/i.test(original) || /(?:पुलिस\s*रिपोर्ट|पुलिस\s*वेरिफिकेशन|पुलिस\s*रजिस्टर)/.test(original)) {
     return { intent: 'OPEN_MODAL', raw: original, norm, entities: { modal: 'police_report', label: 'Police Verification Report' } };
   }

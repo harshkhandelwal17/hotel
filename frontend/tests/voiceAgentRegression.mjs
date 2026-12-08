@@ -234,6 +234,21 @@ const cases = [
     check: (r) => r.intent === 'QUERY_GUEST' && /Harsh/i.test(r.entities?.guestName || '')
   },
   {
+    name: 'Owner Query: profit / munafa',
+    run: () => parseHotelVoiceCommand('aaj ka profit munafa kitna hua', { rooms, activeStays }),
+    check: (r) => r.intent === 'QUERY_REVENUE'
+  },
+  {
+    name: 'Owner Query: room rate / kiraya list',
+    run: () => parseHotelVoiceCommand('room rate kya hai', { rooms, activeStays }),
+    check: (r) => r.intent === 'QUERY_VACANT'
+  },
+  {
+    name: 'Hotel Module: GRC / invoice print',
+    run: () => parseHotelVoiceCommand('bill print grc chahiye', { rooms, activeStays }),
+    check: (r) => r.intent === 'NAVIGATE' && r.entities?.path === '/checkouts'
+  },
+  {
     name: 'Cancel / Reset flow',
     run: () => parseHotelVoiceCommand('cancel kardo', { rooms, activeStays, hasPendingAction: true }),
     check: (r) => r.intent === 'CANCEL'
