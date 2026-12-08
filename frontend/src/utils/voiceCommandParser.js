@@ -275,7 +275,12 @@ function extractGuestName(originalRaw, norm, roomNumber, mobileNumber, activeSta
     const full = (st.guest?.fullName || '').trim();
     if (full.length >= 3) {
       const parts = full.toLowerCase().split(/\s+/).filter((p) => p.length >= 3);
-      if (lowerOrig.includes(full.toLowerCase()) || (parts.length > 0 && parts.every((p) => lowerOrig.includes(p)))) {
+      const escapeRe = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (
+        lowerOrig.includes(full.toLowerCase()) ||
+        (parts.length > 0 && parts.every((p) => lowerOrig.includes(p))) ||
+        parts.some((p) => p.length >= 4 && new RegExp(`\\b${escapeRe(p)}\\b`, 'i').test(lowerOrig))
+      ) {
         return full;
       }
     }
@@ -1488,14 +1493,16 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   if (/\bota\b/i.test(lower) && !/\b(?:kholo|open|jao)\b/i.test(original) && !/\b(?:kya\s*hota|what\s*is|kaise)\b/i.test(original)) {
     return { intent: 'QUERY_OTA', raw: original, norm, entities: {} };
   }
-  // 5A-Owner. Staff / Receptionist Earnings & Names, Yesterday/Today Collection, Guest Count, Revenue, Guest Detail
+  // 5A-Owner. Staff / Receptionist / Working Person Earnings & Cash in Hand
   if (
-    (/\b(?:receptionist|staff|employee)\b/i.test(original) || /रिसेप्शनिस्ट|स्टाफ/.test(original)) &&
-    (/\b(?:earn|kamai|collection|kamaya|jama|kitna|revenue)\b/i.test(lower) || /(?:कमाया|कमाई|कलेक्शन|कितना)/.test(original))
+    (/\b(?:receptionist|staff|employee|working\s*person|operator|manager|kaam\s*karne)\b/i.test(original) ||
+      /रिसेप्शनिस्ट|स्टाफ/.test(original) ||
+      (/\b(?:usne|uske\s*(?:paas|pas)|kiske\s*(?:paas|pas))\b/i.test(original) && /\b(?:collect|cash|earn|kamaya)\b/i.test(original))) &&
+    (/\b(?:earn|kamai|collection|kamaya|jama|kitna|revenue|collect|cash)\b/i.test(`${lower} ${original}`) || /(?:कमाया|कमाई|कलेक्शन|कितना|कैश)/.test(original))
   ) {
-    const staffM = original.match(/\b(?:mere|hamare|staff|receptionist)?\s*([A-Za-z\u0900-\u097F]{2,20})\s*(?:receptionist|staff)\b/i)
-      || original.match(/\b(?:receptionist|staff)\s*([A-Za-z\u0900-\u097F]{2,20})\b/i);
-    const sCandidate = staffM?.[1] && !/^(?:mere|hamare|kaun|kis|sab|all|total|aaj|ne)$/i.test(staffM[1]) ? staffM[1] : '';
+    const staffM = original.match(/\b(?:mere|hamare|staff|receptionist)?\s*([A-Za-z\u0900-\u097F]{2,20})\s*(?:receptionist|staff|operator)\b/i)
+      || original.match(/\b(?:receptionist|staff|operator)\s*([A-Za-z\u0900-\u097F]{2,20})\b/i);
+    const sCandidate = staffM?.[1] && !/^(?:mere|hamare|kaun|kis|sab|all|total|aaj|ne|working|person)$/i.test(staffM[1]) ? staffM[1] : '';
     return { intent: 'QUERY_STAFF_EARNINGS', raw: original, norm, entities: { staffName: sCandidate } };
   }
 
@@ -1536,7 +1543,9 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     return { intent: 'QUERY_VACANT', raw: original, norm, entities: {} };
   }
 
-  const detailNameM = original.match(/(?:^|\b(?:mujhe|batao|show)\s+)([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})\s+(?:ki|ka|ke)\s+(?:detail|details|data|record|profile|info|डिटेल|डाटा|रिकॉर्ड)/i);
+  const detailNameM =
+    original.match(/\bguest\s+(?:jo\s+)?([A-Za-z\u0900-\u097F]{2,25})(?:\s+hai)?/i) ||
+    original.match(/(?:^|\b(?:mujhe|batao|show)\s+)([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})\s+(?:ki|ka|ke|uski|uska)\s+(?:detail|details|data|record|profile|info|डिटेल|डाटा|रिकॉर्ड)/i);
   if (
     agentMemory?.lastIntent !== 'CHECK_IN' &&
     !/\b(?:directory|page|tab|kholo|open)\b/i.test(`${lower} ${original}`) &&
@@ -1544,7 +1553,9 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
       (/\b(?:guest\s*record|guest\s*history|customer\s*detail|purana\s*guest|pehle\s*aaya)\b/i.test(original) || /(?:गेस्ट\s*(?:रिकॉर्ड|हिस्ट्री)|पुराना\s*गेस्ट|पहले\s*आया)/.test(original)) ||
       (/\bguest\b/i.test(original) && (guestName || mobileNumber) && occupants === null && !/\bcheckin\b/i.test(lower)))
   ) {
-    const pickedName = guestName || detailNameM?.[1]?.replace(/^(?:mujhe|bhai|sir|mere|hotel)\s+/i, '').trim() || '';
+    const rawCand = (detailNameM?.[1] || '').replace(/^(?:mujhe|bhai|sir|mere|hotel|jo)\s+/i, '').trim();
+    const isStop = /^(?:kitne|kaun|kon|kya|record|history|aaye|aye|total|sab)$/i.test(rawCand);
+    const pickedName = guestName || (!isStop ? rawCand : '') || '';
     if (pickedName || mobileNumber) {
       return { intent: 'QUERY_GUEST', raw: original, norm, entities: { guestName: pickedName, mobileNumber } };
     }

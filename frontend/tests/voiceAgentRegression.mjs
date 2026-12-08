@@ -274,6 +274,19 @@ const cases = [
     check: (r) => r.intent === 'QUERY_ANALYTICS' && r.entities?.range === 'last_30_days'
   },
   {
+    name: 'Owner Query: working person cash & collection',
+    run: () => parseHotelVoiceCommand('mere working person ne kitna collect kiya uske paas kitna cash hai', { rooms, activeStays }),
+    check: (r) => r.intent === 'QUERY_STAFF_EARNINGS'
+  },
+  {
+    name: 'Owner Query: guest jo Abhishek hai uski detail do',
+    run: () => parseHotelVoiceCommand('guest jo Abhishek hai uski detail do', {
+      rooms,
+      activeStays: [...activeStays, { _id: 's3', room: { roomNumber: '13' }, guest: { fullName: 'Abhishek Yadav' } }]
+    }),
+    check: (r) => r.intent === 'QUERY_GUEST' && /Abhishek/i.test(r.entities?.guestName || '')
+  },
+  {
     name: 'Cancel / Reset flow',
     run: () => parseHotelVoiceCommand('cancel kardo', { rooms, activeStays, hasPendingAction: true }),
     check: (r) => r.intent === 'CANCEL'

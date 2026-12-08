@@ -2250,10 +2250,18 @@ export default function HotelVoiceAgent({
             pushMsg('agent', msg);
             speakReply(`${hit.name} ne aaj total ${hit.total} rupaye collect kiye hain.`, `${hit.name} collected ${hit.total} rupees today.`, voiceLang, voiceSpeakEnabled);
           } else if (breakdown.length > 0) {
-            const lines = breakdown.slice(0, 5).map((s) => `${s.name}: ₹${s.total.toLocaleString('en-IN')}`).join(' • ');
-            const msg = `👥 Aaj ka Staff-wise Collection: ${lines}`;
+            const lines = breakdown
+              .slice(0, 5)
+              .map((s) => `${s.name}: Total ₹${s.total.toLocaleString('en-IN')} (Cash ₹${s.cash.toLocaleString('en-IN')}, UPI ₹${s.upi.toLocaleString('en-IN')})`)
+              .join('\n• ');
+            const msg = `👥 Aaj ka Staff-wise Collection & Cash:\n• ${lines}`;
             pushMsg('agent', msg);
-            speakReply(`Aaj ka staff wise collection screen par dikh raha hai.`, `Today's staff-wise collection is shown on screen.`, voiceLang, voiceSpeakEnabled);
+            speakReply(
+              `${breakdown[0].name} ke paas Cash ${breakdown[0].cash} rupaye aur total collection ${breakdown[0].total} rupaye hai.`,
+              `${breakdown[0].name} collected ${breakdown[0].total} rupees today including ${breakdown[0].cash} in cash.`,
+              voiceLang,
+              voiceSpeakEnabled
+            );
           } else {
             pushMsg('agent', 'Aaj abhi tak kisi receptionist ki payment entry record nahi hui hai.');
             speakReply('Aaj abhi tak koi payment entry nahi hui hai.', 'No staff payments recorded today yet.', voiceLang, voiceSpeakEnabled);
@@ -2311,11 +2319,22 @@ export default function HotelVoiceAgent({
             speakReply(`${searchVal} का कोई गेस्ट रिकॉर्ड नहीं मिला।`, `No guest found matching ${searchVal}.`, voiceLang, voiceSpeakEnabled);
           } else {
             const g = list[0];
-            const msg = `👤 Guest mila: ${g.fullName} • Mobile: ${g.phone || '—'} • Total Visits: ${g.totalVisits || 1}${g.city ? ` • City: ${g.city}` : ''}.`;
+            const activeMatch = activeStays.find(
+              (s) =>
+                String(s.guest?._id || '') === String(g._id) ||
+                (g.fullName && (s.guest?.fullName || '').toLowerCase().includes(g.fullName.toLowerCase()))
+            );
+            const dueAmt = activeMatch ? Math.max(0, (Number(activeMatch.totalAmount) || 0) - (Number(activeMatch.paidAmount) || 0)) : 0;
+            const stayLine = activeMatch
+              ? ` • Currently in Room ${activeMatch.room?.roomNumber || '—'} (Bill ₹${activeMatch.totalAmount || 0}, Paid ₹${activeMatch.paidAmount || 0}, Pending ₹${dueAmt})`
+              : '';
+            const msg = `👤 Guest mila: ${g.fullName} • Mobile: ${g.phone || '—'} • Total Visits: ${g.totalVisits || 1}${g.city ? ` • City: ${g.city}` : ''}${stayLine}.`;
             pushMsg('agent', msg, { quickLink: { label: `${g.fullName} Profile →`, to: `/guests/${g._id}` } });
             speakReply(
-              `गेस्ट ${g.fullName} मिल गए हैं, मोबाइल नंबर ${g.phone || ''}। ये पहले ${g.totalVisits || 1} बार आ चुके हैं।`,
-              `Found guest ${g.fullName}, phone ${g.phone || ''}, total visits ${g.totalVisits || 1}.`,
+              activeMatch
+                ? `${g.fullName} abhi Room ${activeMatch.room?.roomNumber || ''} me ruke hain, mobile ${g.phone || ''}, aur pending balance ${dueAmt} rupaye hai.`
+                : `Guest ${g.fullName} mil gaye hain, mobile number ${g.phone || ''}, total visits ${g.totalVisits || 1}.`,
+              `Found guest ${g.fullName}, phone ${g.phone || ''}${activeMatch ? `, currently in Room ${activeMatch.room?.roomNumber || ''} with ${dueAmt} rupees due` : ''}.`,
               voiceLang,
               voiceSpeakEnabled
             );
