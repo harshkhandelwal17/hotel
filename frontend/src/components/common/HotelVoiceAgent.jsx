@@ -409,6 +409,8 @@ export default function HotelVoiceAgent({
     if (localSaved) setVoiceBrain(localSaved);
 
     const propQ = globalProperty && globalProperty !== 'all' ? `?hostel=${globalProperty}` : '';
+    // Silently pre-warm local Ollama in RAM when Voice OS opens so semantic queries respond fast
+    axios.post(`${API}/api/voice-agent/interpret`, { warmup: true }, { timeout: 4000 }).catch(() => {});
     axios
       .get(`${API}/api/voice-agent/brain${propQ}`)
       .then((res) => {

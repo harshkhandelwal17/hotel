@@ -760,6 +760,7 @@ exports.interpretVoiceWithAI = async (req, res) => {
   try {
     const {
       transcript = '',
+      warmup = false,
       conversationHistory = [],
       activeFlow = null,
       hasPendingAction = false,
@@ -769,16 +770,16 @@ exports.interpretVoiceWithAI = async (req, res) => {
     } = req.body;
 
     const clean = String(transcript || '').trim();
-    if (!clean) {
+    if (!clean && !warmup) {
       return res.status(400).json({ success: false, message: 'Transcript required' });
     }
 
     const ollamaUrl = (process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/+$/, '');
     const preferredModels = [
       process.env.OLLAMA_MODEL,
+      'qwen2.5:1.5b',
       'qwen2.5:3b',
       'qwen2.5:7b',
-      'qwen2.5:1.5b',
       'qwen2.5:latest',
       'llama3.2:3b',
       'llama3.2:latest',
@@ -828,6 +829,16 @@ exports.interpretVoiceWithAI = async (req, res) => {
 
     if (!chosenModel) {
       return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Ollama offline — using local open-source NLP' });
+    }
+
+    if (warmup) {
+      fetch(`${ollamaUrl}/api/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: chosenModel, prompt: 'hi', stream: false, keep_alive: '30m', options: { num_predict: 1 } }),
+        signal: AbortSignal.timeout(15000)
+      }).catch(() => {});
+      return res.status(200).json({ success: true, warmed: chosenModel });
     }
 
     const nowIst = new Date().toLocaleString('en-IN', {
@@ -930,7 +941,7 @@ Entity rules (extract ONLY what is genuinely stated; never guess):
         stream: false,
         format: 'json',
         keep_alive: '30m',
-        options: { temperature: 0.1, num_predict: 260, num_ctx: 2048 },
+        options: { temperature: 0.05, num_predict: 160, num_ctx: 1024 },
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userContextMsg }
