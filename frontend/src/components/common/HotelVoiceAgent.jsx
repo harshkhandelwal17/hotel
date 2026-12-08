@@ -527,9 +527,37 @@ export default function HotelVoiceAgent({
           if (location.pathname !== '/checkin') {
             navigate('/checkin');
           }
-          setTimeout(() => {
-            window.dispatchEvent(new CustomEvent('voiceCheckInSubmit'));
-          }, 120);
+          const submitRes = await new Promise((resolve) => {
+            let done = false;
+            const timer = setTimeout(() => {
+              if (done) return;
+              done = true;
+              window.removeEventListener('voiceCheckInSubmitResult', onRes);
+              resolve({ success: true });
+            }, 4500);
+            const onRes = (ev) => {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
+              window.removeEventListener('voiceCheckInSubmitResult', onRes);
+              resolve(ev?.detail || { success: false, message: 'Validation failed' });
+            };
+            window.addEventListener('voiceCheckInSubmitResult', onRes);
+            setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('voiceCheckInSubmit'));
+            }, 120);
+          });
+          if (!submitRes.success) {
+            const errTxt = `⚠️ Check-In submit nahi hua: ${submitRes.message || 'Required details bhariye.'}`;
+            pushMsg('agent', errTxt);
+            speakReply(
+              `चेक इन पूरा नहीं हुआ: ${submitRes.message || 'ज़रूरी जानकारी भरें।'}`,
+              `Check-in could not be submitted: ${submitRes.message || 'Please fill required details.'}`,
+              voiceLang,
+              voiceSpeakEnabled
+            );
+            return;
+          }
           playSuccessChime();
           const msg = `✅ Room ${act.roomNumber} (${act.guestName}) ka Check-In submit kar diya gaya!`;
           pushMsg('agent', msg);
@@ -1554,6 +1582,9 @@ export default function HotelVoiceAgent({
               : { label: 'Payment', val: 'Kitna?', ok: false },
             draft.guestName ? { label: 'Guest', val: draft.guestName, ok: true } : { label: 'Guest Name', val: 'Step 2', ok: false },
             draft.mobileNumber ? { label: 'Mobile', val: draft.mobileNumber, ok: true } : { label: 'Mobile', val: 'Step 2', ok: false },
+            ...(Number(draft.occupants) >= 2
+              ? [draft.guest2Name ? { label: 'Guest 2', val: draft.guest2Name, ok: true } : { label: 'Guest 2', val: 'Naam?', ok: false }]
+              : []),
             ...(draft.idProofNumber ? [{ label: draft.idProofType || 'ID', val: draft.idProofNumber, ok: true }] : []),
             ...(draft.address ? [{ label: 'Address', val: draft.address, ok: true }] : []),
             ...(draft.gender ? [{ label: 'Gender', val: draft.gender, ok: true }] : [])
@@ -1569,6 +1600,7 @@ export default function HotelVoiceAgent({
           }
           if (!draft.guestName) missing.push({ key: 'guestName', label: 'guest ka naam' });
           if (!draft.mobileNumber || draft.mobileNumber.length !== 10) missing.push({ key: 'mobileNumber', label: 'mobile number' });
+          if (Number(draft.occupants) >= 2 && !draft.guest2Name) missing.push({ key: 'guest2Name', label: '2nd guest ka naam' });
 
           const nextMissing = missing[0] || null;
           setAskedSlotState(nextMissing ? nextMissing.key : '');
@@ -1634,7 +1666,20 @@ export default function HotelVoiceAgent({
                 hi: step1JustFinished ? 'अब गेस्ट का नाम?' : 'गेस्ट का नाम?',
                 en: step1JustFinished ? 'Step 1 done. Guest name?' : 'Guest name?'
               },
-              mobileNumber: { text: 'Mobile number?', hi: 'मोबाइल नंबर?', en: 'Mobile number?' }
+              mobileNumber: {
+                text: parsed.entities?.incompleteMobile
+                  ? `Ye ${parsed.entities.incompleteMobile.length} digit ka number aaya (${parsed.entities.incompleteMobile}), please 10 digit ka poora mobile number bolein!`
+                  : 'Mobile number?',
+                hi: parsed.entities?.incompleteMobile
+                  ? `यह ${parsed.entities.incompleteMobile.length} अंक का नंबर है, कृपया 10 अंक का पूरा मोबाइल नंबर बोलें।`
+                  : 'मोबाइल नंबर?',
+                en: parsed.entities?.incompleteMobile ? 'Please speak full 10-digit mobile number.' : 'Mobile number?'
+              },
+              guest2Name: {
+                text: '2nd guest ka naam kya hai?',
+                hi: 'दूसरे गेस्ट का नाम क्या है?',
+                en: 'What is the second guest name?'
+              }
             };
             const ask = promptMap[nextMissing.key] || { text: `${nextMissing.label}?`, hi: `${nextMissing.label}?`, en: `${nextMissing.label}?` };
             const useAiReply = Boolean(parsed.aiReplyHi && parsed.aiReplyHi.length >= 2 && parsed.aiReplyHi.length <= 160);
@@ -2140,6 +2185,59 @@ export default function HotelVoiceAgent({
           speakReply(
             ota.enabled ? `ओटीए सिंक चालू है।` : 'ओटीए सिंक अभी बंद है।',
             ota.enabled ? `OTA sync is active.` : 'OTA sync is currently disabled.',
+            voiceLang,
+            voiceSpeakEnabled
+          );
+          return;
+        }
+
+        if (parsed.intent === 'QUERY_STAFF_EARNINGS') {
+          const propQuery = globalProperty && globalProperty !== 'all' ? `?hostel=${globalProperty}` : '';
+          const snapRes = await axios.get(`${API}/api/voice-agent/snapshot${propQuery}`);
+          const breakdown = snapRes.data?.data?.staff?.breakdown || [];
+          const qStaff = (parsed.entities?.staffName || '').trim().toLowerCase();
+          const hit = qStaff ? breakdown.find((s) => s.name.toLowerCase().includes(qStaff)) : null;
+          if (hit) {
+            const msg = `👤 ${hit.name} ne aaj ₹${hit.total.toLocaleString('en-IN')} collect kiya (Cash ₹${hit.cash.toLocaleString('en-IN')}, UPI ₹${hit.upi.toLocaleString('en-IN')}, ${hit.count} entries).`;
+            pushMsg('agent', msg);
+            speakReply(`${hit.name} ने आज कुल ${hit.total} रुपये कलेक्ट किए हैं।`, `${hit.name} collected ${hit.total} rupees today.`, voiceLang, voiceSpeakEnabled);
+          } else if (breakdown.length > 0) {
+            const lines = breakdown.slice(0, 5).map((s) => `${s.name}: ₹${s.total.toLocaleString('en-IN')}`).join(' • ');
+            const msg = `👥 Aaj ka Staff-wise Collection: ${lines}`;
+            pushMsg('agent', msg);
+            speakReply(`आज का स्टाफ वाइज कलेक्शन स्क्रीन पर दिख रहा है।`, `Today's staff-wise collection is shown on screen.`, voiceLang, voiceSpeakEnabled);
+          } else {
+            pushMsg('agent', 'Aaj abhi tak kisi receptionist ki payment entry record nahi hui hai.');
+            speakReply('आज अभी तक कोई पेमेंट एंट्री नहीं हुई है।', 'No staff payments recorded today yet.', voiceLang, voiceSpeakEnabled);
+          }
+          return;
+        }
+
+        if (parsed.intent === 'QUERY_GUEST_COUNT') {
+          const propQuery = globalProperty && globalProperty !== 'all' ? `?hostel=${globalProperty}` : '';
+          const snapRes = await axios.get(`${API}/api/voice-agent/snapshot${propQuery}`);
+          const g = snapRes.data?.data?.guests || {};
+          const msg = `👥 Guests Arrival: Aaj ${g.todayGuestsCount || 0} guests (${g.todayStaysCount || 0} check-ins) aaye • Kal ${g.yesterdayGuestsCount || 0} guests (${g.yesterdayStaysCount || 0} check-ins) aaye the.`;
+          pushMsg('agent', msg);
+          speakReply(
+            `आज कुल ${g.todayGuestsCount || 0} गेस्ट आए हैं और कल ${g.yesterdayGuestsCount || 0} गेस्ट आए थे।`,
+            `Today ${g.todayGuestsCount || 0} guests arrived, and yesterday ${g.yesterdayGuestsCount || 0} guests arrived.`,
+            voiceLang,
+            voiceSpeakEnabled
+          );
+          return;
+        }
+
+        if (parsed.intent === 'QUERY_REVENUE') {
+          const propQuery = globalProperty && globalProperty !== 'all' ? `?hostel=${globalProperty}` : '';
+          const snapRes = await axios.get(`${API}/api/voice-agent/snapshot${propQuery}`);
+          const rev = snapRes.data?.data?.revenue || {};
+          const col = snapRes.data?.data?.collection || {};
+          const msg = `💰 Revenue Report: Aaj ₹${(col.todayTotalCollected || 0).toLocaleString('en-IN')} • Is Mahine ₹${(rev.monthRevenue || 0).toLocaleString('en-IN')} • Total All-Time Revenue ₹${(rev.allTimeRevenue || 0).toLocaleString('en-IN')}.`;
+          pushMsg('agent', msg);
+          speakReply(
+            `आज की कमाई ${col.todayTotalCollected || 0} रुपये, इस महीने की ${rev.monthRevenue || 0} रुपये, और कुल रेवेन्यू ${rev.allTimeRevenue || 0} रुपये है।`,
+            `Today's revenue is ${col.todayTotalCollected || 0}, this month ${rev.monthRevenue || 0}, and total revenue is ${rev.allTimeRevenue || 0} rupees.`,
             voiceLang,
             voiceSpeakEnabled
           );

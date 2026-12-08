@@ -232,9 +232,9 @@ function extractStep2Details(norm, original) {
     }
   }
 
-  // 4. Address extraction ("address Indore Vijay Nagar dalo", "address me Jaipur likho", "pata Bhopal hai")
+  // 4. Address extraction ("address Indore Vijay Nagar dalo", "address dalna hai Jaipur", "pata Bhopal hai")
   const addrMatch =
-    norm.match(/\baddress\s*(?:me|mein|is|hai|:|-)?\s*([A-Za-z0-9\u0900-\u097F,.\-\/\s]{2,90})/i);
+    norm.match(/\baddress\s*(?:dalna\s*hai|daalna\s*hai|likhna\s*hai|dena\s*hai|me|mein|is|hai|:|-)?\s*([A-Za-z0-9\u0900-\u097F,.\-\/\s]{2,90})/i);
   if (addrMatch) {
     const cleanedAddr = addrMatch[1]
       .replace(/\b(?:dalo|daalo|dal|daal|likho|likh|set|update|change|badlo|add|karo|karna|kardo|kar|do|hai|hain|me|mein|ko|please)\b/gi, ' ')
@@ -294,7 +294,7 @@ function extractGuestName(originalRaw, norm, roomNumber, mobileNumber, activeSta
   // 3. Only allow leftover-word name fallback when the agent explicitly asked for guestName,
   // OR when a 10-digit mobileNumber was spoken in the same one-shot walk-in command.
   // This prevents random Hindi/Hinglish phrases ("फुल पेड", "रूम खाली है", "इंदौर से") from leaking into guestName!
-  if (askedSlot !== 'guestName' && !mobileNumber) {
+  if (askedSlot !== 'guestName' && askedSlot !== 'guest2Name' && !mobileNumber) {
     return '';
   }
 
@@ -888,15 +888,26 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     }
   }
 
+  // Guard: NEVER treat a mobile/phone number (or partial 8-9 digit mobile) as room rate / advance!
+  const isMobileCtx =
+    askedSlot === 'mobileNumber' ||
+    askedSlot === 'mobile' ||
+    /\b(?:mobile|phone|mob)\b/i.test(norm);
+  const compactDigitsOnly = normWithoutMobile.replace(/[\s-]+/g, '');
+  const partialMobM = !mobileNumber ? compactDigitsOnly.match(/\b([6-9]\d{7,8})\b/) : null;
+  const incompleteMobile = partialMobM && isMobileCtx ? partialMobM[1] : '';
+
   // Generic numeric money extraction fallback (numbers >= 50 that aren't roomNumber or mobile)
   // Guard: a single unlabelled number ONLY sets totalAmount when a money/rate cue is present or askedSlot === 'rate',
-  // preventing house numbers / sector numbers / stray digits from polluting Room Rate!
+  // preventing house numbers / sector numbers / mobile numbers from polluting Room Rate!
   const hasMoneyOrRateCue =
     /\b(?:rupees|rate|tariff|price|kiraya|total|bill|charge|me|cash|upi|card|khata)\b/i.test(normWithoutMobile) ||
     /(?:रुपये|रुपए|रुपया|किराया|रेट|में)/.test(original);
-  const moneyNums = (normWithoutMobile.match(/\b\d{2,6}\b/g) || [])
-    .map(Number)
-    .filter((n) => n >= 50 && String(n) !== roomNumber && (!mobileNumber || !mobileNumber.includes(String(n))));
+  const moneyNums = isMobileCtx
+    ? []
+    : (normWithoutMobile.match(/\b\d{2,6}\b/g) || [])
+        .map(Number)
+        .filter((n) => n >= 50 && n < 30000 && String(n) !== roomNumber && (!mobileNumber || !mobileNumber.includes(String(n))));
 
   if (totalAmount === null && moneyNums.length > 0 && !(agentMemory?.lastIntent === 'CHECK_IN' && askedSlot === 'payment')) {
     if (moneyNums.length >= 2 && (hasMoneyOrRateCue || askedSlot === 'rate' || agentMemory?.lastIntent === 'CHECK_IN')) {
@@ -928,6 +939,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     isMorningCheckout ||
     explicitZeroAdvance ||
     backdatedInfo.isBackdated ||
+    Boolean(incompleteMobile) ||
     Boolean(step2Info.address || step2Info.idProofNumber || step2Info.idProofType || step2Info.gender)
   );
 
@@ -958,10 +970,10 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   // IMPORTANT: If user speaks a correction like "Nahi room 105 kar do" or "UPI se kar do" (hasAnyEntity === true),
   // do NOT cancel — fall through to live-update the active flow!
   if (hasPendingAction && !hasAnyEntity) {
-    if (/^(?:haan|ha|han|yes|ok|okay|confirm|done|pakka|theek|thik|kar\s*do|kardo|proceed|submit|ji|हाँ|हां|जी|ठीक|कन्फर्म)/i.test(original.trim())) {
+    if (/^(?:(?:haan|ha|han|ji)\s+)?(?:haan|ha|han|yes|ok+|okay|confirm|done|pakka|theek|thik|kar\s*do|kardo|proceed|submit|ji|हाँ|हां|जी|ठीक|कन्फर्म|सबमिट)(?:\s*(?:karo|kardo|kar\s*do|करो|कर\s*दो))?$/i.test(original.trim())) {
       return { intent: 'CONFIRM', raw: original, norm };
     }
-    if (/^(?:nahi|nahin|no|cancel|ruko|stop|mat\s*karo|नहीं|कैंसिल|रुको)/i.test(original.trim())) {
+    if (/^(?:nahi|nahin|no|cancel|ruko|stop|mat\s*karo|नहीं|कैंसिल|रुको)(?:\s*(?:karo|kardo|kar\s*do|करो|कर\s*दो))?$/i.test(original.trim())) {
       return { intent: 'CANCEL', raw: original, norm };
     }
   }
@@ -1004,10 +1016,14 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
         changedFields,
         entities: {
           roomNumber: nextRoom,
-          guestName: (prev.guestName && !explicitNameGiven && (step2Info.address || step2Info.idProofNumber || step2Info.gender))
-            ? prev.guestName
-            : (guestName || prev.guestName || ''),
+          guestName: askedSlot === 'guest2Name'
+            ? (prev.guestName || '')
+            : ((prev.guestName && !explicitNameGiven && (step2Info.address || step2Info.idProofNumber || step2Info.gender))
+                ? prev.guestName
+                : (guestName || prev.guestName || '')),
+          guest2Name: askedSlot === 'guest2Name' ? (guestName || prev.guest2Name || '') : (prev.guest2Name || ''),
           mobileNumber: mobileNumber || prev.mobileNumber || '',
+          incompleteMobile: incompleteMobile || '',
           address: step2Info.address || prev.address || '',
           idProofType: step2Info.idProofType || prev.idProofType || 'Aadhaar',
           idProofNumber: step2Info.idProofNumber || prev.idProofNumber || '',
@@ -1468,15 +1484,47 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   if (/\bota\b/i.test(lower) && !/\b(?:kholo|open|jao)\b/i.test(original) && !/\b(?:kya\s*hota|what\s*is|kaise)\b/i.test(original)) {
     return { intent: 'QUERY_OTA', raw: original, norm, entities: {} };
   }
+  // 5A-Owner. Staff / Receptionist Earnings, Today/Yesterday Guest Count, Total Revenue, Cash/UPI today, Guest Detail Lookup
+  if (
+    (/\b(?:receptionist|staff|employee)\b/i.test(original) || /रिसेप्शनिस्ट|स्टाफ/.test(original)) &&
+    (/\b(?:earn|kamai|collection|kamaya|jama|kitna|revenue)\b/i.test(lower) || /(?:कमाया|कमाई|कलेक्शन|कितना)/.test(original))
+  ) {
+    const staffM = original.match(/\b(?:mere|hamare|staff|receptionist)?\s*([A-Za-z\u0900-\u097F]{2,20})\s*(?:receptionist|staff)\b/i)
+      || original.match(/\b(?:receptionist|staff)\s*([A-Za-z\u0900-\u097F]{2,20})\b/i);
+    const sCandidate = staffM?.[1] && !/^(?:mere|hamare|kaun|kis|sab|all|total|aaj|ne)$/i.test(staffM[1]) ? staffM[1] : '';
+    return { intent: 'QUERY_STAFF_EARNINGS', raw: original, norm, entities: { staffName: sCandidate } };
+  }
+
+  if (
+    (/\b(?:kitne|total|how\s*many)\b/i.test(original) || /कितने|कुल/.test(original)) &&
+    (/\b(?:guest|guests|aaye|aye|checkin|arrived)\b/i.test(original) || /गेस्ट|आए/.test(original)) &&
+    (/\b(?:aaj|kal|today|yesterday|total)\b/i.test(original) || /आज|कल/.test(original)) &&
+    !roomNumber && !mobileNumber && !/\boccupied\b|\bvacant\b/i.test(lower)
+  ) {
+    return { intent: 'QUERY_GUEST_COUNT', raw: original, norm, entities: {} };
+  }
+
+  if (
+    (/\b(?:total\s*revenue|overall\s*revenue|total\s*kamai|month\s*revenue|revenue)\b/i.test(original) || /(?:कुल\s*रेवेन्यू|टोटल\s*रेवेन्यू|टोटल\s*कमाई)/.test(original)) &&
+    !/\bcompare\b|\btulna\b/i.test(lower)
+  ) {
+    return { intent: 'QUERY_REVENUE', raw: original, norm, entities: {} };
+  }
+
+  const detailNameM = original.match(/(?:^|\b(?:mujhe|batao|show)\s+)([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})\s+(?:ki|ka|ke)\s+(?:detail|details|data|record|profile|info|डिटेल|डाटा|रिकॉर्ड)/i);
   if (
     agentMemory?.lastIntent !== 'CHECK_IN' &&
     !/\b(?:directory|page|tab|kholo|open)\b/i.test(`${lower} ${original}`) &&
-    ((/\b(?:guest\s*record|guest\s*history|customer\s*detail|purana\s*guest|pehle\s*aaya)\b/i.test(original) || /(?:गेस्ट\s*(?:रिकॉर्ड|हिस्ट्री)|पुराना\s*गेस्ट|पहले\s*आया)/.test(original)) ||
+    (detailNameM ||
+      (/\b(?:guest\s*record|guest\s*history|customer\s*detail|purana\s*guest|pehle\s*aaya)\b/i.test(original) || /(?:गेस्ट\s*(?:रिकॉर्ड|हिस्ट्री)|पुराना\s*गेस्ट|पहले\s*आया)/.test(original)) ||
       (/\bguest\b/i.test(original) && (guestName || mobileNumber) && occupants === null && !/\bcheckin\b/i.test(lower)))
   ) {
-    return { intent: 'QUERY_GUEST', raw: original, norm, entities: { guestName, mobileNumber } };
+    const pickedName = guestName || detailNameM?.[1]?.replace(/^(?:mujhe|bhai|sir|mere|hotel)\s+/i, '').trim() || '';
+    if (pickedName || mobileNumber) {
+      return { intent: 'QUERY_GUEST', raw: original, norm, entities: { guestName: pickedName, mobileNumber } };
+    }
   }
-  if (/\bcollection\b|\bdrawer\b|\bkamai\b|\bhisab\b/i.test(lower) && !roomNumber) {
+  if ((/\bcollection\b|\bdrawer\b|\bkamai\b|\bhisab\b/i.test(lower) || /\b(?:aaj\s*kitna\s*(?:cash|upi|card|earn|paisa)|kitna\s*(?:cash|upi)\s*aaya)\b/i.test(original)) && !roomNumber) {
     return { intent: 'QUERY_COLLECTION', raw: original, norm, entities: {} };
   }
   if (/\bdues\b/i.test(lower)) {

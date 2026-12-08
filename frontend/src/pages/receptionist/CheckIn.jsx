@@ -504,7 +504,7 @@ const CheckIn = () => {
         return next;
       });
 
-      if (draft.guestName || draft.mobileNumber || draft.address || draft.idProofNumber || draft.idProofType || draft.gender) {
+      if (draft.guestName || draft.guest2Name || draft.mobileNumber || draft.address || draft.idProofNumber || draft.idProofType || draft.gender) {
         setGuests((prev) => {
           const updated = [...prev];
           if (!updated[0]) {
@@ -519,6 +519,12 @@ const CheckIn = () => {
             gender: draft.gender || updated[0].gender,
             address: draft.address || updated[0].address
           };
+          if (draft.guest2Name) {
+            if (!updated[1]) {
+              updated[1] = { fullName: '', mobileNumber: '', idProofType: 'Aadhaar', idProofNumber: '', gender: '', address: '', _id: null, isSearching: false };
+            }
+            updated[1] = { ...updated[1], fullName: draft.guest2Name };
+          }
           return updated;
         });
 
@@ -2300,6 +2306,7 @@ const CheckIn = () => {
         message: `Check-In successful for Room ${selectedRoomDetails?.roomNumber || createdStay?.room?.roomNumber || ''}`,
         type: 'success'
       });
+      window.dispatchEvent(new CustomEvent('voiceCheckInSubmitResult', { detail: { success: true } }));
 
       // Trigger GRC modal for 1-click printing & physical signing!
       setGrcModalOpen(true);
@@ -2314,12 +2321,12 @@ const CheckIn = () => {
         err.response?.data
       );
 
+      const errMsg = err.response?.data?.message || 'Check-in failed.';
       toast({
-        message:
-          err.response?.data?.message ||
-          'Check-in failed.',
+        message: errMsg,
         type: 'error'
       });
+      window.dispatchEvent(new CustomEvent('voiceCheckInSubmitResult', { detail: { success: false, message: errMsg } }));
     } finally {
       setLoading(false);
     }
@@ -2365,10 +2372,14 @@ const CheckIn = () => {
       handleSubmit();
     } else if (!isStep1Valid) {
       setStep(1);
-      toast({ message: 'Please complete Room & Tariff before submitting', type: 'error' });
+      const m = 'Please complete Room & Tariff before submitting';
+      toast({ message: m, type: 'error' });
+      window.dispatchEvent(new CustomEvent('voiceCheckInSubmitResult', { detail: { success: false, message: m } }));
     } else if (!isStep2Valid) {
       setStep(2);
-      toast({ message: 'Guest Name & 10-digit Mobile are required to complete Check-In', type: 'error' });
+      const m = 'Sabhi guests ka naam aur 10-digit Mobile zaroori hai';
+      toast({ message: m, type: 'error' });
+      window.dispatchEvent(new CustomEvent('voiceCheckInSubmitResult', { detail: { success: false, message: m } }));
     }
   };
 

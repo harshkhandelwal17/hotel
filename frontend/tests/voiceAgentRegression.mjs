@@ -186,6 +186,54 @@ const cases = [
     check: (r) => r.intent === 'CONFIRM'
   },
   {
+    name: 'Confirm pending action (okk / confirm karo)',
+    run: () => [
+      parseHotelVoiceCommand('okk', { rooms, activeStays, hasPendingAction: true }),
+      parseHotelVoiceCommand('confirm karo', { rooms, activeStays, hasPendingAction: true })
+    ],
+    check: ([r1, r2]) => r1.intent === 'CONFIRM' && r2.intent === 'CONFIRM'
+  },
+  {
+    name: 'Trap: 9-digit mobile on Step 2 NEVER becomes price/totalAmount',
+    run: () => parseHotelVoiceCommand('987654321', { rooms, activeStays, agentMemory: { lastIntent: 'CHECK_IN', lastAskedSlot: 'mobileNumber' } }),
+    check: (r) => r.entities.totalAmount === null && r.entities.paidAmount === null && r.entities.incompleteMobile === '987654321'
+  },
+  {
+    name: 'Trap: 10-digit spaced mobile NEVER becomes price',
+    run: () => parseHotelVoiceCommand('mobile number 98765 43210', { rooms, activeStays, agentMemory: { lastIntent: 'CHECK_IN', lastAskedSlot: 'mobileNumber' } }),
+    check: (r) => r.entities.mobileNumber === '9876543210' && r.entities.totalAmount === null && r.entities.paidAmount === null
+  },
+  {
+    name: 'Address dalna hai Indore',
+    run: () => parseHotelVoiceCommand('address dalna hai Indore Vijay Nagar', { rooms, activeStays, agentMemory: { lastIntent: 'CHECK_IN', lastAskedSlot: 'address' } }),
+    check: (r) => /Indore Vijay Nagar/i.test(r.entities.address || '') && !r.entities.guestName
+  },
+  {
+    name: 'Owner Query: aaj kitna cash aaya',
+    run: () => parseHotelVoiceCommand('aaj kitna cash aaya', { rooms, activeStays }),
+    check: (r) => r.intent === 'QUERY_COLLECTION'
+  },
+  {
+    name: 'Owner Query: receptionist earnings',
+    run: () => parseHotelVoiceCommand('mere harsh receptionist ne kitna earn kiya', { rooms, activeStays }),
+    check: (r) => r.intent === 'QUERY_STAFF_EARNINGS' && /harsh/i.test(r.entities?.staffName || '')
+  },
+  {
+    name: 'Owner Query: today & yesterday guest count',
+    run: () => parseHotelVoiceCommand('aaj total kitne guest aaye the kal kitne aaye', { rooms, activeStays }),
+    check: (r) => r.intent === 'QUERY_GUEST_COUNT'
+  },
+  {
+    name: 'Owner Query: total revenue',
+    run: () => parseHotelVoiceCommand('mera total revenue kya hai', { rooms, activeStays }),
+    check: (r) => r.intent === 'QUERY_REVENUE'
+  },
+  {
+    name: 'Owner Query: Harsh ki detail batao',
+    run: () => parseHotelVoiceCommand('Harsh ki detail batao', { rooms, activeStays }),
+    check: (r) => r.intent === 'QUERY_GUEST' && /Harsh/i.test(r.entities?.guestName || '')
+  },
+  {
     name: 'Cancel / Reset flow',
     run: () => parseHotelVoiceCommand('cancel kardo', { rooms, activeStays, hasPendingAction: true }),
     check: (r) => r.intent === 'CANCEL'
