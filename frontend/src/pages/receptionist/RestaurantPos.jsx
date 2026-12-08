@@ -2923,6 +2923,39 @@ export default function RestaurantPos() {
                       }}
                     />
                   </label>
+                  {menuItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const ok = window.confirm(
+                          isHindi
+                            ? `क्या आप वाकई सभी ${menuItems.length} मेनू आइटम्स एक साथ हटाना चाहते हैं?`
+                            : `Delete all ${menuItems.length} menu items for this hotel? This cannot be undone.`
+                        );
+                        if (!ok) return;
+                        try {
+                          const res = await axios.delete(`${API}/api/restaurant/menu/clear-all?hostel=${activeHostelId}`);
+                          if (res.data?.success) {
+                            apiCache.invalidate();
+                            setMenuItems([]);
+                            toast({
+                              message: isHindi
+                                ? `${res.data.deletedCount || 0} आइटम्स हटा दिए गए`
+                                : `Cleared ${res.data.deletedCount || 0} menu items`,
+                              type: 'success'
+                            });
+                          }
+                        } catch (err) {
+                          toast({ message: err.response?.data?.message || err.message, type: 'error' });
+                        }
+                      }}
+                      className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer transition-colors"
+                      title="Delete all menu items in 1 click"
+                    >
+                      <Trash2 size={13} />
+                      <span>{isHindi ? 'सभी हटाएं' : 'Clear All'}</span>
+                    </button>
+                  )}
                   <button
                     onClick={() => {
                       setEditingItem(null);
@@ -2951,7 +2984,19 @@ export default function RestaurantPos() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-medium">
-                    {menuItems.map(it => (
+                    {menuItems.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-12 text-center text-slate-500">
+                          <UtensilsCrossed size={28} className="mx-auto mb-2 text-slate-300" />
+                          <p className="text-xs font-bold text-slate-700">
+                            {isHindi ? 'अभी कोई मेनू आइटम नहीं है' : 'No menu items added yet'}
+                          </p>
+                          <p className="text-[11px] text-slate-400 mt-0.5">
+                            {isHindi ? 'ऊपर "नया आइटम जोड़ें" या "Bulk Upload CSV" से अपना मेनू डालें।' : 'Add your own dishes using "Add New Item" or "Bulk Upload CSV" above.'}
+                          </p>
+                        </td>
+                      </tr>
+                    ) : menuItems.map(it => (
                       <tr key={it._id} className="hover:bg-slate-50/70">
                         <td className="py-2.5 px-3 font-mono font-black text-slate-700">
                           #{it.itemCode || '—'}

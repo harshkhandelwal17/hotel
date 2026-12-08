@@ -7,6 +7,7 @@ const {
   bulkCreateMenuItems,
   updateMenuItem,
   deleteMenuItem,
+  clearAllMenuItems,
   getOrders,
   createOrder,
   settleOrder,
@@ -22,6 +23,7 @@ router.get('/menu', getMenuItems);
 router.post('/menu', createMenuItem);
 router.post('/menu/bulk', bulkCreateMenuItems);
 router.put('/menu/:id', updateMenuItem);
+router.delete('/menu/clear-all', clearAllMenuItems);
 router.delete('/menu/:id', deleteMenuItem);
 
 // Order / Billing Routes

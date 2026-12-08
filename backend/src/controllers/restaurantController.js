@@ -83,7 +83,7 @@ function toISTDateStr(d) {
   return new Date(utc + (3600000 * 5.5)).toISOString().split('T')[0];
 }
 
-// @desc    Get all menu items (auto-seeds defaults if empty)
+// @desc    Get all menu items (starts clean — never auto-seeds unwanted default items)
 // @route   GET /api/restaurant/menu
 // @access  Private
 exports.getMenuItems = async (req, res, next) => {
@@ -95,20 +95,9 @@ exports.getMenuItems = async (req, res, next) => {
 
     await authorizeRestaurantAccess(hostelId, req.user, false);
 
-    let items = await MenuItem.find({ hostel: hostelId })
+    const items = await MenuItem.find({ hostel: hostelId })
       .sort({ category: 1, sortOrder: 1, name: 1 })
       .lean();
-
-    // Auto-seed initial popular menu items if hostel menu is completely empty
-    if (items.length === 0) {
-      const seeded = DEFAULT_MENU_SEEDS.map((item, idx) => ({
-        ...item,
-        hostel: hostelId,
-        sortOrder: idx,
-        createdBy: req.user.id
-      }));
-      items = await MenuItem.insertMany(seeded);
-    }
 
     res.status(200).json({
       success: true,
@@ -256,6 +245,29 @@ exports.deleteMenuItem = async (req, res, next) => {
     await item.deleteOne();
 
     res.status(200).json({ success: true, message: 'Item deleted successfully' });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Clear all menu items for a hostel in 1 click
+// @route   DELETE /api/restaurant/menu/clear-all
+// @access  Private
+exports.clearAllMenuItems = async (req, res, next) => {
+  try {
+    const hostelId = await resolveHostelId(req.query.hostel || req.body?.hostel, req.user);
+    if (!hostelId) {
+      return res.status(400).json({ success: false, message: 'Property ID is required' });
+    }
+
+    await authorizeRestaurantAccess(hostelId, req.user, true);
+    const result = await MenuItem.deleteMany({ hostel: hostelId });
+
+    res.status(200).json({
+      success: true,
+      deletedCount: result.deletedCount || 0,
+      message: `${result.deletedCount || 0} menu items cleared successfully`
+    });
   } catch (err) {
     next(err);
   }
