@@ -40,6 +40,30 @@ const staffPayrollSchema = new mongoose.Schema({
     default: 0,
     min: 0
   },
+  daysInMonth: {
+    type: Number,
+    default: 30
+  },
+  eligibleDays: {
+    type: Number,
+    default: 30
+  },
+  proRataBase: {
+    type: Number,
+    default: 0,
+    min: 0
+  },
+  attendanceDeduction: {
+    type: Number,
+    default: 0,
+    min: 0
+  },
+  attendanceSummary: {
+    present: { type: Number, default: 0 },
+    halfDay: { type: Number, default: 0 },
+    leave: { type: Number, default: 0 },
+    weekOff: { type: Number, default: 0 }
+  },
   addons: [adjustmentItemSchema],
   deductions: [adjustmentItemSchema],
   netSalary: {
@@ -66,7 +90,11 @@ staffPayrollSchema.index({ hostel: 1, month: 1 });
 staffPayrollSchema.methods.recalculate = function () {
   const addonSum = (this.addons || []).reduce((s, a) => s + (Number(a.amount) || 0), 0);
   const dedSum = (this.deductions || []).reduce((s, d) => s + (Number(d.amount) || 0), 0);
-  const net = Math.max(0, (Number(this.baseSalary) || 0) + addonSum - dedSum);
+  const effectiveBase = this.proRataBase !== undefined && this.proRataBase !== null && this.eligibleDays !== undefined
+    ? Number(this.proRataBase)
+    : (Number(this.baseSalary) || 0);
+  const attDed = Number(this.attendanceDeduction) || 0;
+  const net = Math.max(0, effectiveBase - attDed + addonSum - dedSum);
   const paid = (this.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0);
   this.netSalary = net;
   this.paidAmount = paid;

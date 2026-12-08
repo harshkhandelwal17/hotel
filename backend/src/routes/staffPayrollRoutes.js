@@ -7,7 +7,10 @@ const {
   getMonthlyPayroll,
   addAdjustment,
   removeAdjustment,
-  paySalary
+  paySalary,
+  getDailyAttendance,
+  markAttendance,
+  getEmployeeHistory
 } = require('../controllers/staffPayrollController');
 const { protect, authorize } = require('../middlewares/auth');
 
@@ -25,6 +28,9 @@ router.route('/employees/:id')
   .delete(deleteEmployee);
 
 router.get('/monthly', getMonthlyPayroll);
+router.get('/attendance', getDailyAttendance);
+router.post('/attendance', markAttendance);
+router.get('/employees/:employeeId/history', getEmployeeHistory);
 router.post('/:employeeId/adjustments', addAdjustment);
 router.delete('/:employeeId/adjustments/:type/:itemId', removeAdjustment);
 router.post('/:employeeId/pay', paySalary);

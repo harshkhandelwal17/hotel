@@ -1,9 +1,72 @@
 const StaffEmployee = require('../models/StaffEmployee');
 const StaffPayroll = require('../models/StaffPayroll');
+const StaffAttendance = require('../models/StaffAttendance');
 const User = require('../models/User');
 const Hostel = require('../models/Hostel');
 const Expense = require('../models/Expense');
 const { userId } = require('../utils/hostelAccess');
+
+function getMonthMetrics(monthStr, joiningDate) {
+  const [y, m] = String(monthStr).split('-').map(Number);
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const monthStart = new Date(y, m - 1, 1, 0, 0, 0, 0);
+  const monthEnd = new Date(y, m - 1, daysInMonth, 23, 59, 59, 999);
+
+  let eligibleDays = daysInMonth;
+  let startDay = 1;
+  if (joiningDate) {
+    const jd = new Date(joiningDate);
+    if (!Number.isNaN(jd.getTime())) {
+      const jdDayOnly = new Date(jd.getFullYear(), jd.getMonth(), jd.getDate());
+      if (jdDayOnly > monthEnd) {
+        eligibleDays = 0;
+      } else if (jdDayOnly >= monthStart && jdDayOnly <= monthEnd) {
+        startDay = jdDayOnly.getDate();
+        eligibleDays = Math.max(0, daysInMonth - startDay + 1);
+      }
+    }
+  }
+  return { daysInMonth, eligibleDays, startDay };
+}
+
+async function syncSheetWithAttendanceAndProRata(emp, month) {
+  const { daysInMonth, eligibleDays } = getMonthMetrics(month, emp.joiningDate);
+  const baseSalary = Number(emp.baseSalary) || 0;
+  const perDay = daysInMonth > 0 ? baseSalary / daysInMonth : 0;
+  const proRataBase = eligibleDays === daysInMonth ? baseSalary : Math.round(perDay * eligibleDays);
+
+  const records = await StaffAttendance.find({ employee: emp._id, month }).lean();
+  let present = 0;
+  let halfDay = 0;
+  let leave = 0;
+  let weekOff = 0;
+  for (const r of records) {
+    if (r.status === 'P') present += 1;
+    else if (r.status === 'HD') halfDay += 1;
+    else if (r.status === 'L') leave += 1;
+    else if (r.status === 'WO') weekOff += 1;
+  }
+  const attendanceDeduction = Math.round(perDay * (leave + halfDay * 0.5));
+
+  let sheet = await StaffPayroll.findOne({ employee: emp._id, month });
+  if (!sheet) {
+    sheet = new StaffPayroll({
+      employee: emp._id,
+      hostel: emp.hostel._id || emp.hostel,
+      month,
+      baseSalary
+    });
+  }
+  sheet.baseSalary = baseSalary;
+  sheet.daysInMonth = daysInMonth;
+  sheet.eligibleDays = eligibleDays;
+  sheet.proRataBase = proRataBase;
+  sheet.attendanceDeduction = attendanceDeduction;
+  sheet.attendanceSummary = { present, halfDay, leave, weekOff };
+  sheet.recalculate();
+  await sheet.save();
+  return sheet;
+}
 
 async function getOwnedHostelIds(reqUser) {
   const myHostels = await Hostel.find({ owner: userId(reqUser) }).select('_id');
@@ -89,23 +152,19 @@ exports.updateEmployee = async (req, res, next) => {
     const owned = await Hostel.exists({ _id: emp.hostel, owner: userId(req.user) });
     if (!owned) return res.status(403).json({ success: false, message: 'Not authorized' });
 
-    const { name, phone, designation, baseSalary, isActive, notes } = req.body;
+    const { name, phone, designation, baseSalary, joiningDate, isActive, notes } = req.body;
     if (name !== undefined) emp.name = name;
     if (phone !== undefined) emp.phone = phone;
     if (designation !== undefined) emp.designation = designation;
     if (baseSalary !== undefined) emp.baseSalary = Math.max(0, Number(baseSalary) || 0);
+    if (joiningDate) emp.joiningDate = new Date(joiningDate);
     if (isActive !== undefined) emp.isActive = Boolean(isActive);
     if (notes !== undefined) emp.notes = notes;
     await emp.save();
 
-    // Sync current month payroll baseSalary if unpaid
+    // Sync current month payroll pro-rata & attendance
     const curMonth = getCurrentMonthStr();
-    const curSheet = await StaffPayroll.findOne({ employee: emp._id, month: curMonth });
-    if (curSheet && baseSalary !== undefined) {
-      curSheet.baseSalary = emp.baseSalary;
-      curSheet.recalculate();
-      await curSheet.save();
-    }
+    await syncSheetWithAttendanceAndProRata(emp, curMonth);
 
     res.status(200).json({ success: true, data: emp });
   } catch (err) {
@@ -141,27 +200,10 @@ exports.getMonthlyPayroll = async (req, res, next) => {
     }
 
     const employees = await StaffEmployee.find(empQuery).populate('hostel', 'name').sort({ name: 1 }).lean();
-    const existingSheets = await StaffPayroll.find({
-      employee: { $in: employees.map((e) => e._id) },
-      month
-    }).lean();
-    const sheetByEmp = new Map(existingSheets.map((s) => [String(s.employee), s]));
-
     const rows = [];
     for (const emp of employees) {
-      let sheet = sheetByEmp.get(String(emp._id));
-      if (!sheet) {
-        const created = await StaffPayroll.create({
-          employee: emp._id,
-          hostel: emp.hostel._id || emp.hostel,
-          month,
-          baseSalary: emp.baseSalary || 0,
-          netSalary: emp.baseSalary || 0,
-          paidAmount: 0,
-          status: 'Pending'
-        });
-        sheet = created.toObject();
-      }
+      const sheetDoc = await syncSheetWithAttendanceAndProRata(emp, month);
+      const sheet = sheetDoc.toObject();
       const addonTotal = (sheet.addons || []).reduce((s, a) => s + (Number(a.amount) || 0), 0);
       const deductionTotal = (sheet.deductions || []).reduce((s, d) => s + (Number(d.amount) || 0), 0);
       const balance = Math.max(0, (Number(sheet.netSalary) || 0) - (Number(sheet.paidAmount) || 0));
@@ -304,6 +346,90 @@ exports.paySalary = async (req, res, next) => {
     await sheet.save();
 
     res.status(200).json({ success: true, data: sheet, expenseId: expense._id });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.getDailyAttendance = async (req, res, next) => {
+  try {
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || ''))
+      ? String(req.query.date)
+      : new Date().toISOString().slice(0, 10);
+    const hostelIds = await getOwnedHostelIds(req.user);
+    await syncLoginReceptionists(hostelIds, userId(req.user));
+
+    const employees = await StaffEmployee.find({ hostel: { $in: hostelIds }, isActive: true })
+      .populate('hostel', 'name')
+      .sort({ name: 1 })
+      .lean();
+    const marks = await StaffAttendance.find({
+      employee: { $in: employees.map((e) => e._id) },
+      date
+    }).lean();
+    const markByEmp = new Map(marks.map((m) => [String(m.employee), m]));
+
+    const data = employees.map((emp) => {
+      const m = markByEmp.get(String(emp._id));
+      return {
+        employee: emp,
+        date,
+        status: m?.status || 'UNMARKED',
+        note: m?.note || ''
+      };
+    });
+    res.status(200).json({ success: true, date, data });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.markAttendance = async (req, res, next) => {
+  try {
+    const { employeeId, date, status, note = '' } = req.body;
+    if (!employeeId || !/^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) || !['P', 'HD', 'L', 'WO'].includes(status)) {
+      return res.status(400).json({ success: false, message: 'Valid employeeId, date (YYYY-MM-DD), and status (P/HD/L/WO) required' });
+    }
+    const emp = await StaffEmployee.findById(employeeId);
+    if (!emp) return res.status(404).json({ success: false, message: 'Employee not found' });
+    const owned = await Hostel.exists({ _id: emp.hostel, owner: userId(req.user) });
+    if (!owned) return res.status(403).json({ success: false, message: 'Not authorized' });
+
+    const month = String(date).slice(0, 7);
+    const record = await StaffAttendance.findOneAndUpdate(
+      { employee: emp._id, date },
+      { employee: emp._id, hostel: emp.hostel, date, month, status, note: String(note || '').trim(), markedBy: userId(req.user) },
+      { upsert: true, new: true }
+    );
+    const updatedSheet = await syncSheetWithAttendanceAndProRata(emp, month);
+    res.status(200).json({ success: true, data: record, payroll: updatedSheet });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.getEmployeeHistory = async (req, res, next) => {
+  try {
+    const { employeeId } = req.params;
+    const month = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? String(req.query.month) : getCurrentMonthStr();
+    const emp = await StaffEmployee.findById(employeeId).populate('hostel', 'name').lean();
+    if (!emp) return res.status(404).json({ success: false, message: 'Employee not found' });
+    const owned = await Hostel.exists({ _id: emp.hostel._id || emp.hostel, owner: userId(req.user) });
+    if (!owned) return res.status(403).json({ success: false, message: 'Not authorized' });
+
+    await syncSheetWithAttendanceAndProRata(emp, month);
+    const [monthlyHistory, monthAttendance] = await Promise.all([
+      StaffPayroll.find({ employee: emp._id }).sort({ month: -1 }).lean(),
+      StaffAttendance.find({ employee: emp._id, month }).sort({ date: 1 }).lean()
+    ]);
+
+    res.status(200).json({
+      success: true,
+      employee: emp,
+      month,
+      monthlyHistory,
+      monthAttendance
+    });
   } catch (err) {
     next(err);
   }
