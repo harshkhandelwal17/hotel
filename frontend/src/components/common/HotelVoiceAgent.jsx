@@ -16,7 +16,7 @@ import {
   Loader2,
   ArrowRight
 } from 'lucide-react';
-import { parseHotelVoiceCommand } from '../../utils/voiceCommandParser';
+import { parseHotelVoiceCommand, devanagariToHinglish } from '../../utils/voiceCommandParser';
 import { apiCache } from '../../utils/apiCache';
 import { useToast } from '../ui/Toast';
 
@@ -832,7 +832,8 @@ export default function HotelVoiceAgent({
         return;
       }
       lastInputWasVoiceRef.current = Boolean(fromVoice);
-      pushMsg('user', clean);
+      const displayUserText = devanagariToHinglish(clean) || clean;
+      pushMsg('user', displayUserText);
       setProcessing(true);
 
       try {
@@ -2401,7 +2402,8 @@ export default function HotelVoiceAgent({
 
         if (parsed.intent === 'QUERY_GUEST') {
           const { guestName: qName, mobileNumber: qMob, openHistoryUi } = parsed.entities || {};
-          const searchVal = qMob || qName || '';
+          const rawSearchVal = qMob || qName || '';
+          const searchVal = devanagariToHinglish(rawSearchVal) || rawSearchVal;
           if (!searchVal) {
             const msg = 'Kis guest ka record dhundna hai? Guest ka naam ya 10-digit mobile number bolein.';
             pushMsg('agent', msg, { quickLink: { label: 'Guest Directory Kholo →', to: '/guests' } });
@@ -2783,7 +2785,7 @@ export default function HotelVoiceAgent({
           interim += piece;
         }
       }
-      setInterimText((finalTranscript + interim).trim());
+      setInterimText(devanagariToHinglish((finalTranscript + interim).trim()));
     };
     rec.onerror = (event) => {
       setIsListening(false);

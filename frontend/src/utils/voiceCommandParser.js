@@ -147,6 +147,92 @@ export function normalizeSpokenText(raw) {
   return s.replace(/\s+/g, ' ').trim();
 }
 
+const DEVA_WORD_MAP = {
+  'मुझे': 'mujhe', 'मेरा': 'mera', 'मेरी': 'meri', 'मेरे': 'mere', 'मैं': 'main',
+  'हमारा': 'hamara', 'हमारे': 'hamare', 'आपका': 'aapka', 'तुम्हारा': 'tumhara',
+  'की': 'ki', 'का': 'ka', 'के': 'ke', 'को': 'ko', 'से': 'se', 'में': 'me', 'पर': 'par', 'ने': 'ne',
+  'है': 'hai', 'हैं': 'hain', 'था': 'tha', 'थे': 'the', 'थी': 'thi', 'हो': 'ho', 'होगा': 'hoga',
+  'हिस्ट्री': 'history', 'डिटेल': 'detail', 'डिटेल्स': 'details', 'डाटा': 'data', 'रिकॉर्ड': 'record',
+  'देखनी': 'dekhni', 'देखना': 'dekhna', 'दिखाओ': 'dikhao', 'बताओ': 'batao', 'खोलो': 'kholo',
+  'करो': 'karo', 'करना': 'karna', 'कर': 'kar', 'दो': 'do', 'देना': 'dena', 'लिखो': 'likho', 'डालो': 'dalo',
+  'रूम': 'room', 'कमरा': 'kamra', 'नंबर': 'number', 'गेस्ट': 'guest', 'नाम': 'naam', 'मोबाइल': 'mobile',
+  'फोन': 'phone', 'रेट': 'rate', 'किराया': 'kiraya', 'रुपये': 'rupees', 'रुपए': 'rupees',
+  'पेमेंट': 'payment', 'फुल': 'full', 'पेड': 'paid', 'कैश': 'cash', 'यूपीआई': 'upi', 'कार्ड': 'card',
+  'चेक': 'check', 'इन': 'in', 'आउट': 'out', 'बुकिंग': 'booking', 'खर्चा': 'kharcha',
+  'रेवेन्यू': 'revenue', 'कलेक्शन': 'collection', 'कमाया': 'kamaya', 'कमाई': 'kamai',
+  'आज': 'aaj', 'कल': 'kal', 'परसों': 'parso', 'कितना': 'kitna', 'कितने': 'kitne', 'कितनी': 'kitni',
+  'कौन': 'kaun', 'क्या': 'kya', 'कहाँ': 'kahan', 'कब': 'kab', 'कैसे': 'kaise',
+  'फर्स्ट': 'first', 'सेकंड': 'second', 'पहला': 'pehla', 'पहले': 'pehle', 'दूसरा': 'dusra', 'वाला': 'wala',
+  'स्टाफ': 'staff', 'रिसेप्शनिस्ट': 'receptionist', 'सैलरी': 'salary', 'पगार': 'salary',
+  'हाफ': 'half', 'डे': 'day', 'एब्सेंट': 'absent', 'प्रेजेंट': 'present', 'छुट्टी': 'chutti',
+  'हर्ष': 'harsh', 'रजत': 'rajat', 'अभिषेक': 'abhishek', 'राहुल': 'rahul', 'अमन': 'aman', 'रोहित': 'rohit',
+  'नहीं': 'nahi', 'हाँ': 'haan', 'हां': 'haan', 'ठीक': 'theek', 'ओके': 'ok', 'कन्फर्म': 'confirm', 'कैंसिल': 'cancel',
+  'आए': 'aaye', 'आया': 'aaya', 'आई': 'aayi', 'गया': 'gaya', 'गए': 'gaye', 'हुआ': 'hua', 'चाहिए': 'chahiye'
+};
+
+const DEVA_VOWELS = {
+  'अ': 'a', 'आ': 'aa', 'इ': 'i', 'ई': 'ee', 'उ': 'u', 'ऊ': 'oo', 'ऋ': 'ri',
+  'ए': 'e', 'ऐ': 'ai', 'ओ': 'o', 'औ': 'au', 'अं': 'an', 'अः': 'ah'
+};
+
+const DEVA_CONS = {
+  'क': 'k', 'ख': 'kh', 'ग': 'g', 'घ': 'gh', 'ङ': 'ng',
+  'च': 'ch', 'छ': 'chh', 'ज': 'j', 'झ': 'jh', 'ञ': 'ny',
+  'ट': 't', 'ठ': 'th', 'ड': 'd', 'ढ': 'dh', 'ण': 'n',
+  'त': 't', 'थ': 'th', 'द': 'd', 'ध': 'dh', 'न': 'n',
+  'प': 'p', 'फ': 'ph', 'ब': 'b', 'भ': 'bh', 'म': 'm',
+  'य': 'y', 'र': 'r', 'ल': 'l', 'व': 'v', 'श': 'sh',
+  'ष': 'sh', 'स': 's', 'ह': 'h', 'क़': 'q', 'ख़': 'kh',
+  'ग़': 'gh', 'ज़': 'z', 'ड़': 'd', 'ढ़': 'dh', 'फ़': 'f', 'य़': 'y'
+};
+
+const DEVA_MATRAS = {
+  'ा': 'a', 'ि': 'i', 'ी': 'ee', 'ु': 'u', 'ू': 'oo', 'ृ': 'ri',
+  'े': 'e', 'ै': 'ai', 'ो': 'o', 'ौ': 'au', 'ं': 'n', 'ँ': 'n', 'ः': 'h', '्': '', '़': ''
+};
+
+function transliterateDevaWord(word) {
+  if (!/[\u0900-\u097F]/.test(word)) return word;
+  if (DEVA_WORD_MAP[word]) return DEVA_WORD_MAP[word];
+  const chars = [...word];
+  let out = '';
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    const next = chars[i + 1] || '';
+    if (DEVA_VOWELS[ch]) {
+      out += DEVA_VOWELS[ch];
+    } else if (DEVA_CONS[ch]) {
+      out += DEVA_CONS[ch];
+      if (next === '्') {
+        i += 1; // skip halant (no inherent 'a')
+      } else if (DEVA_MATRAS[next] !== undefined) {
+        out += DEVA_MATRAS[next];
+        i += 1;
+      } else if (i < chars.length - 1 && (DEVA_CONS[next] || DEVA_VOWELS[next])) {
+        out += 'a';
+      }
+    } else if (DEVA_MATRAS[ch] !== undefined) {
+      out += DEVA_MATRAS[ch];
+    } else if (/[\u0966-\u096F]/.test(ch)) {
+      out += String(ch.charCodeAt(0) - 0x0966);
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+export function devanagariToHinglish(text) {
+  const s = String(text || '').trim();
+  if (!s || !/[\u0900-\u097F]/.test(s)) return s;
+  return s
+    .split(/(\s+)/)
+    .map((tok) => (/[\u0900-\u097F]/.test(tok) ? transliterateDevaWord(tok) : tok))
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function extractPaymentMethod(norm) {
   const payNorm = String(norm || '').replace(/\b(?:aadhaar|aadhar|pan|voter\s*id|id|ration)\s*card\b/gi, ' ');
   if (/\bupi\b/i.test(payNorm)) return 'UPI';
@@ -1603,8 +1689,8 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
       (/\bguest\b/i.test(original) && (guestName || mobileNumber) && occupants === null && !/\bcheckin\b/i.test(lower)))
   ) {
     const rawCand = (detailNameM?.[1] || '')
-      .replace(/^(?:mujhe|bhai|sir|mere|hotel|jo|dekhna|dekhni|hai|dikhao|batao|kholo)\s+/gi, '')
-      .replace(/\s+(?:ki|ka|ke|hai)$/i, '')
+      .replace(/^(?:mujhe|bhai|sir|mere|hotel|jo|dekhna|dekhni|hai|dikhao|batao|kholo|मुझे|भाई|मेरे|होटल|जो|देखनी|देखना|दिखाओ|बताओ|खोलो)\s+/gi, '')
+      .replace(/\s+(?:ki|ka|ke|hai|की|का|के|है)$/i, '')
       .trim();
     const isStop = /^(?:kitne|kaun|kon|kya|record|history|aaye|aye|total|sab|payment|stay|booking|checkout)$/i.test(rawCand);
     const pickedName = guestName || (!isStop ? rawCand : '') || '';

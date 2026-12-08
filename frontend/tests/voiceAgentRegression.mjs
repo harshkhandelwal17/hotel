@@ -1,4 +1,4 @@
-import { parseHotelVoiceCommand } from '../src/utils/voiceCommandParser.js';
+import { parseHotelVoiceCommand, devanagariToHinglish } from '../src/utils/voiceCommandParser.js';
 
 const rooms = [
   { _id: 'r1', roomNumber: '12', status: 'vacant', isOccupied: false, price24h: 1200, roomType: { name: 'Double', basePrice: 1200 } },
@@ -329,6 +329,18 @@ const cases = [
     name: 'Voice Staff: Ramesh ki salary kitni bani',
     run: () => parseHotelVoiceCommand('Ramesh ki salary kitni bani', { rooms, activeStays }),
     check: (r) => r.intent === 'QUERY_STAFF_SALARY' && /Ramesh/i.test(r.entities?.staffName || '')
+  },
+  {
+    name: 'Devanagari->Hinglish: मुझे हर्ष की हिस्ट्री देखनी है',
+    run: () => ({
+      hinglish: devanagariToHinglish('मुझे हर्ष की हिस्ट्री देखनी है'),
+      parsed: parseHotelVoiceCommand('मुझे हर्ष की हिस्ट्री देखनी है', { rooms, activeStays })
+    }),
+    check: ({ hinglish, parsed }) =>
+      hinglish === 'mujhe harsh ki history dekhni hai' &&
+      parsed.intent === 'QUERY_GUEST' &&
+      devanagariToHinglish(parsed.entities?.guestName) === 'harsh' &&
+      parsed.entities?.openHistoryUi === true
   },
   {
     name: 'Cancel / Reset flow',
