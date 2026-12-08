@@ -2857,68 +2857,84 @@ export default function RestaurantPos() {
                 <div className="flex items-center gap-2 flex-wrap">
                   <button
                     type="button"
-                    onClick={() => {
-                      const csv = [
-                        'name,price,category,itemCode,isVeg,isAvailable',
-                        'Masala Tea,30,Beverages,101,true,true',
-                        'Paneer Butter Masala,240,Main Course,102,true,true',
-                        'Chicken Biryani,280,Main Course,103,false,true'
-                      ].join('\n');
-                      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = 'menu_sample.csv';
-                      a.click();
-                      URL.revokeObjectURL(url);
+                    onClick={async () => {
+                      try {
+                        const XLSX = await import('xlsx');
+                        const sampleRows = [
+                          { name: 'Masala Tea', price: 30, category: 'Tea & Beverages', itemCode: '101', isVeg: true, isAvailable: true },
+                          { name: 'Paneer Butter Masala', price: 240, category: 'Main Course', itemCode: '102', isVeg: true, isAvailable: true },
+                          { name: 'Chicken Biryani', price: 280, category: 'Main Course', itemCode: '103', isVeg: false, isAvailable: true }
+                        ];
+                        const ws = XLSX.utils.json_to_sheet(sampleRows);
+                        const wb = XLSX.utils.book_new();
+                        XLSX.utils.book_append_sheet(wb, ws, 'Menu');
+                        XLSX.writeFile(wb, 'menu_sample.xlsx');
+                      } catch (err) {
+                        toast({ message: 'Failed to generate sample Excel: ' + err.message, type: 'error' });
+                      }
                     }}
                     className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer transition-colors"
-                    title="Download Sample CSV Format"
+                    title="Download Sample Excel (.xlsx) Format"
                   >
-                    Sample CSV
+                    Sample Excel
                   </button>
                   <label className="px-3 py-2 bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 text-xs font-bold rounded-xl cursor-pointer transition-colors">
-                    Bulk Upload CSV
+                    Bulk Upload (Excel / CSV)
                     <input
                       type="file"
-                      accept=".csv,text/csv"
+                      accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
                       className="hidden"
                       onChange={async (e) => {
                         const file = e.target.files?.[0];
                         e.target.value = '';
                         if (!file) return;
                         try {
-                          const text = await file.text();
-                          const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-                          if (lines.length < 2) {
-                            alert('CSV file must have a header row and at least 1 item.');
+                          const XLSX = await import('xlsx');
+                          const buffer = await file.arrayBuffer();
+                          const workbook = XLSX.read(buffer, { type: 'array' });
+                          const firstSheetName = workbook.SheetNames?.[0];
+                          if (!firstSheetName) {
+                            toast({ message: 'No worksheet found in uploaded file.', type: 'error' });
                             return;
                           }
-                          const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
-                          const items = lines.slice(1).map(line => {
-                            const cols = line.split(',').map(c => c.trim().replace(/^"|"$/g, ''));
-                            const obj = {};
-                            headers.forEach((h, idx) => { obj[h] = cols[idx]; });
+                          const sheet = workbook.Sheets[firstSheetName];
+                          const rawRows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+                          if (!rawRows || rawRows.length === 0) {
+                            toast({ message: 'File is empty — add at least 1 menu item row.', type: 'error' });
+                            return;
+                          }
+                          const items = rawRows.map((row) => {
+                            const norm = {};
+                            Object.keys(row).forEach((k) => {
+                              norm[String(k).trim().toLowerCase().replace(/[^a-z0-9]/g, '')] = row[k];
+                            });
+                            const rawPrice = norm.price ?? norm.rate ?? norm.amount ?? norm.mrp ?? 0;
+                            const cleanPrice = Number(String(rawPrice).replace(/[^0-9.]/g, '')) || 0;
+                            const rawVeg = norm.isveg ?? norm.veg ?? norm.type ?? norm.foodtype;
+                            const rawAvail = norm.isavailable ?? norm.available ?? norm.status;
                             return {
-                              name: obj.name || obj.item || '',
-                              price: Number(obj.price) || 0,
-                              category: obj.category || 'Main Course',
-                              itemCode: obj.itemcode || obj.code || '',
-                              isVeg: obj.isveg !== undefined ? obj.isveg : true,
-                              isAvailable: obj.isavailable !== undefined ? obj.isavailable : true
+                              name: String(norm.name || norm.dishname || norm.item || norm.itemname || norm.dish || '').trim(),
+                              price: cleanPrice,
+                              category: String(norm.category || norm.group || 'Main Course').trim() || 'Main Course',
+                              itemCode: String(norm.itemcode || norm.code || norm.shortcode || '').trim(),
+                              isVeg: rawVeg !== undefined && rawVeg !== '' ? rawVeg : true,
+                              isAvailable: rawAvail !== undefined && rawAvail !== '' ? rawAvail : true,
+                              description: String(norm.description || norm.notes || '').trim()
                             };
-                          }).filter(it => it.name);
+                          }).filter((it) => it.name);
+
                           if (items.length === 0) {
-                            alert('No valid items found in CSV.');
+                            toast({ message: 'No valid menu items found. Make sure a "name" column exists.', type: 'error' });
                             return;
                           }
                           const res = await axios.post(`${API}/api/restaurant/menu/bulk`, { hostel: activeHostelId, items });
                           if (res.data?.success) {
-                            alert(`${res.data.count || items.length} menu items uploaded!`);
+                            apiCache.invalidate();
+                            toast({ message: `✅ ${res.data.count || items.length} menu items uploaded!`, type: 'success' });
                             fetchMenu(activeHostelId);
                           }
                         } catch (err) {
-                          alert(err.response?.data?.message || 'Bulk upload failed');
+                          toast({ message: err.response?.data?.message || err.message || 'Bulk upload failed', type: 'error' });
                         }
                       }}
                     />
