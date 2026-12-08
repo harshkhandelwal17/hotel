@@ -418,7 +418,7 @@ exports.getStays = async (req, res, next) => {
     }
 
     let stays = await Stay.find(filter)
-      .populate('guest', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance')
+      .populate('guest', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportExpiry visaNumber visaType visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit cFormNumber cFormStatus')
       .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance')
       .populate('room', 'roomNumber price24h extraPerPerson24h')
       .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix billTerms autoApplyGstOnCheckin')
@@ -438,7 +438,7 @@ exports.getStays = async (req, res, next) => {
       }
       if (rebalancedAny) {
         stays = await Stay.find(filter)
-          .populate('guest', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance')
+          .populate('guest', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportExpiry visaNumber visaType visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit cFormNumber cFormStatus')
           .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance')
           .populate('room', 'roomNumber price24h extraPerPerson24h')
           .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix billTerms autoApplyGstOnCheckin')
@@ -486,7 +486,7 @@ exports.getStay = async (req, res, next) => {
     const stayId = req.params.id;
     let [stay, payments] = await Promise.all([
       Stay.findById(stayId)
-        .populate('guest', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance')
+        .populate('guest', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportExpiry visaNumber visaType visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit cFormNumber cFormStatus')
         .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance')
         .populate('room', 'roomNumber price24h extraPerPerson24h')
         .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix billTerms autoApplyGstOnCheckin')
@@ -505,7 +505,7 @@ exports.getStay = async (req, res, next) => {
     if (stay.groupId) {
       await autoRebalanceGroupStays(stay.groupId);
       const refreshed = await Stay.findById(stayId)
-        .populate('guest', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance')
+        .populate('guest', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportExpiry visaNumber visaType visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit cFormNumber cFormStatus')
         .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance')
         .populate('room', 'roomNumber price24h extraPerPerson24h')
         .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix billTerms autoApplyGstOnCheckin')
@@ -808,7 +808,7 @@ exports.checkout = async (req, res, next) => {
     const [payments, populated] = await Promise.all([
       Payment.find({ stay: stay._id }).sort('paymentDate').lean(),
       Stay.findById(flipped._id)
-        .populate('guest', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance')
+        .populate('guest', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportExpiry visaNumber visaType visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit cFormNumber cFormStatus')
         .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance')
         .populate('room', 'roomNumber price24h extraPerPerson24h')
         .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix billTerms autoApplyGstOnCheckin')
@@ -2063,7 +2063,7 @@ exports.createGroupStay = async (req, res, next) => {
 
     // Return populated response
     const populatedStays = await Stay.find({ groupId })
-      .populate('guest', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance')
+      .populate('guest', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportExpiry visaNumber visaType visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit cFormNumber cFormStatus')
       .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance')
       .populate('room', 'roomNumber price24h extraPerPerson24h')
       .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix billTerms autoApplyGstOnCheckin')
