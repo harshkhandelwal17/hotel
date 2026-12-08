@@ -902,6 +902,7 @@ const SuperAdminDashboard = () => {
           onToggleRestaurantPos={handleToggleRestaurantPos}
           onToggleDigitalAadhaar={handleToggleDigitalAadhaar}
           onToggleOtaSync={handleToggleOtaSync}
+          onToggleAiVoice={handleToggleAiVoice}
           onOpenOtaSync={setSelectedOtaHostel}
           onOpenCreateStaffForHotel={openCreateStaffForHotel}
           onOpenCreateOwner={() => {

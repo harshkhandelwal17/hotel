@@ -26,6 +26,7 @@ const EcosystemView = ({
   onToggleRestaurantPos,
   onToggleDigitalAadhaar,
   onToggleOtaSync,
+  onToggleAiVoice,
   onOpenOtaSync,
   onOpenCreateStaffForHotel,
   onOpenCreateOwner,
@@ -295,7 +296,20 @@ const EcosystemView = ({
                               </div>
 
                               <div className="flex items-center gap-1 shrink-0">
-                                {onOpenOtaSync && (
+                                {onToggleAiVoice && (
+                                <button
+                                  onClick={() => onToggleAiVoice(h._id)}
+                                  className={`px-2 py-1 rounded-lg font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                                    h.aiVoiceEnabled ? 'bg-emerald-600 text-white shadow-xs' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                                  }`}
+                                  title="Enable or disable NX AI Voice Assistant for this hotel"
+                                >
+                                  <Sparkles size={11} />
+                                  <span>NX AI: {h.aiVoiceEnabled ? 'ON' : 'OFF'}</span>
+                                </button>
+                              )}
+
+                              {onOpenOtaSync && (
                                   <button
                                     onClick={() => onOpenOtaSync(h)}
                                     className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
@@ -522,6 +536,19 @@ const EcosystemView = ({
                                 >
                                   <Globe size={11} />
                                   <span>OTA: {h.otaSyncEnabled ? 'ON' : 'OFF'}</span>
+                                </button>
+                              )}
+
+                              {onToggleAiVoice && (
+                                <button
+                                  onClick={() => onToggleAiVoice(h._id)}
+                                  className={`px-2 py-1 rounded-lg font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                                    h.aiVoiceEnabled ? 'bg-emerald-600 text-white shadow-xs' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                                  }`}
+                                  title="Enable or disable NX AI Voice Assistant for this hotel"
+                                >
+                                  <Sparkles size={11} />
+                                  <span>NX AI: {h.aiVoiceEnabled ? 'ON' : 'OFF'}</span>
                                 </button>
                               )}
 
