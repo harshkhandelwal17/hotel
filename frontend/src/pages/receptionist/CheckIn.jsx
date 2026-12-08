@@ -514,7 +514,8 @@ const CheckIn = () => {
             ? toDateTimeLocal(new Date(draft.backdatedCheckInIso))
             : (draft.isBackdated === false ? '' : prev.checkInDate),
           paidAmount: draft.paidAmount !== null && draft.paidAmount !== undefined ? String(draft.paidAmount) : prev.paidAmount,
-          paymentMethod: draft.paymentMethod || prev.paymentMethod
+          paymentMethod: draft.paymentMethod || prev.paymentMethod,
+          priceManuallyEdited: draft.explicitTariff ? true : prev.priceManuallyEdited
         };
         if (draft.totalAmount !== null && draft.totalAmount !== undefined && Number(draft.totalAmount) > 0) {
           return applyAutoTariff(next, Number(draft.totalAmount), true);

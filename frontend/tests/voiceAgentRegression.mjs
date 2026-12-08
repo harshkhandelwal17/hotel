@@ -343,6 +343,21 @@ const cases = [
       parsed.entities?.openHistoryUi === true
   },
   {
+    name: 'Check-In 1-line Hinglish: 1 guest hai room 12 dena hai aur 100 rupees me',
+    run: () => parseHotelVoiceCommand('1 guest hai room 12 dena hai aur 100 rupees me', { rooms, activeStays }),
+    check: (r) => r.intent === 'CHECK_IN' && r.entities?.roomNumber === '12' && r.entities?.occupants === 1 && r.entities?.totalAmount === 100 && r.entities?.explicitTariff === true
+  },
+  {
+    name: 'Check-In 1-line Hindi with ₹ symbol: एक गेस्ट है रूम 12 देना है और ₹100 में',
+    run: () => parseHotelVoiceCommand('एक गेस्ट है रूम 12 देना है और ₹100 में', { rooms, activeStays }),
+    check: (r) => r.intent === 'CHECK_IN' && r.entities?.roomNumber === '12' && r.entities?.occupants === 1 && r.entities?.totalAmount === 100 && r.entities?.explicitTariff === true
+  },
+  {
+    name: 'Check-In 1-line Hindi word सौ: सौ रुपये में रूम 12 देना है एक गेस्ट है',
+    run: () => parseHotelVoiceCommand('सौ रुपये में रूम 12 देना है एक गेस्ट है', { rooms, activeStays }),
+    check: (r) => r.intent === 'CHECK_IN' && r.entities?.roomNumber === '12' && r.entities?.occupants === 1 && r.entities?.totalAmount === 100
+  },
+  {
     name: 'Cancel / Reset flow',
     run: () => parseHotelVoiceCommand('cancel kardo', { rooms, activeStays, hasPendingAction: true }),
     check: (r) => r.intent === 'CANCEL'

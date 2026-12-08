@@ -27,7 +27,15 @@ const ROMAN_NUMBERS = [
   [/\b(?:satrah\s*sau)\b/gi, '1700'],
   [/\b(?:atharah\s*sau)\b/gi, '1800'],
   [/\b(?:unnis\s*sau)\b/gi, '1900'],
+  [/\b(?:ek\s*sau|one\s*hundred|sau)\b/gi, '100'],
+  [/\b(?:do\s*sau|two\s*hundred)\b/gi, '200'],
+  [/\b(?:teen\s*sau|three\s*hundred)\b/gi, '300'],
+  [/\b(?:char\s*sau|chaar\s*sau|four\s*hundred)\b/gi, '400'],
   [/\b(?:paanch\s*sau|panch\s*sau|five\s*hundred)\b/gi, '500'],
+  [/\b(?:chhe\s*sau|chhah\s*sau|six\s*hundred)\b/gi, '600'],
+  [/\b(?:saat\s*sau|seven\s*hundred)\b/gi, '700'],
+  [/\b(?:aath\s*sau|eight\s*hundred)\b/gi, '800'],
+  [/\b(?:nau\s*sau|nine\s*hundred)\b/gi, '900'],
   [/\b(?:ek\s*hazaar|ek\s*hajar|one\s*thousand)\b/gi, '1000'],
   [/\b(?:do\s*hazaar|do\s*hajar|two\s*thousand)\b/gi, '2000'],
   [/\b(?:teen\s*hazaar|teen\s*hajar|three\s*thousand)\b/gi, '3000'],
@@ -57,7 +65,10 @@ const HINDI_NUMBERS = [
   ['बारह सौ', '1200'], ['ग्यारह सौ', '1100'], ['तेरह सौ', '1300'],
   ['चौदह सौ', '1400'], ['सोलह सौ', '1600'], ['सत्रह सौ', '1700'],
   ['अठारह सौ', '1800'], ['उन्नीस सौ', '1900'],
+  ['एक सौ', '100'], ['दो सौ', '200'], ['तीन सौ', '300'], ['चार सौ', '400'],
   ['पांच सौ', '500'], ['पाँच सौ', '500'],
+  ['छह सौ', '600'], ['सात सौ', '700'], ['आठ सौ', '800'], ['नौ सौ', '900'],
+  ['सौ', '100'],
   ['एक हजार', '1000'], ['एक हज़ार', '1000'],
   ['दो हजार', '2000'], ['दो हज़ार', '2000'],
   ['तीन हजार', '3000'], ['तीन हज़ार', '3000'],
@@ -82,7 +93,9 @@ export function normalizeSpokenText(raw) {
     .replace(/चेक\s*आउट|चेकआउट|चेकाउट|check[\s-]*out/gi, 'checkout')
     .replace(/चेक\s*इन|चेकइन|चेकिंग|चेकीन|चेकन|check[\s-]*in|\bchecking\b/gi, 'checkin')
     .replace(/रूम|रुम|कमरा|कमरे|\bkamra\b|\bkamre\b/gi, 'room')
-    .replace(/रुपये|रुपए|रुपया|\brupaye\b|\brupaya\b|\brupees?\b|\brs\.?(?=\s|\d|$)|₹/gi, 'rupees')
+    .replace(/₹\s*(\d[\d,]*)/g, ' $1 rupees ')
+    .replace(/\brs\.?\s*(\d[\d,]*)/gi, ' $1 rupees ')
+    .replace(/रुपये|रुपए|रुपया|\brupaye\b|\brupaya\b|\brupess?\b|\brupees?\b|\brs\.?(?=\s|\d|$)|₹/gi, ' rupees ')
     .replace(/नंबर|नम्बर|\bno\.?(?=\s|\d|$)/gi, 'number')
     .replace(/रेट|किराया|किराए|\bkiraya\b|\btariff\b/gi, 'rate')
     .replace(/नकद|नगद|कैश|\bnakad\b/gi, 'cash')
@@ -944,7 +957,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   const payModeAmt = norm.match(/\b(\d{2,6})\s*(?:rupees\s*)?(?:cash|upi|card)\b/i);
   const rateBefore = norm.match(/\b(\d{2,6})\s*(?:rupees\s*)?(?:rate|tariff|kiraya)\b/i);
   const explicitRateAmt = rateBefore || norm.match(/\b(?:rate|tariff|price|total|bill|charge)\s*(?:rupees\s*)?(\d{2,6})\b/i);
-  const rupeesAmt = norm.match(/\b(\d{2,6})\s*rupees\b/i);
+  const rupeesAmt = norm.match(/\b(\d{2,6})\s*rupees\b/i) || norm.match(/\brupees\s*(\d{2,6})\b/i);
 
   if (explicitZeroAdvance) {
     paidAmount = 0;
@@ -1681,8 +1694,14 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     original.match(/(?:^|\b(?:mujhe|batao|show|dekhna\s*hai|dekhni\s*hai|dikhao|open)\s+|(?:मुझे|दिखाओ|बताओ)\s+)([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})\s+(?:ki|ka|ke|uski|uska|की|का|के|उसकी|उसका)\s+(?:detail|details|data|record|profile|info|history|डिटेल|डाटा|रिकॉर्ड|हिस्ट्री)/i) ||
     original.match(/(?:history|हिस्ट्री)\s+(?:dekhna\s*hai|dekhni\s*hai|dikhao|batao|kholo|दिखाओ|बताओ|खोलो)?\s*([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})\s*(?:ki|ka|ke|की|का|के)?/i);
   const wantsHistoryUi = /\bhistory\b|हिस्ट्री/i.test(`${lower} ${original}`);
+  const isCheckInLike =
+    Boolean(roomNumber) ||
+    occupants !== null ||
+    totalAmount !== null ||
+    /\b(?:checkin|dena\s*hai|dena\s*h|book\s*kar|rupees)\b/i.test(`${lower} ${norm}`);
   if (
     agentMemory?.lastIntent !== 'CHECK_IN' &&
+    !isCheckInLike &&
     !/\b(?:directory|page|tab)\b/i.test(`${lower} ${original}`) &&
     (detailNameM ||
       (/\b(?:guest\s*record|guest\s*history|customer\s*detail|purana\s*guest|pehle\s*aaya)\b/i.test(original) || /(?:गेस्ट\s*(?:रिकॉर्ड|हिस्ट्री)|पुराना\s*गेस्ट|पहले\s*आया)/.test(original)) ||
@@ -1692,7 +1711,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
       .replace(/^(?:mujhe|bhai|sir|mere|hotel|jo|dekhna|dekhni|hai|dikhao|batao|kholo|मुझे|भाई|मेरे|होटल|जो|देखनी|देखना|दिखाओ|बताओ|खोलो)\s+/gi, '')
       .replace(/\s+(?:ki|ka|ke|hai|की|का|के|है)$/i, '')
       .trim();
-    const isStop = /^(?:kitne|kaun|kon|kya|record|history|aaye|aye|total|sab|payment|stay|booking|checkout)$/i.test(rawCand);
+    const isStop = /^(?:kitne|kaun|kon|kya|record|history|aaye|aye|total|sab|payment|stay|booking|checkout|hai|hain|h|dena|room|rupees?|rs|aur|or|me|mein|ek|do|teen|char)$/i.test(rawCand);
     const pickedName = guestName || (!isStop ? rawCand : '') || '';
     if (pickedName || mobileNumber) {
       return { intent: 'QUERY_GUEST', raw: original, norm, entities: { guestName: pickedName, mobileNumber, openHistoryUi: wantsHistoryUi } };
