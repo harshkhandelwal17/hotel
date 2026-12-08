@@ -6,7 +6,6 @@ import { Home, Users, Bed, LogOut, Bell, PlusCircle, Building, CreditCard, BarCh
 import GlobalSearch from '../common/GlobalSearch';
 import CommandPalette from '../common/CommandPalette';
 import HotelVoiceAgent from '../common/HotelVoiceAgent';
-import PwaInstallAndPushPrompt from '../common/PwaInstallAndPushPrompt';
 import ShortcutsModal from '../common/ShortcutsModal';
 import LanguageSettingsModal from '../common/LanguageSettingsModal';
 import ChangePasswordModal from '../common/ChangePasswordModal';
@@ -1469,7 +1468,6 @@ const AppLayout = ({ children }) => {
       </header>
 
       {/* Main Content Area */}
-      <PwaInstallAndPushPrompt />
       <main className="flex-1 max-w-[1720px] w-full mx-auto px-3 sm:px-6 lg:px-8 pt-5 sm:pt-6 pb-24 lg:pb-8">
         {isCurrentPropertyExpired && (
           <div className="bg-gradient-to-r from-red-600 via-rose-600 to-red-700 text-white rounded-2xl p-4 sm:p-5 shadow-lg mb-6 border-2 border-red-300 animate-in fade-in">
