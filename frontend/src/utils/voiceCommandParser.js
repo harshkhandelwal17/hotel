@@ -975,6 +975,28 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     return list;
   };
 
+  // 0B2. Multi-match Guest Disambiguation Follow-up ("pehle wala", "2nd", "Harsh Khandelwal", "iska dikhao")
+  if (agentMemory?.lastIntent === 'QUERY_GUEST_DISAMBIGUATE' && Array.isArray(agentMemory?.guestCandidates) && agentMemory.guestCandidates.length > 0) {
+    let pickIdx = null;
+    if (/\b(?:1|first|pehle|pehla|1st|one)\b|पहला|पहले/i.test(original)) pickIdx = 0;
+    else if (/\b(?:2|second|dusra|doosra|2nd|two)\b|दूसरा/i.test(original)) pickIdx = 1;
+    else if (/\b(?:3|third|teesra|3rd|three)\b|तीसरा/i.test(original)) pickIdx = 2;
+    else if (/\b(?:4|fourth|chautha|4th|four)\b/i.test(original)) pickIdx = 3;
+    const candMob = (original.match(/\b([6-9]\d{9})\b/) || [])[1] || '';
+    const candName = original
+      .replace(/\b(?:iska|unki|uska|dikhao|dikha|open|kholo|show|history|detail|details|wala|wali|ka|ki|ke|hai|karo|do)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (pickIdx !== null || candMob || candName.length >= 2) {
+      return {
+        intent: 'SELECT_GUEST_MATCH',
+        raw: original,
+        norm,
+        entities: { index: pickIdx, mobileNumber: candMob, guestName: candName }
+      };
+    }
+  }
+
   // 0B. Pure Voice Confirmation / Cancellation when an action card is awaiting confirmation
   // IMPORTANT: If user speaks a correction like "Nahi room 105 kar do" or "UPI se kar do" (hasAnyEntity === true),
   // do NOT cancel — fall through to live-update the active flow!
@@ -1545,19 +1567,24 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
 
   const detailNameM =
     original.match(/\bguest\s+(?:jo\s+)?([A-Za-z\u0900-\u097F]{2,25})(?:\s+hai)?/i) ||
-    original.match(/(?:^|\b(?:mujhe|batao|show)\s+)([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})\s+(?:ki|ka|ke|uski|uska)\s+(?:detail|details|data|record|profile|info|डिटेल|डाटा|रिकॉर्ड)/i);
+    original.match(/(?:^|\b(?:mujhe|batao|show|dekhna\s*hai|dekhni\s*hai|dikhao|open)\s+)([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})\s+(?:ki|ka|ke|uski|uska)\s+(?:detail|details|data|record|profile|info|history|डिटेल|डाटा|रिकॉर्ड|हिस्ट्री)/i) ||
+    original.match(/\bhistory\s+(?:dekhna\s*hai|dekhni\s*hai|dikhao|batao|kholo)?\s*([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})\s*(?:ki|ka|ke)?/i);
+  const wantsHistoryUi = /\bhistory\b|हिस्ट्री/i.test(`${lower} ${original}`);
   if (
     agentMemory?.lastIntent !== 'CHECK_IN' &&
-    !/\b(?:directory|page|tab|kholo|open)\b/i.test(`${lower} ${original}`) &&
+    !/\b(?:directory|page|tab)\b/i.test(`${lower} ${original}`) &&
     (detailNameM ||
       (/\b(?:guest\s*record|guest\s*history|customer\s*detail|purana\s*guest|pehle\s*aaya)\b/i.test(original) || /(?:गेस्ट\s*(?:रिकॉर्ड|हिस्ट्री)|पुराना\s*गेस्ट|पहले\s*आया)/.test(original)) ||
       (/\bguest\b/i.test(original) && (guestName || mobileNumber) && occupants === null && !/\bcheckin\b/i.test(lower)))
   ) {
-    const rawCand = (detailNameM?.[1] || '').replace(/^(?:mujhe|bhai|sir|mere|hotel|jo)\s+/i, '').trim();
-    const isStop = /^(?:kitne|kaun|kon|kya|record|history|aaye|aye|total|sab)$/i.test(rawCand);
+    const rawCand = (detailNameM?.[1] || '')
+      .replace(/^(?:mujhe|bhai|sir|mere|hotel|jo|dekhna|dekhni|hai|dikhao|batao|kholo)\s+/gi, '')
+      .replace(/\s+(?:ki|ka|ke|hai)$/i, '')
+      .trim();
+    const isStop = /^(?:kitne|kaun|kon|kya|record|history|aaye|aye|total|sab|payment|stay|booking|checkout)$/i.test(rawCand);
     const pickedName = guestName || (!isStop ? rawCand : '') || '';
     if (pickedName || mobileNumber) {
-      return { intent: 'QUERY_GUEST', raw: original, norm, entities: { guestName: pickedName, mobileNumber } };
+      return { intent: 'QUERY_GUEST', raw: original, norm, entities: { guestName: pickedName, mobileNumber, openHistoryUi: wantsHistoryUi } };
     }
   }
   if ((/\bcollection\b|\bdrawer\b|\bkamai\b|\bhisab\b/i.test(lower) || /\b(?:aaj\s*kitna\s*(?:cash|upi|card|earn|paisa)|kitna\s*(?:cash|upi)\s*aaya)\b/i.test(original)) && !roomNumber) {

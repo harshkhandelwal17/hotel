@@ -1,18 +1,29 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Search, Users, ChevronRight, Phone, ShieldCheck, ChevronLeft } from 'lucide-react';
 import { format } from 'date-fns';
 
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
 
 const GuestDirectory = () => {
+  const [searchParams] = useSearchParams();
+  const initialQ = searchParams.get('search') || '';
   const [guests, setGuests] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [search, setSearch] = useState(initialQ);
+  const [debouncedSearch, setDebouncedSearch] = useState(initialQ);
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState({ pages: 1, total: 0 });
+
+  useEffect(() => {
+    const q = searchParams.get('search') || '';
+    if (q && q !== search) {
+      setSearch(q);
+      setDebouncedSearch(q);
+      setPage(1);
+    }
+  }, [searchParams]);
 
   // Debounce search
   useEffect(() => {

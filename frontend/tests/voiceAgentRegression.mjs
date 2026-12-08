@@ -287,6 +287,23 @@ const cases = [
     check: (r) => r.intent === 'QUERY_GUEST' && /Abhishek/i.test(r.entities?.guestName || '')
   },
   {
+    name: 'Guest History UI: mujhe history dekhna hai Harsh ki',
+    run: () => parseHotelVoiceCommand('mujhe history dekhna hai Harsh ki', { rooms, activeStays }),
+    check: (r) => r.intent === 'QUERY_GUEST' && /Harsh/i.test(r.entities?.guestName || '') && r.entities?.openHistoryUi === true
+  },
+  {
+    name: 'Guest Disambiguation follow-up: dusra wala dikhao',
+    run: () => parseHotelVoiceCommand('dusra wala dikhao', {
+      rooms,
+      activeStays,
+      agentMemory: {
+        lastIntent: 'QUERY_GUEST_DISAMBIGUATE',
+        guestCandidates: [{ _id: '1', fullName: 'Harsh Khandelwal' }, { _id: '2', fullName: 'Harsh Sharma' }]
+      }
+    }),
+    check: (r) => r.intent === 'SELECT_GUEST_MATCH' && r.entities?.index === 1
+  },
+  {
     name: 'Cancel / Reset flow',
     run: () => parseHotelVoiceCommand('cancel kardo', { rooms, activeStays, hasPendingAction: true }),
     check: (r) => r.intent === 'CANCEL'

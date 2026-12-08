@@ -2300,13 +2300,54 @@ export default function HotelVoiceAgent({
           return;
         }
 
+        if (parsed.intent === 'SELECT_GUEST_MATCH') {
+          const cands = agentMemoryRef.current?.guestCandidates || [];
+          const { index: pickIdx, mobileNumber: pMob, guestName: pName } = parsed.entities || {};
+          let chosen = null;
+          if (pickIdx !== null && pickIdx !== undefined && cands[pickIdx]) {
+            chosen = cands[pickIdx];
+          } else if (pMob) {
+            chosen = cands.find((c) => String(c.phone || '').includes(pMob));
+          } else if (pName) {
+            const low = pName.toLowerCase();
+            chosen = cands.find((c) => (c.fullName || '').toLowerCase().includes(low));
+          }
+          if (!chosen && cands.length > 0) chosen = cands[0];
+          if (!chosen) {
+            pushMsg('agent', 'Koi matching guest nahi mila. Dubara guest ka naam bolein.');
+            speakReply('Koi matching guest nahi mila, dubara naam bolein.', 'No matching guest found.', voiceLang, voiceSpeakEnabled);
+            return;
+          }
+          agentMemoryRef.current = { ...agentMemoryRef.current, lastIntent: 'QUERY_GUEST', guestCandidates: [] };
+          navigate(`/guests/${chosen._id}`);
+          const activeMatch = activeStays.find(
+            (s) =>
+              String(s.guest?._id || '') === String(chosen._id) ||
+              (chosen.fullName && (s.guest?.fullName || '').toLowerCase().includes(chosen.fullName.toLowerCase()))
+          );
+          const dueAmt = activeMatch ? Math.max(0, (Number(activeMatch.totalAmount) || 0) - (Number(activeMatch.paidAmount) || 0)) : 0;
+          const stayLine = activeMatch
+            ? ` • Currently in Room ${activeMatch.room?.roomNumber || '—'} (Bill ₹${activeMatch.totalAmount || 0}, Paid ₹${activeMatch.paidAmount || 0}, Pending ₹${dueAmt})`
+            : '';
+          const msg = `👤 ${chosen.fullName} ki poori history open kar di hai! Mobile: ${chosen.phone || '—'} • Total Visits: ${chosen.totalVisits || 1}${chosen.city ? ` • City: ${chosen.city}` : ''}${stayLine}.`;
+          pushMsg('agent', msg, { quickLink: { label: `${chosen.fullName} Profile →`, to: `/guests/${chosen._id}` } });
+          speakReply(
+            `${chosen.fullName} ki poori history aur details open kar di hain. Mobile ${chosen.phone || ''}, total visits ${chosen.totalVisits || 1}.`,
+            `Opened full history and details for ${chosen.fullName}.`,
+            voiceLang,
+            voiceSpeakEnabled,
+            () => { maybeAutoListen(); }
+          );
+          return;
+        }
+
         if (parsed.intent === 'QUERY_GUEST') {
-          const { guestName: qName, mobileNumber: qMob } = parsed.entities || {};
+          const { guestName: qName, mobileNumber: qMob, openHistoryUi } = parsed.entities || {};
           const searchVal = qMob || qName || '';
           if (!searchVal) {
             const msg = 'Kis guest ka record dhundna hai? Guest ka naam ya 10-digit mobile number bolein.';
             pushMsg('agent', msg, { quickLink: { label: 'Guest Directory Kholo →', to: '/guests' } });
-            speakReply('किस गेस्ट का रिकॉर्ड ढूंढना है? कृपया नाम या मोबाइल नंबर बोलें।', 'Which guest should I look up?', voiceLang, voiceSpeakEnabled);
+            speakReply('Kis guest ka record dekhna hai? Naam ya mobile number bolein.', 'Which guest should I look up?', voiceLang, voiceSpeakEnabled);
             return;
           }
           const propAmp = globalProperty && globalProperty !== 'all' ? `&hostel=${encodeURIComponent(globalProperty)}` : '';
@@ -2314,11 +2355,33 @@ export default function HotelVoiceAgent({
           const gRes = await axios.get(`${API}/api/guests?${gParam}${propAmp}`).catch(() => ({ data: { data: [] } }));
           const list = gRes.data?.data || [];
           if (list.length === 0) {
+            if (openHistoryUi) navigate(`/guests?search=${encodeURIComponent(searchVal)}`);
             const msg = `"${searchVal}" naam ya number ka koi guest record nahi mila.`;
             pushMsg('agent', msg, { quickLink: { label: 'Guest Directory Kholo →', to: '/guests' } });
-            speakReply(`${searchVal} का कोई गेस्ट रिकॉर्ड नहीं मिला।`, `No guest found matching ${searchVal}.`, voiceLang, voiceSpeakEnabled);
+            speakReply(`${searchVal} naam ka koi guest record nahi mila.`, `No guest found matching ${searchVal}.`, voiceLang, voiceSpeakEnabled);
+          } else if (list.length > 1) {
+            const topList = list.slice(0, 6);
+            navigate(`/guests?search=${encodeURIComponent(searchVal)}`);
+            agentMemoryRef.current = {
+              ...agentMemoryRef.current,
+              lastIntent: 'QUERY_GUEST_DISAMBIGUATE',
+              guestCandidates: topList
+            };
+            const lines = topList
+              .map((item, idx) => `${idx + 1}) ${item.fullName} (${item.phone || 'No phone'}, ${item.totalVisits || 1} visits${item.city ? `, ${item.city}` : ''})`)
+              .join('\n');
+            const msg = `👥 "${searchVal}" naam ke ${list.length} guests mile hain (History UI open kar diya):\n${lines}\nKaun sa ${searchVal} dekhna hai? Number (1, 2...), naam ya mobile bolein!`;
+            pushMsg('agent', msg);
+            speakReply(
+              `${searchVal} naam ke ${list.length} guests mile hain, aur history screen khol di hai. Kaun sa ${searchVal} dekhna hai — number ya poora naam bolein?`,
+              `Found ${list.length} guests matching ${searchVal} and opened history. Which one would you like to view?`,
+              voiceLang,
+              voiceSpeakEnabled,
+              () => { maybeAutoListen(); }
+            );
           } else {
             const g = list[0];
+            navigate(`/guests/${g._id}`);
             const activeMatch = activeStays.find(
               (s) =>
                 String(s.guest?._id || '') === String(g._id) ||
