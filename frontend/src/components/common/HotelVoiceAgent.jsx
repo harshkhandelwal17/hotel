@@ -249,6 +249,7 @@ function HotelVoiceAgent({
   const [isOpen, setIsOpen] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [interimText, setInterimText] = useState('');
+  const [micError, setMicError] = useState('');
   const [textInput, setTextInput] = useState('');
   const [voiceLang, setVoiceLang] = useState('hi-IN'); // 'hi-IN' (best Hindi+Hinglish STT) | 'en-IN'
   const [voiceSpeakEnabled, setVoiceSpeakEnabled] = useState(true);
@@ -288,6 +289,7 @@ function HotelVoiceAgent({
   const lastInputWasVoiceRef = useRef(false);
   const micSessionActiveRef = useRef(false);
   const silentRetryCountRef = useRef(0);
+  const speechSilenceTimerRef = useRef(null);
 
   const maybeAutoListen = useCallback(() => {
     if (
@@ -2742,6 +2744,10 @@ function HotelVoiceAgent({
       clearTimeout(openMicRestartTimerRef.current);
       openMicRestartTimerRef.current = null;
     }
+    if (speechSilenceTimerRef.current) {
+      clearTimeout(speechSilenceTimerRef.current);
+      speechSilenceTimerRef.current = null;
+    }
     micSessionActiveRef.current = false;
     try {
       if (recognitionRef.current) {
@@ -2759,9 +2765,19 @@ function HotelVoiceAgent({
   }, []);
 
   const startListening = useCallback(() => {
+    setMicError('');
     if (!speechSupported) {
       setIsOpen(true);
-      toast({ message: 'Voice mic Chrome/Edge me chalta hai — aap niche type karke bhi command de sakte hain!', type: 'info' });
+      const msg = 'Voice mic Chrome/Edge me chalta hai — aap niche type karke bhi command de sakte hain!';
+      setMicError(msg);
+      toast({ message: msg, type: 'info' });
+      return;
+    }
+    if (typeof window !== 'undefined' && window.isSecureContext === false) {
+      setIsOpen(true);
+      const msg = 'Voice mic sirf HTTPS ya localhost par chalta hai — niche type karke command dein.';
+      setMicError(msg);
+      toast({ message: msg, type: 'warning' });
       return;
     }
     if (micSessionActiveRef.current || recognitionRef.current) {
@@ -2772,27 +2788,34 @@ function HotelVoiceAgent({
       clearTimeout(openMicRestartTimerRef.current);
       openMicRestartTimerRef.current = null;
     }
+    if (speechSilenceTimerRef.current) {
+      clearTimeout(speechSilenceTimerRef.current);
+      speechSilenceTimerRef.current = null;
+    }
     // Pause background "Hello NX" wake listener so both recognizers never fight over the mic
     stopWakeListener();
     setIsOpen(true);
     try {
-      window.speechSynthesis?.cancel();
+      if (window.speechSynthesis?.speaking) {
+        window.speechSynthesis.cancel();
+      }
     } catch (_) {}
 
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     const rec = new SpeechRecognition();
     rec.lang = voiceLang;
-    rec.continuous = false;
+    rec.continuous = true;
     rec.interimResults = true;
     rec.maxAlternatives = 1;
 
     let finalTranscript = '';
-    let fatalError = false;
+    let latestInterim = '';
     micSessionActiveRef.current = true;
 
     rec.onstart = () => {
+      setMicError('');
       setIsListening(true);
-      setInterimText('Listening...');
+      setInterimText('Listening... Boliye');
     };
     rec.onresult = (event) => {
       silentRetryCountRef.current = 0;
@@ -2805,84 +2828,87 @@ function HotelVoiceAgent({
           interim += piece;
         }
       }
-      setInterimText(devanagariToHinglish((finalTranscript + interim).trim()));
+      latestInterim = interim;
+      const combined = (finalTranscript + interim).trim();
+      setInterimText(devanagariToHinglish(combined));
+
+      // Auto-submit cleanly 1.6s after user finishes speaking (never cuts off before user starts!)
+      if (combined) {
+        if (speechSilenceTimerRef.current) clearTimeout(speechSilenceTimerRef.current);
+        speechSilenceTimerRef.current = setTimeout(() => {
+          try {
+            rec.stop();
+          } catch (_) {}
+        }, 1600);
+      }
     };
     rec.onerror = (event) => {
+      if (speechSilenceTimerRef.current) {
+        clearTimeout(speechSilenceTimerRef.current);
+        speechSilenceTimerRef.current = null;
+      }
       setIsListening(false);
       setInterimText('');
       if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-        fatalError = true;
         manualMicPausedRef.current = true;
-        toast({ message: 'Microphone permission allow karein browser address bar me.', type: 'error' });
+        const msg = 'Mic permission blocked — browser address bar ke lock/mic icon se Allow karein.';
+        setMicError(msg);
+        toast({ message: msg, type: 'error' });
       } else if (event.error === 'language-not-supported') {
-        fatalError = true;
         setVoiceLang('hi-IN');
-        toast({ message: 'Voice language hi-IN par switch kar di gayi hai, dubara Mic dabayein.', type: 'info' });
+        setMicError('Voice language hi-IN par switch ho gayi, dubara Mic dabayein.');
       } else if (event.error === 'audio-capture') {
-        fatalError = true;
         manualMicPausedRef.current = true;
-        toast({ message: 'Mic detect nahi hua — system mic check karein.', type: 'error' });
-      } else if (event.error === 'network' || event.error === 'aborted') {
-        fatalError = true;
+        const msg = 'Mic detect nahi hua — system mic/headset check karein.';
+        setMicError(msg);
+        toast({ message: msg, type: 'error' });
+      } else if (event.error === 'network') {
         manualMicPausedRef.current = true;
-        if (event.error === 'network') {
-          toast({ message: 'Browser voice network error — Mic dubara tap karein ya niche type karein.', type: 'info' });
-        }
+        const msg = 'Browser speech service network error (Brave/offline me hota hai) — Chrome me try karein ya niche type karein.';
+        setMicError(msg);
+        toast({ message: msg, type: 'info' });
+      } else if (event.error === 'aborted') {
+        manualMicPausedRef.current = true;
+        setMicError('Mic browser ne stop kar diya — dubara green Mic button dabayein.');
       } else if (event.error === 'no-speech') {
-        silentRetryCountRef.current += 1;
+        setMicError('Awaaz sunai nahi di — Mic dabakar dubara bolein.');
       }
     };
     rec.onend = () => {
+      if (speechSilenceTimerRef.current) {
+        clearTimeout(speechSilenceTimerRef.current);
+        speechSilenceTimerRef.current = null;
+      }
       micSessionActiveRef.current = false;
       recognitionRef.current = null;
       setIsListening(false);
       setInterimText('');
-      const spoken = finalTranscript.trim();
+      const spoken = (finalTranscript || latestInterim).trim();
       if (spoken) {
         silentRetryCountRef.current = 0;
         handleCommandRef.current?.(spoken, true);
       }
-      // Do NOT loop-restart on silence/empty end — avoids flicker & re-render loops.
-      // Auto-listen still runs cleanly after the assistant speaks a reply via maybeAutoListen().
     };
 
     recognitionRef.current = rec;
     try {
       rec.start();
-    } catch (_) {
+    } catch (err) {
       micSessionActiveRef.current = false;
       recognitionRef.current = null;
       setIsListening(false);
+      setMicError(`Mic start error: ${err?.message || 'dubara Mic button dabayein'}`);
     }
   }, [speechSupported, stopWakeListener, toast, voiceLang]);
 
-  // Clean one-shot Mic start when Voice Panel opens (NO aggressive watchdog interval!)
+  // Stop mic cleanly whenever Voice Panel closes (start happens directly inside user click gesture!)
   useEffect(() => {
     if (!isOpen) {
       silentRetryCountRef.current = 0;
+      setMicError('');
       stopListening(false);
-      return;
     }
-    if (!autoListen || !speechSupported) return;
-
-    silentRetryCountRef.current = 0;
-    const startTimer = setTimeout(() => {
-      if (
-        isOpenRef.current &&
-        autoListenRef.current &&
-        !manualMicPausedRef.current &&
-        !micSessionActiveRef.current &&
-        !isListeningRef.current &&
-        !_globalSpeakingRef.current
-      ) {
-        startListeningRef.current?.();
-      }
-    }, 350);
-
-    return () => {
-      clearTimeout(startTimer);
-    };
-  }, [isOpen, autoListen, speechSupported, stopListening]);
+  }, [isOpen, stopListening]);
 
   startListeningRef.current = startListening;
 
@@ -3038,6 +3064,9 @@ function HotelVoiceAgent({
           } else {
             manualMicPausedRef.current = false;
             setIsOpen(true);
+            if (autoListen && speechSupported) {
+              startListening();
+            }
           }
         }}
         className={`fixed bottom-20 lg:bottom-6 right-4 lg:right-6 z-40 flex items-center gap-2 px-3.5 py-2.5 rounded-full shadow-2xl border transition-all active:scale-95 cursor-pointer ${
@@ -3532,6 +3561,20 @@ function HotelVoiceAgent({
                   ))
                 )}
               </div>
+
+              {/* Mic Diagnostics / Error Banner (only when browser reports a mic issue) */}
+              {micError && !isListening && (
+                <div className="px-3 py-1.5 bg-amber-50 border-t border-amber-200 text-[10.5px] font-bold text-amber-900 flex items-center justify-between gap-2">
+                  <span>⚠️ {micError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setMicError('')}
+                    className="text-amber-700 hover:text-amber-950 shrink-0 cursor-pointer"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              )}
 
               {/* Input + Big Mic Bar */}
               <form
