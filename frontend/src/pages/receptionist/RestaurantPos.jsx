@@ -2326,132 +2326,135 @@ export default function RestaurantPos() {
                     <span className="font-mono font-bold">₹{cartSubtotal}</span>
                   </div>
 
-                  {/* Quick Discount Presets */}
-                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider shrink-0">
-                      ⚡ Quick:
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => { setDiscountType('percent'); setDiscountAmount('5'); playPosSound('beep', soundEnabled); }}
-                      className={`px-2 py-0.5 rounded-md text-[10px] font-black cursor-pointer border transition-all ${
-                        discountType === 'percent' && discountAmount === '5'
-                          ? 'bg-orange-500 text-white border-orange-600'
-                          : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
-                      }`}
-                    >
-                      5%
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { setDiscountType('percent'); setDiscountAmount('10'); playPosSound('beep', soundEnabled); }}
-                      className={`px-2 py-0.5 rounded-md text-[10px] font-black cursor-pointer border transition-all ${
-                        discountType === 'percent' && discountAmount === '10'
-                          ? 'bg-orange-500 text-white border-orange-600'
-                          : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
-                      }`}
-                    >
-                      10%
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { setDiscountType('percent'); setDiscountAmount('15'); playPosSound('beep', soundEnabled); }}
-                      className={`px-2 py-0.5 rounded-md text-[10px] font-black cursor-pointer border transition-all ${
-                        discountType === 'percent' && discountAmount === '15'
-                          ? 'bg-orange-500 text-white border-orange-600'
-                          : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
-                      }`}
-                    >
-                      15%
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { setDiscountType('flat'); setDiscountAmount('50'); playPosSound('beep', soundEnabled); }}
-                      className={`px-2 py-0.5 rounded-md text-[10px] font-black cursor-pointer border transition-all ${
-                        discountType === 'flat' && discountAmount === '50'
-                          ? 'bg-orange-500 text-white border-orange-600'
-                          : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
-                      }`}
-                    >
-                      ₹50
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const rem = cartSubtotal % 10;
-                        if (rem > 0) {
-                          setDiscountType('flat');
-                          setDiscountAmount(String(rem));
-                          playPosSound('beep', soundEnabled);
-                        }
-                      }}
-                      className="px-2 py-0.5 rounded-md text-[10px] font-black cursor-pointer bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200"
-                      title="Round off to nearest ₹10"
-                    >
-                      Round Off
-                    </button>
-                    {discountAmount && (
-                      <button
-                        type="button"
-                        onClick={() => { setDiscountAmount(''); playPosSound('beep', soundEnabled); }}
-                        className="px-1.5 py-0.5 rounded-md text-[10px] font-bold text-rose-600 hover:bg-rose-50 cursor-pointer"
-                        title="Clear Discount"
-                      >
-                        ✕
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Discount Row */}
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-slate-600">
-                      <span>{isHindi ? 'छूट / डिस्काउंट:' : 'Discount:'}</span>
-                      <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[10px] font-black">
-                        <button
-                          type="button"
-                          onClick={() => setDiscountType('flat')}
-                          className={`px-1.5 py-0.5 rounded cursor-pointer ${discountType === 'flat' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500'}`}
-                        >
-                          ₹
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDiscountType('percent')}
-                          className={`px-1.5 py-0.5 rounded cursor-pointer ${discountType === 'percent' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500'}`}
-                        >
-                          %
-                        </button>
+                  {/* Fast Discount Box (1-Tap Toggleable Pills + Custom ₹/% Input) */}
+                  <div className="bg-slate-50/90 border border-slate-200/80 rounded-2xl p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] font-bold text-slate-700">
+                          {isHindi ? 'डिस्काउंट' : 'Discount'}
+                        </span>
+                        {discount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 font-mono text-[10px] font-black">
+                            -₹{discount}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[10px] font-black shadow-2xs">
+                          <button
+                            type="button"
+                            onClick={() => { setDiscountType('flat'); playPosSound('beep', soundEnabled); }}
+                            className={`px-2 py-0.5 rounded-md cursor-pointer transition-all ${discountType === 'flat' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-800'}`}
+                          >
+                            ₹
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setDiscountType('percent'); playPosSound('beep', soundEnabled); }}
+                            className={`px-2 py-0.5 rounded-md cursor-pointer transition-all ${discountType === 'percent' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-800'}`}
+                          >
+                            %
+                          </button>
+                        </div>
+                        <input
+                          type="number"
+                          min="0"
+                          max={discountType === 'percent' ? 100 : cartSubtotal}
+                          value={discountAmount}
+                          onChange={(e) => setDiscountAmount(e.target.value)}
+                          placeholder="0"
+                          className="w-16 px-2 py-1 bg-white border border-slate-200 focus:border-orange-400 rounded-lg text-right font-mono text-xs font-black text-slate-900 outline-hidden"
+                        />
+                        {discountAmount && (
+                          <button
+                            type="button"
+                            onClick={() => { setDiscountAmount(''); playPosSound('beep', soundEnabled); }}
+                            className="w-6 h-6 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center cursor-pointer active:scale-95 transition-all"
+                            title="Clear Discount"
+                          >
+                            <X size={12} />
+                          </button>
+                        )}
                       </div>
                     </div>
-                    <div className="flex items-center gap-1">
-                      <input
-                        type="number"
-                        min="0"
-                        max={discountType === 'percent' ? 100 : cartSubtotal}
-                        value={discountAmount}
-                        onChange={(e) => setDiscountAmount(e.target.value)}
-                        placeholder="0"
-                        className="w-20 px-2 py-0.5 bg-slate-50 border border-slate-200 rounded-lg text-right font-mono text-xs font-bold outline-hidden"
-                      />
-                      {discountType === 'percent' && discount > 0 && (
-                        <span className="text-[11px] font-mono text-slate-400">(-₹{discount})</span>
-                      )}
+
+                    {/* 1-Tap Quick Discount Pills (tap again to remove) */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[
+                        { label: '5%', type: 'percent', val: '5' },
+                        { label: '10%', type: 'percent', val: '10' },
+                        { label: '15%', type: 'percent', val: '15' },
+                        { label: '₹20', type: 'flat', val: '20' },
+                        { label: '₹50', type: 'flat', val: '50' },
+                        { label: '₹100', type: 'flat', val: '100' }
+                      ].map((p) => {
+                        const active = discountType === p.type && String(discountAmount) === p.val;
+                        return (
+                          <button
+                            key={p.label}
+                            type="button"
+                            onClick={() => {
+                              if (active) {
+                                setDiscountAmount('');
+                              } else {
+                                setDiscountType(p.type);
+                                setDiscountAmount(p.val);
+                              }
+                              playPosSound('beep', soundEnabled);
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer border transition-all active:scale-95 ${
+                              active
+                                ? 'bg-orange-500 text-white border-orange-600 shadow-xs'
+                                : 'bg-white hover:bg-orange-50 text-slate-700 hover:text-orange-700 border-slate-200'
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const rem = cartSubtotal % 10;
+                          if (rem > 0) {
+                            setDiscountType('flat');
+                            setDiscountAmount(String(rem));
+                            playPosSound('beep', soundEnabled);
+                          }
+                        }}
+                        disabled={cartSubtotal % 10 === 0}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+                        title="Round off subtotal to nearest ₹10"
+                      >
+                        Round
+                      </button>
                     </div>
                   </div>
 
-                  {/* GST Selector */}
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-600">{isHindi ? 'जीएसटी दर (GST Rate):' : 'GST Rate:'}</span>
-                    <select
-                      value={taxPercent}
-                      onChange={(e) => handleChangeTaxPercent(e.target.value)}
-                      className="px-2 py-0.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold outline-hidden cursor-pointer"
-                    >
-                      <option value={5}>5% GST (2.5% CGST + 2.5% SGST)</option>
-                      <option value={12}>12% GST</option>
-                      <option value={18}>18% GST</option>
-                      <option value={0}>0% (Non-GST / Exempt)</option>
-                    </select>
+                  {/* 1-Tap GST Rate Pills (Persisted per hotel) */}
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <span className="text-[11px] font-bold text-slate-600">{isHindi ? 'जीएसटी (GST):' : 'GST Rate:'}</span>
+                    <div className="inline-flex items-center gap-1">
+                      {[
+                        { val: 0, label: '0%' },
+                        { val: 5, label: '5%' },
+                        { val: 12, label: '12%' },
+                        { val: 18, label: '18%' }
+                      ].map((g) => (
+                        <button
+                          key={g.val}
+                          type="button"
+                          onClick={() => { handleChangeTaxPercent(g.val); playPosSound('beep', soundEnabled); }}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer border transition-all active:scale-95 ${
+                            taxPercent === g.val
+                              ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                              : 'bg-slate-100 hover:bg-slate-200 text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          {g.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   {taxAmount > 0 && (
