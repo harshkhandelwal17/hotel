@@ -90,6 +90,7 @@ app.use('/api/restaurant', restaurantRoutes);
 app.use('/api/ota', otaRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/users', userRoutes);
+app.use('/api/staff-payroll', require('./routes/staffPayrollRoutes'));
 app.use('/api/upload', uploadRoutes);
 app.use('/api/superadmin', superAdminRoutes);
 app.use('/api/sales', salesRoutes);

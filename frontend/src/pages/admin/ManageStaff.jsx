@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import axios from 'axios';
-import { Users, Plus, Trash2, Building, ShieldCheck, Phone, KeyRound, Eye, EyeOff, AlertCircle, CheckCircle2, X } from 'lucide-react';
+import { Users, Plus, Trash2, Building, ShieldCheck, Phone, KeyRound, Eye, EyeOff, AlertCircle, CheckCircle2, X, Wallet } from 'lucide-react';
+import StaffPayrollPanel from './StaffPayrollPanel';
 
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
 
 const ManageStaff = () => {
+  const [activeTab, setActiveTab] = useState('payroll'); // 'payroll' | 'logins'
   const [staff, setStaff] = useState([]);
   const [hostels, setHostels] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -134,16 +136,44 @@ const ManageStaff = () => {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">Staff & Receptionist Accounts</h1>
+          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">Staff Management & Payroll</h1>
+          <p className="text-xs text-slate-500 mt-0.5">Manage employees, monthly salary, deductions, add-ons & receptionist app logins.</p>
         </div>
-        <button 
-          onClick={() => setIsModalOpen(true)}
-          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs uppercase tracking-wider shadow-xs transition-all active:scale-95"
-        >
-          <Plus size={15} /> Add Staff Member
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200/80">
+            <button
+              type="button"
+              onClick={() => setActiveTab('payroll')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                activeTab === 'payroll' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Wallet size={13} /> Salary & Payroll
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('logins')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                activeTab === 'logins' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ShieldCheck size={13} /> App Logins ({staff.length})
+            </button>
+          </div>
+          {activeTab === 'logins' && (
+            <button 
+              onClick={() => setIsModalOpen(true)}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs uppercase tracking-wider shadow-xs transition-all active:scale-95"
+            >
+              <Plus size={15} /> Add Receptionist Login
+            </button>
+          )}
+        </div>
       </div>
 
+      {activeTab === 'payroll' ? (
+        <StaffPayrollPanel hostels={hostels} />
+      ) : (
       <div className="bg-white rounded-2xl shadow-2xs border border-slate-200/80 overflow-x-auto">
         <table className="w-full min-w-[500px] divide-y divide-slate-200/80">
           <thead className="bg-slate-50/75">
@@ -230,6 +260,7 @@ const ManageStaff = () => {
           </tbody>
         </table>
       </div>
+      )}
 
       {isModalOpen && createPortal(
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[9999] flex flex-col justify-end sm:justify-center items-center p-0 sm:p-4 overflow-y-auto" onClick={() => setIsModalOpen(false)}>
