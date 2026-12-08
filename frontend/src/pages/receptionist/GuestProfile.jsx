@@ -351,11 +351,58 @@ const GuestProfile = () => {
             </div>
 
             {(guest.isForeignGuest || guest.passportNumber) && (
-              <div className="mt-3 p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-                <div><span className="text-indigo-600 font-semibold block text-[10px] uppercase">Passport</span><strong className="text-indigo-950">{guest.passportNumber || guest.idProofNumber || '—'}</strong>{guest.passportExpiry ? ` (Exp ${guest.passportExpiry})` : ''}</div>
-                <div><span className="text-indigo-600 font-semibold block text-[10px] uppercase">Visa</span><strong className="text-indigo-950">{guest.visaNumber || '—'}</strong> {guest.visaType ? `(${guest.visaType})` : ''}</div>
-                <div><span className="text-indigo-600 font-semibold block text-[10px] uppercase">Arrival / Route</span><strong className="text-indigo-950">{guest.arrivedFrom || '—'} → {guest.nextDestination || '—'}</strong></div>
-                <div><span className="text-indigo-600 font-semibold block text-[10px] uppercase">FRRO Form-C</span><strong className="text-indigo-950">{guest.cFormStatus || 'Pending'}{guest.cFormNumber ? ` (#${guest.cFormNumber})` : ''}</strong></div>
+              <div className="mt-3 p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 space-y-2.5 text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div>
+                    <span className="text-indigo-600 font-semibold block text-[10px] uppercase">Passport</span>
+                    <strong className="text-indigo-950">{guest.passportNumber || guest.idProofNumber || '—'}</strong>
+                    {guest.passportIssueDate ? ` · Iss ${guest.passportIssueDate}` : ''}
+                    {guest.passportExpiry ? ` · Exp ${guest.passportExpiry}` : ''}
+                    {guest.passportPlaceOfIssue ? ` (${guest.passportPlaceOfIssue})` : ''}
+                  </div>
+                  <div>
+                    <span className="text-indigo-600 font-semibold block text-[10px] uppercase">Visa</span>
+                    <strong className="text-indigo-950">{guest.visaNumber || '—'}</strong> {guest.visaType ? `(${guest.visaType})` : ''}
+                    {guest.visaExpiry ? ` · Exp ${guest.visaExpiry}` : ''}
+                    {guest.visaPlaceOfIssue ? ` · ${guest.visaPlaceOfIssue}` : ''}
+                  </div>
+                  <div>
+                    <span className="text-indigo-600 font-semibold block text-[10px] uppercase">Arrival / Route</span>
+                    <strong className="text-indigo-950">{guest.arrivedFrom || '—'} → {guest.nextDestination || '—'}</strong>
+                    {guest.indiaArrivalDate ? ` (India: ${guest.indiaArrivalDate})` : ''}
+                    {guest.purposeOfVisit ? ` · ${guest.purposeOfVisit}` : ''}
+                  </div>
+                  <div>
+                    <span className="text-indigo-600 font-semibold block text-[10px] uppercase">FRRO Form-C</span>
+                    <strong className="text-indigo-950">{guest.cFormStatus || 'Pending'}{guest.cFormNumber ? ` (#${guest.cFormNumber})` : ''}</strong>
+                    <span className="block text-[10px] text-indigo-700">Employed in India: {guest.employedInIndia ? 'Yes' : 'No'}</span>
+                  </div>
+                </div>
+                <div className="pt-2 border-t border-indigo-200/70 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-indigo-900">Quick Update FRRO Form-C Status:</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const refNo = window.prompt('Enter FRRO Form-C Reference Number (optional):', guest.cFormNumber || '');
+                        if (refNo === null) return;
+                        try {
+                          const API_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
+                          const res = await axios.put(`${API_URL}/api/guests/${guest._id}`, {
+                            cFormStatus: 'Submitted',
+                            cFormNumber: String(refNo || '').trim().toUpperCase()
+                          });
+                          if (res.data?.data) setGuest(prev => ({ ...prev, ...res.data.data }));
+                        } catch (err) {
+                          alert(err.response?.data?.message || 'Failed to update Form-C status');
+                        }
+                      }}
+                      className="px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      {guest.cFormStatus === 'Submitted' ? 'Update Form-C Ref #' : '✓ Mark Form-C Submitted'}
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
             

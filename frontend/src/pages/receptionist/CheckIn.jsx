@@ -4733,6 +4733,38 @@ const CheckIn = () => {
                           />
                         </div>
                       </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Passport Issue Date</label>
+                          <input
+                            type="date"
+                            value={guest.passportIssueDate || ''}
+                            onChange={(e) => handleGuestChange(index, 'passportIssueDate', e.target.value)}
+                            className="w-full px-3.5 py-2.5 bg-white border border-indigo-200 rounded-xl text-sm font-bold outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Passport Place of Issue</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. London / New York"
+                            value={guest.passportPlaceOfIssue || ''}
+                            onChange={(e) => handleGuestChange(index, 'passportPlaceOfIssue', e.target.value)}
+                            className="w-full px-3.5 py-2.5 bg-white border border-indigo-200 rounded-xl text-sm font-bold outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Employed in India?</label>
+                          <select
+                            value={guest.employedInIndia ? 'yes' : 'no'}
+                            onChange={(e) => handleGuestChange(index, 'employedInIndia', e.target.value === 'yes')}
+                            className="w-full px-3.5 py-2.5 bg-white border border-indigo-200 rounded-xl text-sm font-bold outline-none"
+                          >
+                            <option value="no">No</option>
+                            <option value="yes">Yes</option>
+                          </select>
+                        </div>
+                      </div>
                       <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                         <div>
                           <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Visa Number <span className="text-red-500">*</span></label>
@@ -4771,6 +4803,24 @@ const CheckIn = () => {
                             onChange={(e) => handleGuestChange(index, 'visaExpiry', e.target.value)}
                             className="w-full px-3.5 py-2.5 bg-white border border-indigo-200 rounded-xl text-sm font-bold outline-none"
                           />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Visa Issue Date / Place</label>
+                          <div className="flex gap-1.5">
+                            <input
+                              type="date"
+                              value={guest.visaIssueDate || ''}
+                              onChange={(e) => handleGuestChange(index, 'visaIssueDate', e.target.value)}
+                              className="w-1/2 px-2 py-2.5 bg-white border border-indigo-200 rounded-xl text-xs font-bold outline-none"
+                            />
+                            <input
+                              type="text"
+                              placeholder="Place"
+                              value={guest.visaPlaceOfIssue || ''}
+                              onChange={(e) => handleGuestChange(index, 'visaPlaceOfIssue', e.target.value)}
+                              className="w-1/2 px-2 py-2.5 bg-white border border-indigo-200 rounded-xl text-xs font-bold outline-none"
+                            />
+                          </div>
                         </div>
                         <div>
                           <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Purpose of Visit <span className="text-red-500">*</span></label>

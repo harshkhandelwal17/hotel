@@ -76,6 +76,16 @@ const guestSchema = new mongoose.Schema({
     trim: true,
     default: ''
   },
+  passportIssueDate: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  passportPlaceOfIssue: {
+    type: String,
+    trim: true,
+    default: ''
+  },
   passportExpiry: {
     type: String,
     trim: true,
@@ -92,10 +102,24 @@ const guestSchema = new mongoose.Schema({
     trim: true,
     default: ''
   },
+  visaIssueDate: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  visaPlaceOfIssue: {
+    type: String,
+    trim: true,
+    default: ''
+  },
   visaExpiry: {
     type: String,
     trim: true,
     default: ''
+  },
+  employedInIndia: {
+    type: Boolean,
+    default: false
   },
   indiaArrivalDate: {
     type: String,
