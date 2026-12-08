@@ -34,6 +34,7 @@ const DESIGNATIONS = [
 
 const SHIFTS = ['General', 'Morning', 'Evening', 'Night'];
 const ID_TYPES = ['Aadhaar', 'PAN', 'Voter ID', 'Driving License', 'Passport', 'Other'];
+const ADDON_CATEGORIES = ['Bonus', 'Overtime', 'Incentive', 'Allowance', 'Other'];
 const DEDUCTION_CATEGORIES = ['Advance', 'Absent / Leave', 'Late', 'Damage', 'Other'];
 
 const ATT_OPTIONS = [

@@ -352,7 +352,7 @@ exports.createOrder = async (req, res, next) => {
       const price = Math.max(0, Number(i.price) || 0);
       const quantity = Math.max(1, Number(i.quantity) || 1);
       return {
-        menuItem: i.menuItem || null,
+        menuItem: i.menuItem && mongoose.Types.ObjectId.isValid(i.menuItem) ? i.menuItem : null,
         name: i.name,
         price,
         quantity,
@@ -597,7 +597,7 @@ exports.settleOrder = async (req, res, next) => {
     // Remove previous folio charge if previously charged to a room stay (handles mode change, stay change, or updated amount)
     if (prevStatus === 'Charged to Room' && prevStay) {
       const oldStayDoc = await Stay.findOne({ _id: prevStay, hostel: order.hostel });
-      if (oldStayDoc) {
+      if (oldStayDoc && oldStayDoc.status !== 'Checked Out') {
         const matched = oldStayDoc.charges.filter(c => c.description?.includes(order.orderNumber));
         if (matched.length > 0) {
           const removedAmt = matched.reduce((s, c) => s + (Number(c.amount) || 0), 0);
@@ -720,7 +720,7 @@ exports.addItemsToOrder = async (req, res, next) => {
 
     if (replaceItems) {
       order.items = items.map(i => ({
-        menuItem: i.menuItem || null,
+        menuItem: i.menuItem && mongoose.Types.ObjectId.isValid(i.menuItem) ? i.menuItem : null,
         name: i.name,
         price: Math.max(0, Number(i.price) || 0),
         quantity: Math.max(1, Number(i.quantity) || 1),
@@ -732,7 +732,7 @@ exports.addItemsToOrder = async (req, res, next) => {
         const price = Math.max(0, Number(i.price) || 0);
         const quantity = Math.max(1, Number(i.quantity) || 1);
         order.items.push({
-          menuItem: i.menuItem || null,
+          menuItem: i.menuItem && mongoose.Types.ObjectId.isValid(i.menuItem) ? i.menuItem : null,
           name: i.name,
           price,
           quantity,
@@ -853,7 +853,7 @@ exports.cancelOrder = async (req, res, next) => {
     // If it was charged to a room stay, remove the charge from stayDoc
     if (prevStatus === 'Charged to Room' && order.stay) {
       const stayDoc = await Stay.findOne({ _id: order.stay, hostel: order.hostel });
-      if (stayDoc) {
+      if (stayDoc && stayDoc.status !== 'Checked Out') {
         const matched = stayDoc.charges.filter(c => c.description?.includes(order.orderNumber));
         if (matched.length > 0) {
           const removedAmt = matched.reduce((s, c) => s + (Number(c.amount) || 0), 0);

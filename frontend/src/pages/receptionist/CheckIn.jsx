@@ -1066,7 +1066,8 @@ const CheckIn = () => {
   // =========================================================
 
   const searchGuest = async (index, mobile) => {
-    if (mobile.length !== 10) return;
+    const cleanDigits = String(mobile || '').replace(/\D/g, '');
+    if (cleanDigits.length < 7) return;
 
     setGuests((prev) => {
       const updated = [...prev];
@@ -1079,7 +1080,7 @@ const CheckIn = () => {
     try {
       const propFilter = hostelId ? `&hostel=${encodeURIComponent(hostelId)}` : '';
       const res = await axios.get(
-        `${API}/api/guests?mobile=${mobile}${propFilter}`
+        `${API}/api/guests?mobile=${encodeURIComponent(String(mobile).trim())}${propFilter}`
       );
 
       if (
@@ -1181,7 +1182,8 @@ const CheckIn = () => {
       return updated;
     });
 
-    if (field === 'mobileNumber' && value.length === 10) {
+    const cleanDigits = String(value || '').replace(/\D/g, '');
+    if (field === 'mobileNumber' && (cleanDigits.length === 10 || (String(value).startsWith('+') && cleanDigits.length >= 9))) {
       debouncedSearch(index, value);
     }
   };
@@ -4588,6 +4590,7 @@ const CheckIn = () => {
                           handleGuestChange(index, 'isForeignGuest', false);
                           handleGuestChange(index, 'nationality', 'India');
                           handleGuestChange(index, 'cFormStatus', 'Not Applicable');
+                          handleGuestChange(index, 'passportNumber', '');
                         }}
                         className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                           !guest.isForeignGuest ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'

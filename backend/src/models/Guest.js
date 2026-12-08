@@ -13,7 +13,7 @@ const guestSchema = new mongoose.Schema({
   idProofType: {
     type: String,
     required: [true, 'Please add ID proof type'],
-    enum: ['Aadhaar', 'Passport', 'Driving License', 'Voter ID', 'Other']
+    enum: ['Aadhaar', 'Passport', 'Driving License', 'DL', 'PAN', 'PAN Card', 'Voter ID', 'Other']
   },
   idProofNumber: {
     type: String

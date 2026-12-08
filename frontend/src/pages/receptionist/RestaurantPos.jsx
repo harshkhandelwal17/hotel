@@ -420,7 +420,7 @@ export default function RestaurantPos() {
     const totalSales = todayOrders.filter(o => o.paymentStatus !== 'Pending').reduce((sum, o) => sum + (o.totalAmount || 0), 0);
     const cashSales = todayOrders.filter(o => o.paymentMethod === 'Cash' && o.paymentStatus === 'Paid').reduce((sum, o) => sum + (o.totalAmount || 0), 0);
     const upiSales = todayOrders.filter(o => o.paymentMethod === 'UPI' && o.paymentStatus === 'Paid').reduce((sum, o) => sum + (o.totalAmount || 0), 0);
-    const roomSales = todayOrders.filter(o => o.paymentMethod === 'Room Folio' || o.paymentStatus === 'Charged to Room').reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+    const roomSales = todayOrders.filter(o => o.paymentStatus === 'Charged to Room' || (o.paymentMethod === 'Room Folio' && o.paymentStatus !== 'Pending')).reduce((sum, o) => sum + (o.totalAmount || 0), 0);
     const pendingSales = todayOrders.filter(o => o.paymentStatus === 'Pending').reduce((sum, o) => sum + (o.totalAmount || 0), 0);
 
     return {
@@ -492,6 +492,7 @@ export default function RestaurantPos() {
     setGuestPhone(runningOrder.guestPhone || '');
     setPaymentMethod(runningOrder.paymentMethod || 'Cash');
     setTaxPercent(runningOrder.taxPercent !== undefined ? runningOrder.taxPercent : 5);
+    setDiscountType('flat');
     setDiscountAmount(runningOrder.discount ? String(runningOrder.discount) : '');
     setOrderNotes(runningOrder.notes || '');
 

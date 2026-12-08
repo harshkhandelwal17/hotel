@@ -31,7 +31,9 @@ function getMonthMetrics(monthStr, joiningDate) {
 
 async function syncSheetWithAttendanceAndProRata(emp, month) {
   const { daysInMonth, eligibleDays } = getMonthMetrics(month, emp.joiningDate);
-  const baseSalary = Number(emp.baseSalary) || 0;
+  let sheet = await StaffPayroll.findOne({ employee: emp._id, month });
+  const isPastMonth = month < getCurrentMonthStr();
+  const baseSalary = sheet && isPastMonth ? (Number(sheet.baseSalary) || 0) : (Number(emp.baseSalary) || 0);
   const perDay = daysInMonth > 0 ? baseSalary / daysInMonth : 0;
   const proRataBase = eligibleDays === daysInMonth ? baseSalary : Math.round(perDay * eligibleDays);
 
@@ -48,7 +50,6 @@ async function syncSheetWithAttendanceAndProRata(emp, month) {
   }
   const attendanceDeduction = Math.round(perDay * (leave + halfDay * 0.5));
 
-  let sheet = await StaffPayroll.findOne({ employee: emp._id, month });
   if (!sheet) {
     sheet = new StaffPayroll({
       employee: emp._id,
@@ -69,8 +70,17 @@ async function syncSheetWithAttendanceAndProRata(emp, month) {
 }
 
 async function getOwnedHostelIds(reqUser) {
+  if (reqUser?.role === 'superadmin') {
+    const allHostels = await Hostel.find({}).select('_id');
+    return allHostels.map((h) => h._id);
+  }
   const myHostels = await Hostel.find({ owner: userId(reqUser) }).select('_id');
   return myHostels.map((h) => h._id);
+}
+
+async function userOwnsHostel(reqUser, hostelId) {
+  if (reqUser?.role === 'superadmin') return true;
+  return Boolean(await Hostel.exists({ _id: hostelId, owner: userId(reqUser) }));
 }
 
 function getCurrentMonthStr() {
@@ -125,7 +135,7 @@ exports.getEmployees = async (req, res, next) => {
 exports.createEmployee = async (req, res, next) => {
   try {
     const { hostel, name, phone, designation, shift, idProofType, idProofNumber, emergencyContact, baseSalary, joiningDate, notes } = req.body;
-    const owned = await Hostel.findOne({ _id: hostel, owner: userId(req.user) });
+    const owned = await userOwnsHostel(req.user, hostel);
     if (!owned) {
       return res.status(403).json({ success: false, message: 'Not authorized for this property' });
     }
@@ -153,10 +163,16 @@ exports.updateEmployee = async (req, res, next) => {
   try {
     const emp = await StaffEmployee.findById(req.params.id);
     if (!emp) return res.status(404).json({ success: false, message: 'Employee not found' });
-    const owned = await Hostel.exists({ _id: emp.hostel, owner: userId(req.user) });
+    const owned = await userOwnsHostel(req.user, emp.hostel);
     if (!owned) return res.status(403).json({ success: false, message: 'Not authorized' });
 
-    const { name, phone, designation, shift, idProofType, idProofNumber, emergencyContact, baseSalary, joiningDate, isActive, notes } = req.body;
+    const { hostel, name, phone, designation, shift, idProofType, idProofNumber, emergencyContact, baseSalary, joiningDate, isActive, notes } = req.body;
+    if (hostel && String(hostel) !== String(emp.hostel)) {
+      if (!(await userOwnsHostel(req.user, hostel))) {
+        return res.status(403).json({ success: false, message: 'Not authorized for target property' });
+      }
+      emp.hostel = hostel;
+    }
     if (name !== undefined) emp.name = name;
     if (phone !== undefined) emp.phone = phone;
     if (designation !== undefined) emp.designation = designation;
@@ -184,10 +200,13 @@ exports.deleteEmployee = async (req, res, next) => {
   try {
     const emp = await StaffEmployee.findById(req.params.id);
     if (!emp) return res.status(404).json({ success: false, message: 'Employee not found' });
-    const owned = await Hostel.exists({ _id: emp.hostel, owner: userId(req.user) });
+    const owned = await userOwnsHostel(req.user, emp.hostel);
     if (!owned) return res.status(403).json({ success: false, message: 'Not authorized' });
 
-    await StaffPayroll.deleteMany({ employee: emp._id });
+    await Promise.all([
+      StaffPayroll.deleteMany({ employee: emp._id }),
+      StaffAttendance.deleteMany({ employee: emp._id })
+    ]);
     await emp.deleteOne();
     res.status(200).json({ success: true, data: {} });
   } catch (err) {
@@ -249,7 +268,7 @@ exports.addAdjustment = async (req, res, next) => {
     const { month = getCurrentMonthStr(), type, title, category, amount, notes } = req.body;
     const emp = await StaffEmployee.findById(employeeId);
     if (!emp) return res.status(404).json({ success: false, message: 'Employee not found' });
-    const owned = await Hostel.exists({ _id: emp.hostel, owner: userId(req.user) });
+    const owned = await userOwnsHostel(req.user, emp.hostel);
     if (!owned) return res.status(403).json({ success: false, message: 'Not authorized' });
 
     const amt = Number(amount);
@@ -257,15 +276,7 @@ exports.addAdjustment = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Valid title and positive amount required' });
     }
 
-    let sheet = await StaffPayroll.findOne({ employee: emp._id, month });
-    if (!sheet) {
-      sheet = new StaffPayroll({
-        employee: emp._id,
-        hostel: emp.hostel,
-        month,
-        baseSalary: emp.baseSalary || 0
-      });
-    }
+    const sheet = await syncSheetWithAttendanceAndProRata(emp, month);
 
     const item = {
       title: String(title).trim(),
@@ -290,7 +301,7 @@ exports.removeAdjustment = async (req, res, next) => {
     const month = req.query.month || getCurrentMonthStr();
     const emp = await StaffEmployee.findById(employeeId);
     if (!emp) return res.status(404).json({ success: false, message: 'Employee not found' });
-    const owned = await Hostel.exists({ _id: emp.hostel, owner: userId(req.user) });
+    const owned = await userOwnsHostel(req.user, emp.hostel);
     if (!owned) return res.status(403).json({ success: false, message: 'Not authorized' });
 
     const sheet = await StaffPayroll.findOne({ employee: emp._id, month });
@@ -315,23 +326,15 @@ exports.paySalary = async (req, res, next) => {
     const { month = getCurrentMonthStr(), amount, paymentMethod = 'Cash', notes = '' } = req.body;
     const emp = await StaffEmployee.findById(employeeId);
     if (!emp) return res.status(404).json({ success: false, message: 'Employee not found' });
-    const owned = await Hostel.exists({ _id: emp.hostel, owner: userId(req.user) });
+    const owned = await userOwnsHostel(req.user, emp.hostel);
     if (!owned) return res.status(403).json({ success: false, message: 'Not authorized' });
 
     const payAmt = Number(amount);
-    if (!Number.isFinite(payAmt) || payAmt <= 0) {
-      return res.status(400).json({ success: false, message: 'Valid payment amount required' });
+    if (!Number.isFinite(payAmt) || payAmt < 1) {
+      return res.status(400).json({ success: false, message: 'Valid payment amount (>= ₹1) required' });
     }
 
-    let sheet = await StaffPayroll.findOne({ employee: emp._id, month });
-    if (!sheet) {
-      sheet = new StaffPayroll({
-        employee: emp._id,
-        hostel: emp.hostel,
-        month,
-        baseSalary: emp.baseSalary || 0
-      });
-    }
+    const sheet = await syncSheetWithAttendanceAndProRata(emp, month);
 
     // Auto-record in Expense Ledger ("Staff Salary / Advance") so P&L & Cash Drawer stay synced!
     const expense = await Expense.create({
@@ -400,7 +403,7 @@ exports.markAttendance = async (req, res, next) => {
     }
     const emp = await StaffEmployee.findById(employeeId);
     if (!emp) return res.status(404).json({ success: false, message: 'Employee not found' });
-    const owned = await Hostel.exists({ _id: emp.hostel, owner: userId(req.user) });
+    const owned = await userOwnsHostel(req.user, emp.hostel);
     if (!owned) return res.status(403).json({ success: false, message: 'Not authorized' });
 
     const month = String(date).slice(0, 7);
@@ -422,7 +425,7 @@ exports.getEmployeeHistory = async (req, res, next) => {
     const month = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? String(req.query.month) : getCurrentMonthStr();
     const emp = await StaffEmployee.findById(employeeId).populate('hostel', 'name').lean();
     if (!emp) return res.status(404).json({ success: false, message: 'Employee not found' });
-    const owned = await Hostel.exists({ _id: emp.hostel._id || emp.hostel, owner: userId(req.user) });
+    const owned = await userOwnsHostel(req.user, emp.hostel._id || emp.hostel);
     if (!owned) return res.status(403).json({ success: false, message: 'Not authorized' });
 
     await syncSheetWithAttendanceAndProRata(emp, month);
