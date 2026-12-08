@@ -290,6 +290,8 @@ function HotelVoiceAgent({
   const micSessionActiveRef = useRef(false);
   const silentRetryCountRef = useRef(0);
   const speechSilenceTimerRef = useRef(null);
+  const tabIdRef = useRef(`tab_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
+  const abortedRetryDoneRef = useRef(false);
 
   const maybeAutoListen = useCallback(() => {
     if (
@@ -2764,7 +2766,7 @@ function HotelVoiceAgent({
     setInterimText('');
   }, []);
 
-  const startListening = useCallback(() => {
+  const startListening = useCallback((isFallbackRetry = false) => {
     setMicError('');
     if (!speechSupported) {
       setIsOpen(true);
@@ -2783,6 +2785,9 @@ function HotelVoiceAgent({
     if (micSessionActiveRef.current || recognitionRef.current) {
       return;
     }
+    if (!isFallbackRetry) {
+      abortedRetryDoneRef.current = false;
+    }
     manualMicPausedRef.current = false;
     if (openMicRestartTimerRef.current) {
       clearTimeout(openMicRestartTimerRef.current);
@@ -2792,8 +2797,17 @@ function HotelVoiceAgent({
       clearTimeout(speechSilenceTimerRef.current);
       speechSilenceTimerRef.current = null;
     }
-    // Pause background "Hello NX" wake listener so both recognizers never fight over the mic
+    // Pause background "Hello NX" wake listener in THIS tab AND any other open tabs so Chrome never aborts the mic
     stopWakeListener();
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const ch = new BroadcastChannel('nx_voice_mic_lock');
+        ch.postMessage({ type: 'CLAIM_MIC', tabId: tabIdRef.current });
+        ch.close();
+      }
+      localStorage.setItem('nx_voice_mic_claim', `${tabIdRef.current}:${Date.now()}`);
+    } catch (_) {}
+
     setIsOpen(true);
     try {
       if (window.speechSynthesis?.speaking) {
@@ -2803,13 +2817,19 @@ function HotelVoiceAgent({
 
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     const rec = new SpeechRecognition();
+    const isMobileOrSafari =
+      typeof navigator !== 'undefined' &&
+      (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+        (/^((?!chrome|android).)*safari/i.test(navigator.userAgent)));
+    const useContinuous = !isFallbackRetry && !isMobileOrSafari;
     rec.lang = voiceLang;
-    rec.continuous = true;
+    rec.continuous = useContinuous;
     rec.interimResults = true;
     rec.maxAlternatives = 1;
 
     let finalTranscript = '';
     let latestInterim = '';
+    const startedAt = Date.now();
     micSessionActiveRef.current = true;
 
     rec.onstart = () => {
@@ -2819,6 +2839,7 @@ function HotelVoiceAgent({
     };
     rec.onresult = (event) => {
       silentRetryCountRef.current = 0;
+      abortedRetryDoneRef.current = false;
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const piece = event.results[i][0].transcript;
@@ -2832,8 +2853,8 @@ function HotelVoiceAgent({
       const combined = (finalTranscript + interim).trim();
       setInterimText(devanagariToHinglish(combined));
 
-      // Auto-submit cleanly 1.6s after user finishes speaking (never cuts off before user starts!)
-      if (combined) {
+      // Auto-submit cleanly 1.6s after user finishes speaking (only needed in continuous mode)
+      if (useContinuous && combined) {
         if (speechSilenceTimerRef.current) clearTimeout(speechSilenceTimerRef.current);
         speechSilenceTimerRef.current = setTimeout(() => {
           try {
@@ -2868,8 +2889,20 @@ function HotelVoiceAgent({
         setMicError(msg);
         toast({ message: msg, type: 'info' });
       } else if (event.error === 'aborted') {
+        // If aborted immediately (e.g. another tab just released mic or browser rejected continuous mode), retry ONCE cleanly in single-shot mode!
+        if (!abortedRetryDoneRef.current && Date.now() - startedAt < 2000) {
+          abortedRetryDoneRef.current = true;
+          micSessionActiveRef.current = false;
+          recognitionRef.current = null;
+          openMicRestartTimerRef.current = setTimeout(() => {
+            if (isOpenRef.current && !manualMicPausedRef.current) {
+              startListeningRef.current?.(true);
+            }
+          }, 350);
+          return;
+        }
         manualMicPausedRef.current = true;
-        setMicError('Mic browser ne stop kar diya — dubara green Mic button dabayein.');
+        setMicError('Mic browser ne stop kar diya — dusre open tabs close/refresh karein ya mic permission check karein (niche type bhi kar sakte hain).');
       } else if (event.error === 'no-speech') {
         setMicError('Awaaz sunai nahi di — Mic dabakar dubara bolein.');
       }
@@ -2900,6 +2933,37 @@ function HotelVoiceAgent({
       setMicError(`Mic start error: ${err?.message || 'dubara Mic button dabayein'}`);
     }
   }, [speechSupported, stopWakeListener, toast, voiceLang]);
+
+  // Cross-tab mic coordination: if another tab claims the mic, release our mic/wake listener cleanly
+  useEffect(() => {
+    const releaseIfOtherTab = (senderId) => {
+      if (!senderId || senderId === tabIdRef.current) return;
+      stopWakeListener();
+      if (micSessionActiveRef.current || recognitionRef.current) {
+        stopListening(true);
+      }
+    };
+    let ch = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        ch = new BroadcastChannel('nx_voice_mic_lock');
+        ch.onmessage = (ev) => {
+          if (ev?.data?.type === 'CLAIM_MIC') releaseIfOtherTab(ev.data.tabId);
+        };
+      }
+    } catch (_) {}
+    const onStorage = (ev) => {
+      if (ev.key === 'nx_voice_mic_claim' && ev.newValue) {
+        const sender = ev.newValue.split(':')[0];
+        releaseIfOtherTab(sender);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      try { ch?.close(); } catch (_) {}
+    };
+  }, [stopListening, stopWakeListener]);
 
   // Stop mic cleanly whenever Voice Panel closes (start happens directly inside user click gesture!)
   useEffect(() => {
