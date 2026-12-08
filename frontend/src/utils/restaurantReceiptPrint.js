@@ -500,7 +500,9 @@ export function printRestaurantReceipt(order, hostel = null, formatType = '80mm'
       ? `CHARGED TO ${esc(order.tableOrRoom || 'ROOM FOLIO')}`
       : (order.paymentStatus === 'Pending'
           ? `RUNNING CHECK • DUE: ${fmtCurrency(grandTotal)}`
-          : `PAID VIA ${esc(order.paymentMethod || 'CASH')}`)}
+          : (order.paymentMethod === 'Split' && Array.isArray(order.paymentBreakdown) && order.paymentBreakdown.length > 0
+              ? `PAID SPLIT (${esc(order.paymentBreakdown.map(b => `${b.method} ₹${b.amount}`).join(' + '))})`
+              : `PAID VIA ${esc(order.paymentMethod || 'CASH')}`))}
   </div>
 
   <div class="dashed-line"></div>
@@ -1018,7 +1020,11 @@ export function printRestaurantGstInvoice(order, hostel = null) {
         <div class="billing-title">Order Details</div>
         <div class="billing-sub"><strong>Type:</strong> ${esc(order.orderType || 'Room Service')}</div>
         ${order.tableOrRoom ? `<div class="billing-sub"><strong>Room / Table:</strong> ${esc(order.tableOrRoom)}</div>` : ''}
-        <div class="billing-sub"><strong>Payment Mode:</strong> ${esc(order.paymentMethod || 'Cash')}</div>
+        <div class="billing-sub"><strong>Payment Mode:</strong> ${esc(
+          order.paymentMethod === 'Split' && Array.isArray(order.paymentBreakdown) && order.paymentBreakdown.length > 0
+            ? `Split (${order.paymentBreakdown.map(b => `${b.method} ₹${b.amount}`).join(' + ')})`
+            : (order.paymentMethod || 'Cash')
+        )}</div>
         <div class="billing-sub"><strong>Status:</strong> ${esc(order.paymentStatus || 'Paid')}</div>
       </div>
     </div>
@@ -1145,7 +1151,11 @@ export function getRestaurantWhatsAppShareUrl(order, hostel = null) {
     (order.discount > 0 ? `Subtotal: ₹${order.subtotal}\nDiscount: -₹${order.discount}\n` : '') +
     (order.taxAmount > 0 ? `GST (${order.taxPercent}%): +₹${order.taxAmount}\n` : '') +
     `*GRAND TOTAL: ₹${order.totalAmount}*\n` +
-    `Payment Status: *${order.paymentStatus} (${order.paymentMethod})*\n` +
+    `Payment Status: *${order.paymentStatus} (${
+      order.paymentMethod === 'Split' && Array.isArray(order.paymentBreakdown) && order.paymentBreakdown.length > 0
+        ? `Split: ${order.paymentBreakdown.map(b => `${b.method} ₹${b.amount}`).join(' + ')}`
+        : order.paymentMethod
+    })*\n` +
     (upiId && order.paymentStatus === 'Pending' ? `\n📲 *Pay via UPI:* upi://pay?pa=${upiId}&pn=${encodeURIComponent(hotelName)}&am=${order.totalAmount}&cu=INR\n` : '') +
     `--------------------------------\n` +
     `Thank you for dining with us! Visit again 🙏`;

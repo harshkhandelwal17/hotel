@@ -384,6 +384,25 @@ exports.createOrder = async (req, res, next) => {
     const pStatus = paymentStatus || (paymentMethod === 'Room Folio' ? 'Charged to Room' : 'Paid');
     const pMethod = paymentMethod || 'Cash';
 
+    // Validate & normalize Split/Mixed payment breakdown (e.g. Cash ₹500 + UPI ₹350)
+    let normalizedBreakdown = [];
+    if (pMethod === 'Split' && pStatus === 'Paid') {
+      const rawList = Array.isArray(req.body.paymentBreakdown) ? req.body.paymentBreakdown : [];
+      normalizedBreakdown = rawList
+        .map((entry) => ({
+          method: ['Cash', 'UPI', 'Card'].includes(entry?.method) ? entry.method : null,
+          amount: Math.round(Math.max(0, Number(entry?.amount) || 0) * 100) / 100
+        }))
+        .filter((entry) => entry.method && entry.amount > 0);
+      const splitSum = Math.round(normalizedBreakdown.reduce((s, e) => s + e.amount, 0) * 100) / 100;
+      if (normalizedBreakdown.length === 0 || Math.abs(splitSum - finalTotal) > 1) {
+        return res.status(400).json({
+          success: false,
+          message: `Split payment total (₹${splitSum}) must equal bill total (₹${finalTotal})`
+        });
+      }
+    }
+
     if (pStatus === 'Charged to Room' && !validStayDoc) {
       return res.status(400).json({ success: false, message: 'Valid active room stay is required for Room Folio charge' });
     }
@@ -435,6 +454,7 @@ exports.createOrder = async (req, res, next) => {
       totalAmount: finalTotal,
       paymentStatus: pStatus,
       paymentMethod: pMethod,
+      paymentBreakdown: normalizedBreakdown,
       kotPrinted: pStatus === 'Pending',
       kotPrintedAt: pStatus === 'Pending' ? new Date() : undefined,
       notes: (notes || '').trim(),
@@ -460,8 +480,16 @@ exports.createOrder = async (req, res, next) => {
       }
     }
 
-    // 3. If paid in Cash at restaurant counter, record directly into today's Daily Register under Food Cash
-    if (pStatus === 'Paid' && pMethod === 'Cash' && finalTotal > 0) {
+    // 3. Record Cash portion (Full Cash OR Split Cash portion) directly into today's Daily Register under Food Cash
+    const cashPortionCreate =
+      pStatus === 'Paid'
+        ? (pMethod === 'Cash'
+            ? finalTotal
+            : (pMethod === 'Split'
+                ? normalizedBreakdown.filter(e => e.method === 'Cash').reduce((s, e) => s + e.amount, 0)
+                : 0))
+        : 0;
+    if (cashPortionCreate > 0) {
       try {
         const istToday = getTodayIST();
         let reg = await DailyRegister.findOne({ hostel: hostelId, date: istToday });
@@ -480,11 +508,11 @@ exports.createOrder = async (req, res, next) => {
               cashAmount: 0,
               cardAmount: 0,
               onlineAmount: 0,
-              foodCashAmount: finalTotal, // Exactly Food Cash column!
+              foodCashAmount: cashPortionCreate, // Exact Cash drawer portion!
               expenseTitle: '',
               expenseAmount: 0,
-              paymentMode: 'Cash',
-              notes: `POS Bill: ${items.map(i => `${i.name} x${i.quantity}`).slice(0, 3).join(', ')}`,
+              paymentMode: pMethod === 'Split' ? 'Split (Cash)' : 'Cash',
+              notes: `POS Bill${pMethod === 'Split' ? ' (Split Cash)' : ''}: ${items.map(i => `${i.name} x${i.quantity}`).slice(0, 3).join(', ')}`,
               source: 'restaurant_pos'
             });
             reg.lastUpdatedBy = req.user.id;
@@ -593,8 +621,27 @@ exports.settleOrder = async (req, res, next) => {
       order.igst = 0;
     }
 
+    let settleBreakdown = [];
+    if (pMethod === 'Split' && pStatus === 'Paid') {
+      const rawList = Array.isArray(req.body.paymentBreakdown) ? req.body.paymentBreakdown : [];
+      settleBreakdown = rawList
+        .map((entry) => ({
+          method: ['Cash', 'UPI', 'Card'].includes(entry?.method) ? entry.method : null,
+          amount: Math.round(Math.max(0, Number(entry?.amount) || 0) * 100) / 100
+        }))
+        .filter((entry) => entry.method && entry.amount > 0);
+      const splitSum = Math.round(settleBreakdown.reduce((s, e) => s + e.amount, 0) * 100) / 100;
+      if (settleBreakdown.length === 0 || Math.abs(splitSum - order.totalAmount) > 1) {
+        return res.status(400).json({
+          success: false,
+          message: `Split payment total (₹${splitSum}) must equal bill total (₹${order.totalAmount})`
+        });
+      }
+    }
+
     order.paymentMethod = pMethod;
     order.paymentStatus = pStatus;
+    order.paymentBreakdown = settleBreakdown;
     order.stay = targetStayId || null;
 
     if (guestName) order.guestName = guestName.trim();
@@ -643,17 +690,26 @@ exports.settleOrder = async (req, res, next) => {
       }
     }
 
-    // Sync to DailyRegister Food Cash if Cash (and clean up stale Cash entry if mode/amount changed)
+    // Sync to DailyRegister Food Cash (Full Cash OR Split Cash portion; clean up stale Cash entry if mode changed)
     try {
       const istToday = getTodayIST();
       const reg = await DailyRegister.findOne({ hostel: order.hostel, date: istToday });
       if (reg) {
         const existingIdx = reg.entries.findIndex(e => e.bid === order.orderNumber && e.source === 'restaurant_pos');
-        if (pStatus === 'Paid' && pMethod === 'Cash' && order.totalAmount > 0) {
+        const cashPortionSettle =
+          pStatus === 'Paid'
+            ? (pMethod === 'Cash'
+                ? order.totalAmount
+                : (pMethod === 'Split'
+                    ? (order.paymentBreakdown || []).filter(e => e.method === 'Cash').reduce((s, e) => s + (Number(e.amount) || 0), 0)
+                    : 0))
+            : 0;
+        if (cashPortionSettle > 0) {
           if (existingIdx !== -1) {
-            reg.entries[existingIdx].foodCashAmount = order.totalAmount;
+            reg.entries[existingIdx].foodCashAmount = cashPortionSettle;
             reg.entries[existingIdx].roomNo = (order.tableOrRoom || 'CAFE').trim();
             reg.entries[existingIdx].guestName = `${(order.guestName || 'Walk-in Guest').trim()} (Food)`;
+            reg.entries[existingIdx].paymentMode = pMethod === 'Split' ? 'Split (Cash)' : 'Cash';
             reg.lastUpdatedBy = req.user.id;
             await reg.save();
           } else {
@@ -669,11 +725,11 @@ exports.settleOrder = async (req, res, next) => {
               cashAmount: 0,
               cardAmount: 0,
               onlineAmount: 0,
-              foodCashAmount: order.totalAmount,
+              foodCashAmount: cashPortionSettle,
               expenseTitle: '',
               expenseAmount: 0,
-              paymentMode: 'Cash',
-              notes: `POS Bill: ${order.items.map(i => `${i.name} x${i.quantity}`).slice(0, 3).join(', ')}`,
+              paymentMode: pMethod === 'Split' ? 'Split (Cash)' : 'Cash',
+              notes: `POS Bill${pMethod === 'Split' ? ' (Split Cash)' : ''}: ${order.items.map(i => `${i.name} x${i.quantity}`).slice(0, 3).join(', ')}`,
               source: 'restaurant_pos'
             });
             reg.lastUpdatedBy = req.user.id;

@@ -430,6 +430,15 @@ const Reports = () => {
 
       const m = (o.paymentMethod || 'Cash').toLowerCase();
       if (o.paymentStatus === 'Charged to Room' || m === 'room folio') foodFolio += amt;
+      else if (m === 'split' && Array.isArray(o.paymentBreakdown) && o.paymentBreakdown.length > 0) {
+        o.paymentBreakdown.forEach(b => {
+          const bm = (b.method || '').toLowerCase();
+          const ba = Number(b.amount) || 0;
+          if (bm === 'cash') foodCash += ba;
+          else if (bm === 'upi') foodUpi += ba;
+          else if (bm === 'card') foodCard += ba;
+        });
+      }
       else if (m === 'cash') foodCash += amt;
       else if (m === 'upi') foodUpi += amt;
       else if (m === 'card') foodCard += amt;

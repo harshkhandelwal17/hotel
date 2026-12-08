@@ -149,9 +149,21 @@ const restaurantOrderSchema = new mongoose.Schema({
   },
   paymentMethod: {
     type: String,
-    enum: ['Cash', 'UPI', 'Card', 'Room Folio', 'Other'],
+    enum: ['Cash', 'UPI', 'Card', 'Split', 'Room Folio', 'Other'],
     default: 'Cash'
   },
+  paymentBreakdown: [{
+    method: {
+      type: String,
+      enum: ['Cash', 'UPI', 'Card'],
+      required: true
+    },
+    amount: {
+      type: Number,
+      required: true,
+      min: 0
+    }
+  }],
   notes: {
     type: String,
     trim: true,

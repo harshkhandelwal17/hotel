@@ -138,6 +138,9 @@ export default function RestaurantPos() {
   const [orderNotes, setOrderNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('Cash');
   const [cashTendered, setCashTendered] = useState('');
+  const [splitCash, setSplitCash] = useState('');
+  const [splitUpi, setSplitUpi] = useState('');
+  const [splitCard, setSplitCard] = useState('');
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
   const [vegOnlyFilter, setVegOnlyFilter] = useState(false);
   const [editingNoteItemId, setEditingNoteItemId] = useState(null);
@@ -459,8 +462,24 @@ export default function RestaurantPos() {
     });
 
     const totalSales = todayOrders.filter(o => o.paymentStatus !== 'Pending').reduce((sum, o) => sum + (o.totalAmount || 0), 0);
-    const cashSales = todayOrders.filter(o => o.paymentMethod === 'Cash' && o.paymentStatus === 'Paid').reduce((sum, o) => sum + (o.totalAmount || 0), 0);
-    const upiSales = todayOrders.filter(o => o.paymentMethod === 'UPI' && o.paymentStatus === 'Paid').reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+    const cashSales = todayOrders
+      .filter(o => o.paymentStatus === 'Paid')
+      .reduce((sum, o) => {
+        if (o.paymentMethod === 'Cash') return sum + (o.totalAmount || 0);
+        if (o.paymentMethod === 'Split' && Array.isArray(o.paymentBreakdown)) {
+          return sum + o.paymentBreakdown.filter(b => b.method === 'Cash').reduce((s, b) => s + (Number(b.amount) || 0), 0);
+        }
+        return sum;
+      }, 0);
+    const upiSales = todayOrders
+      .filter(o => o.paymentStatus === 'Paid')
+      .reduce((sum, o) => {
+        if (o.paymentMethod === 'UPI') return sum + (o.totalAmount || 0);
+        if (o.paymentMethod === 'Split' && Array.isArray(o.paymentBreakdown)) {
+          return sum + o.paymentBreakdown.filter(b => b.method === 'UPI').reduce((s, b) => s + (Number(b.amount) || 0), 0);
+        }
+        return sum;
+      }, 0);
     const roomSales = todayOrders.filter(o => o.paymentStatus === 'Charged to Room' || (o.paymentMethod === 'Room Folio' && o.paymentStatus !== 'Pending')).reduce((sum, o) => sum + (o.totalAmount || 0), 0);
     const pendingSales = todayOrders.filter(o => o.paymentStatus === 'Pending').reduce((sum, o) => sum + (o.totalAmount || 0), 0);
 
@@ -722,6 +741,9 @@ export default function RestaurantPos() {
     setDiscountAmount('');
     setOrderNotes('');
     setCashTendered('');
+    setSplitCash('');
+    setSplitUpi('');
+    setSplitCard('');
     if (orderType !== 'Room Service' || !selectedStayId) {
       setGuestName('');
       setGuestPhone('');
@@ -954,6 +976,26 @@ export default function RestaurantPos() {
       return;
     }
 
+    let paymentBreakdown = [];
+    if (effectiveMethod === 'Split') {
+      const cAmt = Math.max(0, Number(splitCash) || 0);
+      const uAmt = Math.max(0, Number(splitUpi) || 0);
+      const crAmt = Math.max(0, Number(splitCard) || 0);
+      const sum = Math.round((cAmt + uAmt + crAmt) * 100) / 100;
+      if (Math.abs(sum - grandTotal) > 1 || sum <= 0) {
+        toast({
+          message: isHindi
+            ? `Split राशि (₹${sum}) कुल बिल (₹${grandTotal}) के बराबर होनी चाहिए`
+            : `Split total (₹${sum}) must equal Net Payable (₹${grandTotal})`,
+          type: 'warning'
+        });
+        return;
+      }
+      if (cAmt > 0) paymentBreakdown.push({ method: 'Cash', amount: cAmt });
+      if (uAmt > 0) paymentBreakdown.push({ method: 'UPI', amount: uAmt });
+      if (crAmt > 0) paymentBreakdown.push({ method: 'Card', amount: crAmt });
+    }
+
     const payload = {
       hostel: activeHostelId,
       orderType,
@@ -981,12 +1023,19 @@ export default function RestaurantPos() {
       hsnSacCode: '996331',
       paymentStatus: effectiveMethod === 'Room Folio' ? 'Charged to Room' : 'Paid',
       paymentMethod: effectiveMethod,
+      paymentBreakdown,
       notes: orderNotes.trim()
     };
 
-    // If UPI selected, open Dynamic UPI QR Modal
+    // If UPI selected OR Split includes UPI portion, open Dynamic UPI QR Modal for the exact UPI amount
+    const splitUpiEntry = paymentBreakdown.find(b => b.method === 'UPI');
     if (effectiveMethod === 'UPI' && !overrideMethod) {
       setPendingOrderPayload(payload);
+      setShowUpiModal(true);
+      return;
+    }
+    if (effectiveMethod === 'Split' && splitUpiEntry && splitUpiEntry.amount > 0 && !overrideMethod) {
+      setPendingOrderPayload({ ...payload, qrAmount: splitUpiEntry.amount });
       setShowUpiModal(true);
       return;
     }
@@ -1005,6 +1054,7 @@ export default function RestaurantPos() {
         // Settle the existing pending order
         const res = await axios.put(`${API}/api/restaurant/orders/${activeRunningOrderId}/settle`, {
           paymentMethod: effectiveMethod,
+          paymentBreakdown,
           discount,
           taxPercent,
           stayId: selectedStayId || null,
@@ -1062,7 +1112,8 @@ export default function RestaurantPos() {
           ? (pendingOrderPayload.stay ? (typeof pendingOrderPayload.stay === 'object' ? pendingOrderPayload.stay._id : pendingOrderPayload.stay) : null)
           : (selectedStayId || null);
         const res = await axios.put(`${API}/api/restaurant/orders/${activeRunningOrderId}/settle`, {
-          paymentMethod: 'UPI',
+          paymentMethod: pendingOrderPayload.paymentMethod === 'Split' ? 'Split' : 'UPI',
+          paymentBreakdown: pendingOrderPayload.paymentBreakdown || [],
           discount: isQuick ? (pendingOrderPayload.discount || 0) : discount,
           taxPercent: isQuick ? (pendingOrderPayload.taxPercent ?? 5) : taxPercent,
           stayId: settleStayId,
@@ -2488,7 +2539,7 @@ export default function RestaurantPos() {
                     <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">
                       {isHindi ? 'भुगतान माध्यम (Settlement Mode):' : 'Settlement Mode:'}
                     </label>
-                    <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-2xl text-xs font-black">
+                    <div className="grid grid-cols-5 gap-1 bg-slate-100 p-1 rounded-2xl text-[11px] font-black">
                       <button
                         type="button"
                         onClick={() => setPaymentMethod('Cash')}
@@ -2521,6 +2572,25 @@ export default function RestaurantPos() {
                       </button>
                       <button
                         type="button"
+                        onClick={() => {
+                          setPaymentMethod('Split');
+                          if (!splitCash && !splitUpi && !splitCard && grandTotal > 0) {
+                            const half = Math.floor(grandTotal / 2);
+                            setSplitCash(String(half));
+                            setSplitUpi(String(grandTotal - half));
+                            setSplitCard('');
+                          }
+                        }}
+                        className={`py-1.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                          paymentMethod === 'Split' ? 'bg-orange-500 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                        title="Mixed / Split Payment (Cash + UPI + Card)"
+                      >
+                        <Layers size={12} />
+                        <span>Split</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setPaymentMethod('Room Folio')}
                         disabled={orderType !== 'Room Service'}
                         className={`py-1.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1 ${
@@ -2532,6 +2602,67 @@ export default function RestaurantPos() {
                         <span>Folio</span>
                       </button>
                     </div>
+                    {paymentMethod === 'Split' && grandTotal > 0 && (() => {
+                      const cVal = Math.max(0, Number(splitCash) || 0);
+                      const uVal = Math.max(0, Number(splitUpi) || 0);
+                      const crVal = Math.max(0, Number(splitCard) || 0);
+                      const splitSum = Math.round((cVal + uVal + crVal) * 100) / 100;
+                      const diff = Math.round((grandTotal - splitSum) * 100) / 100;
+                      return (
+                        <div className="mt-2 p-2.5 bg-orange-50/70 border border-orange-200 rounded-2xl space-y-2">
+                          <div className="flex items-center justify-between text-[10px] font-black">
+                            <span className="text-orange-900 uppercase tracking-wider">⚡ Mixed Payment Split</span>
+                            {Math.abs(diff) <= 1 ? (
+                              <span className="text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-md">✓ Matched ₹{grandTotal}</span>
+                            ) : (
+                              <span className="text-rose-700 bg-rose-100 px-2 py-0.5 rounded-md">
+                                {diff > 0 ? `Remaining: ₹${diff}` : `Extra: ₹${Math.abs(diff)}`}
+                              </span>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            <div>
+                              <label className="block text-[9px] font-black text-emerald-700 uppercase mb-0.5">Cash (₹)</label>
+                              <input
+                                type="number"
+                                min="0"
+                                value={splitCash}
+                                onChange={(e) => {
+                                  const v = e.target.value;
+                                  setSplitCash(v);
+                                  const rem = Math.max(0, grandTotal - (Number(v) || 0) - (Number(splitCard) || 0));
+                                  setSplitUpi(rem > 0 ? String(rem) : '');
+                                }}
+                                placeholder="0"
+                                className="w-full px-2 py-1 bg-white border border-slate-200 focus:border-emerald-500 rounded-lg font-mono text-xs font-black text-slate-900 outline-hidden"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[9px] font-black text-purple-700 uppercase mb-0.5">UPI (₹)</label>
+                              <input
+                                type="number"
+                                min="0"
+                                value={splitUpi}
+                                onChange={(e) => setSplitUpi(e.target.value)}
+                                placeholder="0"
+                                className="w-full px-2 py-1 bg-white border border-slate-200 focus:border-purple-500 rounded-lg font-mono text-xs font-black text-slate-900 outline-hidden"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[9px] font-black text-blue-700 uppercase mb-0.5">Card (₹)</label>
+                              <input
+                                type="number"
+                                min="0"
+                                value={splitCard}
+                                onChange={(e) => setSplitCard(e.target.value)}
+                                placeholder="0"
+                                className="w-full px-2 py-1 bg-white border border-slate-200 focus:border-blue-500 rounded-lg font-mono text-xs font-black text-slate-900 outline-hidden"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
                     {paymentMethod === 'Cash' && grandTotal > 0 && (
                       <div className="flex items-center justify-between gap-2 pt-1.5 text-xs">
                         <div className="flex items-center gap-1.5">
@@ -2846,7 +2977,11 @@ export default function RestaurantPos() {
                                     ? 'bg-amber-100 text-amber-800'
                                     : 'bg-emerald-100 text-emerald-700'
                             }`}>
-                              {o.paymentStatus} ({o.paymentMethod})
+                              {o.paymentStatus} ({
+                                o.paymentMethod === 'Split' && Array.isArray(o.paymentBreakdown) && o.paymentBreakdown.length > 0
+                                  ? o.paymentBreakdown.map(b => `${b.method} ₹${b.amount}`).join(' + ')
+                                  : o.paymentMethod
+                              })
                             </span>
                           </td>
                           <td className="py-2.5 px-3 text-right space-x-1">
@@ -3515,7 +3650,7 @@ export default function RestaurantPos() {
             </div>
 
             <DynamicUpiQr
-              amount={pendingOrderPayload?.totalAmount ?? grandTotal}
+              amount={pendingOrderPayload?.qrAmount ?? pendingOrderPayload?.totalAmount ?? grandTotal}
               hostel={currentHostelDoc}
               guestName={pendingOrderPayload?.guestName || guestName || companyName || 'Restaurant Guest'}
               roomNumber={pendingOrderPayload?.tableOrRoom || effectiveTarget}
