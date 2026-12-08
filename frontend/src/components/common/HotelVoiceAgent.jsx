@@ -250,7 +250,7 @@ export default function HotelVoiceAgent({
   const [isListening, setIsListening] = useState(false);
   const [interimText, setInterimText] = useState('');
   const [textInput, setTextInput] = useState('');
-  const [voiceLang, setVoiceLang] = useState('en-IN'); // 'en-IN' (Hinglish/English) | 'hi-IN'
+  const [voiceLang, setVoiceLang] = useState('hi-IN'); // 'hi-IN' (best Hindi+Hinglish STT) | 'en-IN'
   const [voiceSpeakEnabled, setVoiceSpeakEnabled] = useState(true);
   const [autoListen, setAutoListen] = useState(true); // Hands-free auto-listen after agent asks/confirms
   const [wakeWordEnabled, setWakeWordEnabled] = useState(() => {
@@ -2635,9 +2635,14 @@ export default function HotelVoiceAgent({
     rec.onerror = (event) => {
       setIsListening(false);
       setInterimText('');
-      if (event.error === 'not-allowed') {
+      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
         manualMicPausedRef.current = true;
         toast({ message: 'Microphone permission allow karein browser address bar me.', type: 'error' });
+      } else if (event.error === 'language-not-supported') {
+        setVoiceLang('hi-IN');
+        toast({ message: 'Voice language hi-IN par switch kar di gayi hai, dubara bolein.', type: 'info' });
+      } else if (event.error === 'audio-capture') {
+        toast({ message: 'Mic detect nahi hua — system mic check karein.', type: 'error' });
       }
     };
     rec.onend = () => {
