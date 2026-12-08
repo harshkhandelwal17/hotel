@@ -1524,8 +1524,8 @@ export default function GuestRegistrationCardModal({
             {/* CARD SYSTEM FOOTNOTE */}
             <div style={{ marginTop: '6px', paddingTop: '4px', borderTop: '1px solid #cbd5e1', textAlign: 'center', fontSize: '8.5px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.1em', fontFamily: 'monospace' }}>
               {isHindi
-                ? 'आधिकारिक अतिथि पंजीकरण पत्र (पृष्ठ १) · NXHotel PMS द्वारा जनरेट'
-                : 'Official Guest Registration Card (Page 1) · Generated digitally via NXHotel PMS'}
+                ? 'आधिकारिक अतिथि पंजीकरण पत्र (पृष्ठ १) · NX Hotel (Powered by NexisparkX)'
+                : 'Official Guest Registration Card (Page 1) · NX Hotel • Software Powered by NexisparkX'}
             </div>
 
           </div>

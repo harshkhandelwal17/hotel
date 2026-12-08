@@ -30,7 +30,7 @@ function generateIcalFeed(hostel, stays = [], roomCategory = null) {
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//Hotel PMS//OTA iCal Engine 1.0//EN',
+    'PRODID:-//NexisparkX//NX Hotel OTA iCal 1.0//EN',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
     `X-WR-CALNAME:${hostelName}${roomCategory ? ' - ' + roomCategory : ''}`,

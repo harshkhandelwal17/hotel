@@ -1257,7 +1257,7 @@ const OnboardingWizardModal = ({
                 {createdSummary.ownerPhone && (
                   <a
                     href={`https://wa.me/91${createdSummary.ownerPhone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
-                      `Namaste ${createdSummary.ownerName} ji! 🙏\n\nCongratulations, your hotel *${createdSummary.hotelName}* is now live on NXHotel PMS.\n\n🌐 Portal: ${window.location.origin}/login\n👤 Login Email: ${createdSummary.ownerEmail}\n🔑 Password: ${createdSummary.ownerPassword}\n🎟️ Plan: ${
+                      `Namaste ${createdSummary.ownerName} ji! 🙏\n\nCongratulations, your hotel *${createdSummary.hotelName}* is now live on *NX Hotel* (Powered by NexisparkX).\n\n🌐 Portal: ${window.location.origin}/login\n👤 Login Email: ${createdSummary.ownerEmail}\n🔑 Password: ${createdSummary.ownerPassword}\n🎟️ Plan: ${
                         createdSummary.plan === 'demo'
                           ? '7-Day Free Trial (₹0)'
                           : createdSummary.plan === 'yearly' || createdSummary.plan === 'annual'

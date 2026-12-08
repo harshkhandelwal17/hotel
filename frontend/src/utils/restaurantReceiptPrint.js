@@ -510,7 +510,7 @@ export function printRestaurantReceipt(order, hostel = null, formatType = '80mm'
   <div class="footer">
     <div class="font-bold">THANK YOU! VISIT AGAIN</div>
     <div>GST SAC: 996331 (Restaurant Services)</div>
-    <div style="font-size: 8px; color: #555; margin-top: 2px;">Software Powered by Hotel PMS POS</div>
+    <div style="font-size: 8px; color: #555; margin-top: 2px;">NX Hotel • Software Powered by NexisparkX</div>
   </div>
 
   <!-- Extra feed spacing so tear cutter doesn't cut through the text -->
