@@ -249,6 +249,16 @@ const cases = [
     check: (r) => r.intent === 'NAVIGATE' && r.entities?.path === '/checkouts'
   },
   {
+    name: 'Owner Query: mere receptionist ka naam batao',
+    run: () => parseHotelVoiceCommand('mere receptionist ka naam batao', { rooms, activeStays }),
+    check: (r) => r.intent === 'QUERY_STAFF_LIST'
+  },
+  {
+    name: 'Owner Query: kal kitna kamaya',
+    run: () => parseHotelVoiceCommand('kal kitna kamaya', { rooms, activeStays }),
+    check: (r) => r.intent === 'QUERY_YESTERDAY_COLLECTION' || (r.intent === 'QUERY_ANALYTICS' && r.entities?.range === 'yesterday')
+  },
+  {
     name: 'Cancel / Reset flow',
     run: () => parseHotelVoiceCommand('cancel kardo', { rooms, activeStays, hasPendingAction: true }),
     check: (r) => r.intent === 'CANCEL'

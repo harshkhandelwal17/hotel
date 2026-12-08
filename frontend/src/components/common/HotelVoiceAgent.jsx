@@ -2191,6 +2191,47 @@ export default function HotelVoiceAgent({
           return;
         }
 
+        if (parsed.intent === 'QUERY_STAFF_LIST') {
+          const propQuery = globalProperty && globalProperty !== 'all' ? `?hostel=${globalProperty}` : '';
+          const snapRes = await axios.get(`${API}/api/voice-agent/snapshot${propQuery}`);
+          const list = snapRes.data?.data?.staff?.list || [];
+          if (list.length === 0) {
+            pushMsg('agent', 'Abhi koi active receptionist ya staff member add nahi hai.', { quickLink: { label: 'Manage Staff →', to: '/staff' } });
+            speakReply('Abhi koi active receptionist add nahi hai.', 'No active receptionist or staff found.', voiceLang, voiceSpeakEnabled);
+          } else {
+            const names = list.map((u) => `${u.name} (${u.role})`).join(', ');
+            const msg = `👥 Active Staff (${list.length}): ${names}`;
+            pushMsg('agent', msg, { quickLink: { label: 'Manage Staff →', to: '/staff' } });
+            speakReply(
+              `Aapke hotel me ${list.length} active staff hain: ${list.map((u) => u.name).join(', ')}.`,
+              `You have ${list.length} active staff members: ${list.map((u) => u.name).join(', ')}.`,
+              voiceLang,
+              voiceSpeakEnabled
+            );
+          }
+          return;
+        }
+
+        if (parsed.intent === 'QUERY_YESTERDAY_COLLECTION') {
+          const propQuery = globalProperty && globalProperty !== 'all' ? `?hostel=${globalProperty}` : '';
+          const snapRes = await axios.get(`${API}/api/voice-agent/snapshot${propQuery}`);
+          const col = snapRes.data?.data?.collection || {};
+          const exp = snapRes.data?.data?.expenses || {};
+          const total = Number(col.yesterdayTotalCollected || 0);
+          const cash = Number(col.yesterdayCash || 0);
+          const upi = Number(col.yesterdayUpi || 0);
+          const yExp = Number(exp.yesterdayExpensesTotal || 0);
+          const msg = `📊 Kal ka Collection: Total ₹${total.toLocaleString('en-IN')} • Cash ₹${cash.toLocaleString('en-IN')} • UPI ₹${upi.toLocaleString('en-IN')} • Expenses ₹${yExp.toLocaleString('en-IN')}.`;
+          pushMsg('agent', msg);
+          speakReply(
+            `Kal ka total collection ${total} rupaye tha. Cash ${cash}, UPI ${upi}, aur kharcha ${yExp} rupaye tha.`,
+            `Yesterday's total collection was ${total} rupees. Cash ${cash}, UPI ${upi}, and expenses ${yExp} rupees.`,
+            voiceLang,
+            voiceSpeakEnabled
+          );
+          return;
+        }
+
         if (parsed.intent === 'QUERY_STAFF_EARNINGS') {
           const propQuery = globalProperty && globalProperty !== 'all' ? `?hostel=${globalProperty}` : '';
           const snapRes = await axios.get(`${API}/api/voice-agent/snapshot${propQuery}`);
@@ -2200,15 +2241,15 @@ export default function HotelVoiceAgent({
           if (hit) {
             const msg = `👤 ${hit.name} ne aaj ₹${hit.total.toLocaleString('en-IN')} collect kiya (Cash ₹${hit.cash.toLocaleString('en-IN')}, UPI ₹${hit.upi.toLocaleString('en-IN')}, ${hit.count} entries).`;
             pushMsg('agent', msg);
-            speakReply(`${hit.name} ने आज कुल ${hit.total} रुपये कलेक्ट किए हैं।`, `${hit.name} collected ${hit.total} rupees today.`, voiceLang, voiceSpeakEnabled);
+            speakReply(`${hit.name} ne aaj total ${hit.total} rupaye collect kiye hain.`, `${hit.name} collected ${hit.total} rupees today.`, voiceLang, voiceSpeakEnabled);
           } else if (breakdown.length > 0) {
             const lines = breakdown.slice(0, 5).map((s) => `${s.name}: ₹${s.total.toLocaleString('en-IN')}`).join(' • ');
             const msg = `👥 Aaj ka Staff-wise Collection: ${lines}`;
             pushMsg('agent', msg);
-            speakReply(`आज का स्टाफ वाइज कलेक्शन स्क्रीन पर दिख रहा है।`, `Today's staff-wise collection is shown on screen.`, voiceLang, voiceSpeakEnabled);
+            speakReply(`Aaj ka staff wise collection screen par dikh raha hai.`, `Today's staff-wise collection is shown on screen.`, voiceLang, voiceSpeakEnabled);
           } else {
             pushMsg('agent', 'Aaj abhi tak kisi receptionist ki payment entry record nahi hui hai.');
-            speakReply('आज अभी तक कोई पेमेंट एंट्री नहीं हुई है।', 'No staff payments recorded today yet.', voiceLang, voiceSpeakEnabled);
+            speakReply('Aaj abhi tak koi payment entry nahi hui hai.', 'No staff payments recorded today yet.', voiceLang, voiceSpeakEnabled);
           }
           return;
         }
@@ -2220,7 +2261,7 @@ export default function HotelVoiceAgent({
           const msg = `👥 Guests Arrival: Aaj ${g.todayGuestsCount || 0} guests (${g.todayStaysCount || 0} check-ins) aaye • Kal ${g.yesterdayGuestsCount || 0} guests (${g.yesterdayStaysCount || 0} check-ins) aaye the.`;
           pushMsg('agent', msg);
           speakReply(
-            `आज कुल ${g.todayGuestsCount || 0} गेस्ट आए हैं और कल ${g.yesterdayGuestsCount || 0} गेस्ट आए थे।`,
+            `Aaj total ${g.todayGuestsCount || 0} guests aaye hain aur kal ${g.yesterdayGuestsCount || 0} guests aaye the.`,
             `Today ${g.todayGuestsCount || 0} guests arrived, and yesterday ${g.yesterdayGuestsCount || 0} guests arrived.`,
             voiceLang,
             voiceSpeakEnabled
@@ -2236,7 +2277,7 @@ export default function HotelVoiceAgent({
           const msg = `💰 Revenue Report: Aaj ₹${(col.todayTotalCollected || 0).toLocaleString('en-IN')} • Is Mahine ₹${(rev.monthRevenue || 0).toLocaleString('en-IN')} • Total All-Time Revenue ₹${(rev.allTimeRevenue || 0).toLocaleString('en-IN')}.`;
           pushMsg('agent', msg);
           speakReply(
-            `आज की कमाई ${col.todayTotalCollected || 0} रुपये, इस महीने की ${rev.monthRevenue || 0} रुपये, और कुल रेवेन्यू ${rev.allTimeRevenue || 0} रुपये है।`,
+            `Aaj ki kamai ${col.todayTotalCollected || 0} rupaye, is mahine ki ${rev.monthRevenue || 0} rupaye, aur total revenue ${rev.allTimeRevenue || 0} rupaye hai.`,
             `Today's revenue is ${col.todayTotalCollected || 0}, this month ${rev.monthRevenue || 0}, and total revenue is ${rev.allTimeRevenue || 0} rupees.`,
             voiceLang,
             voiceSpeakEnabled

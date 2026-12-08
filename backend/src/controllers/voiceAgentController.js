@@ -246,9 +246,11 @@ exports.getHotelLiveSnapshot = async (req, res, next) => {
       todayFoodOrders,
       pendingLaundry,
       otaConfig,
-      staffCount,
+      staffUsers,
       recentCheckIns,
-      revAgg
+      revAgg,
+      yesterdayPayments,
+      yesterdayExpenses
     ] = await Promise.all([
       Room.find({ ...hostelFilter, status: 'Active' }).select('roomNumber isOccupied price24h roomType').lean(),
       Stay.find({ ...hostelFilter, status: 'Active' })
@@ -274,7 +276,7 @@ exports.getHotelLiveSnapshot = async (req, res, next) => {
         .select('vendorName totalPiecesSent totalAmount')
         .lean(),
       hostelId ? OtaConfig.findOne({ hostel: hostelId }).select('enabled channels').lean() : Promise.resolve(null),
-      User.countDocuments({ ...(hostelId ? { assignedHostel: hostelId } : {}), role: { $in: ['receptionist', 'admin'] }, isActive: true }),
+      User.find({ ...(hostelId ? { assignedHostel: hostelId } : {}), role: { $in: ['receptionist', 'admin'] }, isActive: true }).select('name role phone').lean(),
       Stay.find({ ...hostelFilter, checkInDate: { $gte: startOfYesterday, $lte: endOfToday } })
         .select('checkInDate occupants')
         .lean(),
@@ -289,7 +291,13 @@ exports.getHotelLiveSnapshot = async (req, res, next) => {
             }
           }
         }
-      ])
+      ]),
+      Payment.find({ ...hostelFilter, paymentDate: { $gte: startOfYesterday, $lt: startOfToday } })
+        .select('amount paymentMethod')
+        .lean(),
+      Expense.find({ ...hostelFilter, expenseDate: { $gte: startOfYesterday, $lt: startOfToday } })
+        .select('amount')
+        .lean()
     ]);
 
     const totalRooms = rooms.length;
@@ -334,6 +342,16 @@ exports.getHotelLiveSnapshot = async (req, res, next) => {
     }
     const monthRevenue = Number(revAgg?.[0]?.monthRevenue || 0);
     const allTimeRevenue = Number(revAgg?.[0]?.allTimeRevenue || 0);
+    let yesterdayCash = 0;
+    let yesterdayUpi = 0;
+    let yesterdayTotalCollected = 0;
+    for (const yp of yesterdayPayments || []) {
+      const amt = Number(yp.amount) || 0;
+      yesterdayTotalCollected += amt;
+      if (yp.paymentMethod === 'Cash') yesterdayCash += amt;
+      else if (yp.paymentMethod === 'UPI') yesterdayUpi += amt;
+    }
+    const yesterdayExpensesTotal = (yesterdayExpenses || []).reduce((s, e) => s + (Number(e.amount) || 0), 0);
 
     let todayCashExpenses = 0;
     let todayExpensesTotal = 0;
@@ -374,11 +392,15 @@ exports.getHotelLiveSnapshot = async (req, res, next) => {
           todayCash,
           todayUpi,
           todayCard,
-          netCashInDrawer: Math.max(0, todayCash - todayCashExpenses)
+          netCashInDrawer: Math.max(0, todayCash - todayCashExpenses),
+          yesterdayTotalCollected,
+          yesterdayCash,
+          yesterdayUpi
         },
         expenses: {
           todayExpensesTotal,
           todayCashExpenses,
+          yesterdayExpensesTotal,
           count: todayExpenses.length,
           topExpenses: todayExpenses.slice(0, 4).map((e) => ({ title: e.title, amount: e.amount }))
         },
@@ -407,7 +429,11 @@ exports.getHotelLiveSnapshot = async (req, res, next) => {
           enabled: Boolean(otaConfig?.enabled),
           activeChannels: activeOtaChannels
         },
-        staff: { activeStaffCount: staffCount, breakdown: staffBreakdown },
+        staff: {
+          activeStaffCount: staffUsers.length,
+          list: staffUsers.map((u) => ({ name: u.name, role: u.role, phone: u.phone || '' })),
+          breakdown: staffBreakdown
+        },
         guests: { todayGuestsCount, todayStaysCount, yesterdayGuestsCount, yesterdayStaysCount },
         revenue: { monthRevenue, allTimeRevenue }
       }

@@ -1484,7 +1484,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   if (/\bota\b/i.test(lower) && !/\b(?:kholo|open|jao)\b/i.test(original) && !/\b(?:kya\s*hota|what\s*is|kaise)\b/i.test(original)) {
     return { intent: 'QUERY_OTA', raw: original, norm, entities: {} };
   }
-  // 5A-Owner. Staff / Receptionist Earnings, Today/Yesterday Guest Count, Total Revenue, Cash/UPI today, Guest Detail Lookup
+  // 5A-Owner. Staff / Receptionist Earnings & Names, Yesterday/Today Collection, Guest Count, Revenue, Guest Detail
   if (
     (/\b(?:receptionist|staff|employee)\b/i.test(original) || /रिसेप्शनिस्ट|स्टाफ/.test(original)) &&
     (/\b(?:earn|kamai|collection|kamaya|jama|kitna|revenue)\b/i.test(lower) || /(?:कमाया|कमाई|कलेक्शन|कितना)/.test(original))
@@ -1493,6 +1493,20 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
       || original.match(/\b(?:receptionist|staff)\s*([A-Za-z\u0900-\u097F]{2,20})\b/i);
     const sCandidate = staffM?.[1] && !/^(?:mere|hamare|kaun|kis|sab|all|total|aaj|ne)$/i.test(staffM[1]) ? staffM[1] : '';
     return { intent: 'QUERY_STAFF_EARNINGS', raw: original, norm, entities: { staffName: sCandidate } };
+  }
+
+  if (
+    (/\b(?:receptionist|staff|employee)\b/i.test(original) || /रिसेप्शनिस्ट|स्टाफ/.test(original)) &&
+    (/\b(?:naam|name|kaun|kon|list|batao|dikhao|kitne|who)\b/i.test(original) || /(?:नाम|कौन|लिस्ट|बताओ|दिखाओ|कितने)/.test(original))
+  ) {
+    return { intent: 'QUERY_STAFF_LIST', raw: original, norm, entities: {} };
+  }
+
+  if (
+    (/\b(?:kal|yesterday)\b/i.test(original) || /कल/.test(original)) &&
+    (/\b(?:earn|kamaya|kamai|collection|paisa|paise|cash|upi|revenue|aaya|hua)\b/i.test(`${lower} ${original}`) || /(?:कमाया|कमाई|कलेक्शन|पैसा|आया|हुआ)/.test(original))
+  ) {
+    return { intent: 'QUERY_YESTERDAY_COLLECTION', raw: original, norm, entities: {} };
   }
 
   if (
