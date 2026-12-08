@@ -44,12 +44,21 @@ const AppLayout = ({ children }) => {
 
   const isMac = typeof window !== 'undefined' && navigator.platform?.toUpperCase().indexOf('MAC') >= 0;
 
-  const fetchHostels = () => {
+  const lastHostelFetchRef = useRef(0);
+  const fetchHostels = (force = false) => {
     if (!user) return;
+    const now = Date.now();
+    if (!force && now - lastHostelFetchRef.current < 15000) return;
+    lastHostelFetchRef.current = now;
     axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/hostels')
       .then(res => {
         const fetchedHostels = res.data.data || [];
-        setHostels(fetchedHostels);
+        setHostels(prev => {
+          try {
+            if (JSON.stringify(prev) === JSON.stringify(fetchedHostels)) return prev;
+          } catch (_) {}
+          return fetchedHostels;
+        });
         
         // Reset globalProperty if it doesn't belong to this admin
         if (globalProperty !== 'all') {
@@ -65,12 +74,14 @@ const AppLayout = ({ children }) => {
   };
 
   useEffect(() => {
-    fetchHostels();
-    window.addEventListener('propertyChanged', fetchHostels);
-    window.addEventListener('focus', fetchHostels);
+    fetchHostels(true);
+    const onPropChange = () => fetchHostels(true);
+    const onFocus = () => fetchHostels(false);
+    window.addEventListener('propertyChanged', onPropChange);
+    window.addEventListener('focus', onFocus);
     return () => {
-      window.removeEventListener('propertyChanged', fetchHostels);
-      window.removeEventListener('focus', fetchHostels);
+      window.removeEventListener('propertyChanged', onPropChange);
+      window.removeEventListener('focus', onFocus);
     };
   }, [user]);
 

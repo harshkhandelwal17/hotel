@@ -233,7 +233,7 @@ function speakReply(hiText, enText, lang = 'hi-IN', enabled = true, onDone = nul
   }
 }
 
-export default function HotelVoiceAgent({
+function HotelVoiceAgent({
   globalProperty = 'all',
   user,
   onOpenPoliceReport,
@@ -255,10 +255,10 @@ export default function HotelVoiceAgent({
   const [autoListen, setAutoListen] = useState(true); // Hands-free auto-listen after agent asks/confirms
   const [wakeWordEnabled, setWakeWordEnabled] = useState(() => {
     try {
-      const saved = localStorage.getItem('hotel_voice_wake_nx');
-      return saved === null ? true : saved === 'true';
+      const saved = localStorage.getItem('hotel_voice_wake_nx_v2');
+      return saved === 'true';
     } catch {
-      return true;
+      return false;
     }
   });
   const [wakeStandbyActive, setWakeStandbyActive] = useState(false);
@@ -396,9 +396,12 @@ export default function HotelVoiceAgent({
   const pendingActionRef = useRef(null);
   pendingActionRef.current = pendingAction;
 
+  const stableUserId = user?._id || user?.id || '';
+  const stableUserRole = user?.role || '';
+
   // Load hotel's self-learned brain from localStorage (0ms) + MongoDB when drawer opens
   useEffect(() => {
-    if (!isOpen || !user || user.role === 'superadmin' || user.role === 'sales') return;
+    if (!isOpen || !stableUserId || stableUserRole === 'superadmin' || stableUserRole === 'sales') return;
     const cacheKey = `voice_brain_${globalProperty}`;
     const lsKey = `hotel_voice_brain_${globalProperty}`;
     let localSaved = apiCache.get(cacheKey);
@@ -450,7 +453,7 @@ export default function HotelVoiceAgent({
           .catch(() => {});
       }
     } catch (_) {}
-  }, [isOpen, globalProperty, user]);
+  }, [isOpen, globalProperty, stableUserId, stableUserRole]);
 
   const reinforceBrain = useCallback(
     (phrase, intent, isCorrection = false) => {
@@ -2838,31 +2841,9 @@ export default function HotelVoiceAgent({
       if (spoken) {
         silentRetryCountRef.current = 0;
         handleCommandRef.current?.(spoken, true);
-      } else if (
-        !fatalError &&
-        silentRetryCountRef.current < 2 &&
-        isOpenRef.current &&
-        autoListenRef.current &&
-        !manualMicPausedRef.current &&
-        !processingRef.current &&
-        !_globalSpeakingRef.current &&
-        !(typeof window !== 'undefined' && window.speechSynthesis?.speaking)
-      ) {
-        // Gentle single retry if silence happened once, without fighting or flickering
-        openMicRestartTimerRef.current = setTimeout(() => {
-          if (
-            isOpenRef.current &&
-            autoListenRef.current &&
-            !manualMicPausedRef.current &&
-            !processingRef.current &&
-            !_globalSpeakingRef.current &&
-            !micSessionActiveRef.current &&
-            !isListeningRef.current
-          ) {
-            startListeningRef.current?.();
-          }
-        }, 700);
       }
+      // Do NOT loop-restart on silence/empty end — avoids flicker & re-render loops.
+      // Auto-listen still runs cleanly after the assistant speaks a reply via maybeAutoListen().
     };
 
     recognitionRef.current = rec;
@@ -3004,7 +2985,7 @@ export default function HotelVoiceAgent({
 
   useEffect(() => {
     try {
-      localStorage.setItem('hotel_voice_wake_nx', String(wakeWordEnabled));
+      localStorage.setItem('hotel_voice_wake_nx_v2', String(wakeWordEnabled));
     } catch (_) {}
 
     if (!wakeWordEnabled || isListening || isOpen) {
@@ -3598,3 +3579,11 @@ export default function HotelVoiceAgent({
     </>
   );
 }
+
+export default React.memo(
+  HotelVoiceAgent,
+  (prev, next) =>
+    prev.globalProperty === next.globalProperty &&
+    (prev.user?._id || prev.user?.id) === (next.user?._id || next.user?.id) &&
+    prev.user?.role === next.user?.role
+);
