@@ -963,10 +963,11 @@ export default function HotelVoiceAgent({
         // 0A2. Natural Human Talk, Date/Time & Instant Calculator
         if (parsed.intent === 'HUMAN_TALK') {
           const { text, hi, en } = parsed.entities || {};
-          pushMsg('agent', text || hi || en);
+          const displayMsg = text && !/[\u0900-\u097F]/.test(text) ? text : (en || 'Haan ji, boliye kaise madad karoon?');
+          pushMsg('agent', displayMsg);
           const isBye = /\b(?:bye|goodbye|alvida|good\s*night)\b|बाय|शुभ\s*रात्रि/i.test(clean);
           if (isBye) manualMicPausedRef.current = true;
-          speakAndListen(hi, en, !isBye);
+          speakAndListen(hi && !/[\u0900-\u097F]/.test(hi) ? hi : displayMsg, en || displayMsg, !isBye);
           return;
         }
 
@@ -996,10 +997,11 @@ export default function HotelVoiceAgent({
         // 0A2. Natural Human Talk, Date/Time & Instant Calculator
         if (parsed.intent === 'HUMAN_TALK') {
           const { text, hi, en } = parsed.entities || {};
-          pushMsg('agent', text || hi || en);
+          const displayMsg = text && !/[\u0900-\u097F]/.test(text) ? text : (en || 'Haan ji, boliye kaise madad karoon?');
+          pushMsg('agent', displayMsg);
           const isBye = /\b(?:bye|goodbye|alvida|good\s*night)\b|बाय|शुभ\s*रात्रि/i.test(clean);
           if (isBye) manualMicPausedRef.current = true;
-          speakAndListen(hi, en, !isBye);
+          speakAndListen(hi && !/[\u0900-\u097F]/.test(hi) ? hi : displayMsg, en || displayMsg, !isBye);
           return;
         }
 
@@ -1682,8 +1684,13 @@ export default function HotelVoiceAgent({
               }
             };
             const ask = promptMap[nextMissing.key] || { text: `${nextMissing.label}?`, hi: `${nextMissing.label}?`, en: `${nextMissing.label}?` };
-            const useAiReply = Boolean(parsed.aiReplyHi && parsed.aiReplyHi.length >= 2 && parsed.aiReplyHi.length <= 160);
-            const msg = useAiReply && parsed.aiReplyText
+            const useAiReply = Boolean(
+              parsed.aiReplyText &&
+              parsed.aiReplyText.length >= 2 &&
+              parsed.aiReplyText.length <= 160 &&
+              !/[\u0900-\u097F]/.test(parsed.aiReplyText)
+            );
+            const msg = useAiReply
               ? parsed.aiReplyText
               : captured
                 ? `✓ ${captured} — ${ask.text}`

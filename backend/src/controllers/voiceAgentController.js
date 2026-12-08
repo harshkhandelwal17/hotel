@@ -979,7 +979,8 @@ Entity rules (extract ONLY what is genuinely stated; never guess):
 - For ADD_EXPENSE: title, amount, category, paymentMethod.
 - For EXTEND_STAY: roomNumber, guestName, days.
 - For CHECK_IN follow-ups: look at flow.lastAskedSlot (e.g. if lastAskedSlot=="guestName" and user says a name, set guestName).
-- For HUMAN_TALK: warm 1-2 sentence reply in replyText (Hinglish) & replyHi (Hindi).`;
+- ALWAYS write replyText and replyHi in clean Hinglish (Roman script, e.g. "Room 12 me 2 guests set ho gaye, ab rate bataiye") or English. NEVER output Devanagari Hindi script!
+- For HUMAN_TALK: warm 1-2 sentence reply in Hinglish/English.`;
 
     const userContextMsg = JSON.stringify({
       msg: clean,
@@ -1137,7 +1138,7 @@ Entity rules (extract ONLY what is genuinely stated; never guess):
         const guestHint = occStay?.guestName ? ` (${occStay.guestName})` : '';
         const freeHint = freeRoom ? ` Khali Room ${freeRoom.roomNumber} de doon kya?` : '';
         replyText = `Room ${roomObj.roomNumber} abhi occupied hai${guestHint}.${freeHint}`;
-        replyHi = `रूम ${roomObj.roomNumber} अभी खाली नहीं है${guestHint}।${freeRoom ? ` क्या खाली रूम ${freeRoom.roomNumber} दे दूँ?` : ''}`;
+        replyHi = `Room ${roomObj.roomNumber} abhi khali nahi hai${guestHint}.${freeHint}`;
       }
     }
 
