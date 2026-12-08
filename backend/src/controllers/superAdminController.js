@@ -503,6 +503,24 @@ exports.toggleHostelOtaSync = async (req, res, next) => {
   }
 };
 
+exports.toggleHostelAiVoice = async (req, res, next) => {
+  try {
+    const hostel = await Hostel.findById(req.params.id);
+    if (!hostel) return res.status(404).json({ success: false, message: 'Property not found' });
+
+    hostel.aiVoiceEnabled = !hostel.aiVoiceEnabled;
+    await hostel.save();
+
+    res.status(200).json({
+      success: true,
+      message: `NX AI Assistant ${hostel.aiVoiceEnabled ? 'enabled' : 'disabled'} for ${hostel.name}`,
+      data: hostel
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 exports.toggleHostelStatus = async (req, res, next) => {
   try {
     const hostel = await Hostel.findById(req.params.id);

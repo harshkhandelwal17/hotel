@@ -476,6 +476,16 @@ const SuperAdminDashboard = () => {
     }
   };
 
+  const handleToggleAiVoice = async (hostelId) => {
+    try {
+      const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
+      const res = await axios.put(`${API}/api/superadmin/hostels/${hostelId}/toggle-ai-voice`);
+      setHostels(prev => prev.map(h => h._id === hostelId ? { ...h, aiVoiceEnabled: res.data.data.aiVoiceEnabled } : h));
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to toggle NX AI Assistant status');
+    }
+  };
+
   const openPlanModal = (h) => {
     setSelectedPlanHostel(h);
     const startIso = h.planStartDate ? new Date(h.planStartDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
@@ -1465,6 +1475,18 @@ const SuperAdminDashboard = () => {
                           >
                             <Globe size={11} className={h.otaSyncEnabled ? 'text-indigo-600' : 'text-gray-400'} />
                             {h.otaSyncEnabled ? 'OTA On' : 'OTA Off'}
+                          </button>
+                          <button
+                            onClick={() => handleToggleAiVoice(h._id)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase transition-all shadow-sm active:scale-95 ${
+                              h.aiVoiceEnabled
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-gray-100 text-gray-400 border border-gray-200'
+                            }`}
+                            title="Enable or disable NX AI Voice Assistant for this hotel"
+                          >
+                            <Sparkles size={11} className={h.aiVoiceEnabled ? 'text-emerald-600' : 'text-gray-400'} />
+                            {h.aiVoiceEnabled ? 'NX AI On' : 'NX AI Off'}
                           </button>
                         </div>
                       </td>

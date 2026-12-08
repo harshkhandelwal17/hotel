@@ -264,6 +264,7 @@ const AppLayout = ({ children }) => {
   const isLaundryEnabledForUser = isFeatureEnabledForUser('laundryEnabled');
   const isRestaurantPosEnabledForUser = isFeatureEnabledForUser('restaurantPosEnabled');
   const isOtaSyncEnabledForUser = isFeatureEnabledForUser('otaSyncEnabled');
+  const isAiVoiceEnabledForUser = isFeatureEnabledForUser('aiVoiceEnabled');
 
   // Global Keyboard Shortcuts (⌘K / Ctrl+K, single-key navigation & cheatsheet)
   useEffect(() => {
@@ -1809,16 +1810,18 @@ const AppLayout = ({ children }) => {
         user={user}
       />
 
-      {/* Smart Hotel Voice Assistant Agent */}
-      <HotelVoiceAgent
-        globalProperty={globalProperty}
-        user={user}
-        onOpenPoliceReport={() => setShowPoliceModal(true)}
-        onOpenShortcuts={() => setShowShortcutsModal(true)}
-        onOpenLanguageSettings={() => setShowLangModal(true)}
-        onOpenChangePassword={() => setShowChangePasswordModal(true)}
-        onOpenCommandPalette={() => setShowCommandPalette(true)}
-      />
+      {/* Smart Hotel Voice Assistant Agent (SuperAdmin per-hotel feature toggle) */}
+      {isAiVoiceEnabledForUser && (
+        <HotelVoiceAgent
+          globalProperty={globalProperty}
+          user={user}
+          onOpenPoliceReport={() => setShowPoliceModal(true)}
+          onOpenShortcuts={() => setShowShortcutsModal(true)}
+          onOpenLanguageSettings={() => setShowLangModal(true)}
+          onOpenChangePassword={() => setShowChangePasswordModal(true)}
+          onOpenCommandPalette={() => setShowCommandPalette(true)}
+        />
+      )}
       
     </div>
   );

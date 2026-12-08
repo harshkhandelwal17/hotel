@@ -81,6 +81,10 @@ const hostelSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  aiVoiceEnabled: {
+    type: Boolean,
+    default: false
+  },
   laundrySettings: {
     defaultVendorName: { type: String, default: '' },
     defaultVendorPhone: { type: String, default: '' },

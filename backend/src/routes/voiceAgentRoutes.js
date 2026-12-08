@@ -1,6 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const { protect } = require('../middlewares/auth');
+const Hostel = require('../models/Hostel');
+const { userId } = require('../utils/hostelAccess');
 const {
   getVoiceBrain,
   learnVoiceCommand,
@@ -16,7 +18,36 @@ const {
   transcribeWithWhisper
 } = require('../controllers/voiceAgentController');
 
+const requireAiVoiceEnabled = async (req, res, next) => {
+  try {
+    if (req.user?.role === 'superadmin') return next();
+    const targetId = req.query.hostel || req.body?.hostel;
+    if (req.user?.role === 'receptionist') {
+      const h = await Hostel.findById(req.user.assignedHostel).select('aiVoiceEnabled').lean();
+      if (!h?.aiVoiceEnabled) {
+        return res.status(403).json({ success: false, message: 'NX AI Assistant is not enabled for this hotel.' });
+      }
+      return next();
+    }
+    if (targetId && targetId !== 'all') {
+      const h = await Hostel.findOne({ _id: targetId, owner: userId(req.user) }).select('aiVoiceEnabled').lean();
+      if (!h?.aiVoiceEnabled) {
+        return res.status(403).json({ success: false, message: 'NX AI Assistant is not enabled for this property.' });
+      }
+      return next();
+    }
+    const hasAny = await Hostel.exists({ owner: userId(req.user), aiVoiceEnabled: true });
+    if (!hasAny) {
+      return res.status(403).json({ success: false, message: 'NX AI Assistant is not enabled for your account.' });
+    }
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+};
+
 router.use(protect);
+router.use(requireAiVoiceEnabled);
 router.post('/interpret', interpretVoiceWithAI);
 router.post('/transcribe', transcribeWithWhisper);
 router.get('/capabilities', getVoiceCapabilities);
