@@ -1344,7 +1344,9 @@ export default function GuestRegistrationCardModal({
                         <div>
                           <span className="grc-field-lbl">{isHindi ? 'मोबाइल नंबर' : 'Mobile Number'}</span>
                           <span className="grc-field-val">
-                            {guest.mobileNumber ? `+91 ${guest.mobileNumber}` : (isLead ? '—' : (isHindi ? 'मुख्य अतिथि समान' : 'Same as Primary'))}
+                            {guest.mobileNumber
+                              ? (guest.isForeignGuest || String(guest.mobileNumber).startsWith('+') ? guest.mobileNumber : `+91 ${guest.mobileNumber}`)
+                              : (isLead ? '—' : (isHindi ? 'मुख्य अतिथि समान' : 'Same as Primary'))}
                           </span>
                         </div>
 
@@ -1366,9 +1368,25 @@ export default function GuestRegistrationCardModal({
 
                         <div>
                           <span className="grc-field-lbl">{isHindi ? 'राष्ट्रीयता / उद्देश्य' : 'Nationality / Purpose'}</span>
-                          <span className="grc-field-val">Indian · General / Stay</span>
+                          <span className="grc-field-val">
+                            {guest.isForeignGuest ? (guest.nationality || 'International') : 'Indian'} · {guest.purposeOfVisit || 'General / Stay'}
+                          </span>
                         </div>
                       </div>
+
+                      {(guest.isForeignGuest || guest.passportNumber) && (
+                        <div className="grc-address-row" style={{ background: '#eef2ff', padding: '6px 8px', borderRadius: '6px', border: '1px solid #c7d2fe', marginTop: '6px' }}>
+                          <span className="grc-field-lbl" style={{ color: '#312e81', marginBottom: '2px' }}>
+                            FOREIGN GUEST / FRRO FORM-C DETAILS
+                          </span>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '4px 10px', fontSize: '10.5px', color: '#1e1b4b' }}>
+                            <div><strong>Passport:</strong> {guest.passportNumber || guest.idProofNumber || '—'}{guest.passportExpiry ? ` (Exp: ${guest.passportExpiry})` : ''}</div>
+                            <div><strong>Visa:</strong> {guest.visaNumber || '—'} {guest.visaType ? `(${guest.visaType})` : ''}{guest.visaExpiry ? ` · Exp: ${guest.visaExpiry}` : ''}</div>
+                            <div><strong>Arrival / Route:</strong> {guest.indiaArrivalDate || '—'} · From: {guest.arrivedFrom || '—'} → Next: {guest.nextDestination || '—'}</div>
+                            <div><strong>Form-C:</strong> {guest.cFormStatus || 'Pending'}{guest.cFormNumber ? ` (Ref #${guest.cFormNumber})` : ''}</div>
+                          </div>
+                        </div>
+                      )}
 
                       <div className="grc-address-row">
                         <span className="grc-field-lbl" style={{ display: 'inline', marginRight: '6px' }}>

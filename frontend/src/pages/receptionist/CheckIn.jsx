@@ -2362,10 +2362,15 @@ const CheckIn = () => {
     if (!g.fullName || !g.fullName.trim()) return false;
     const cleanMobile = (g.mobileNumber || '').replace(/\D/g, '');
     if (g.isForeignGuest) {
-      // Foreign / International Guest: accept 7-15 digit international phone OR email, plus Nationality & Passport/ID
+      // Foreign / International Guest FRRO Mandatory Checks:
       if (idx === 0 && cleanMobile.length < 7 && !(g.email || '').trim()) return false;
       if (idx === 0 && !(g.nationality || '').trim()) return false;
       if (idx === 0 && !((g.passportNumber || g.idProofNumber || '').trim())) return false;
+      if (idx === 0 && !(g.passportExpiry || '').trim()) return false;
+      if (idx === 0 && !(g.arrivedFrom || '').trim()) return false;
+      if (idx === 0 && !(g.purposeOfVisit || '').trim()) return false;
+      const visaExempt = ['Nepal/Bhutan Exempt', 'OCI'].includes(g.visaType);
+      if (idx === 0 && !visaExempt && (!(g.visaNumber || '').trim() || !(g.visaType || '').trim())) return false;
       return true;
     }
     // Indian Guest: primary guest MUST have a valid 10-digit mobile
@@ -4691,9 +4696,10 @@ const CheckIn = () => {
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div>
-                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Nationality / Country *</label>
+                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Nationality / Country <span className="text-red-500">*</span></label>
                           <input
                             type="text"
+                            required={Boolean(guest.isForeignGuest && index === 0)}
                             placeholder="e.g. USA, UK, Germany, UAE"
                             value={guest.nationality || ''}
                             onChange={(e) => handleGuestChange(index, 'nationality', e.target.value)}
@@ -4701,9 +4707,10 @@ const CheckIn = () => {
                           />
                         </div>
                         <div>
-                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Passport Number *</label>
+                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Passport Number <span className="text-red-500">*</span></label>
                           <input
                             type="text"
+                            required={Boolean(guest.isForeignGuest && index === 0)}
                             placeholder="e.g. Z1234567"
                             value={guest.passportNumber || ''}
                             onChange={(e) => {
@@ -4716,20 +4723,22 @@ const CheckIn = () => {
                           />
                         </div>
                         <div>
-                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Passport Expiry</label>
+                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Passport Expiry <span className="text-red-500">*</span></label>
                           <input
                             type="date"
+                            required={Boolean(guest.isForeignGuest && index === 0)}
                             value={guest.passportExpiry || ''}
                             onChange={(e) => handleGuestChange(index, 'passportExpiry', e.target.value)}
                             className="w-full px-3.5 py-2.5 bg-white border border-indigo-200 rounded-xl text-sm font-bold outline-none"
                           />
                         </div>
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                         <div>
-                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Visa Number</label>
+                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Visa Number <span className="text-red-500">*</span></label>
                           <input
                             type="text"
+                            required={Boolean(guest.isForeignGuest && index === 0 && !['Nepal/Bhutan Exempt', 'OCI'].includes(guest.visaType))}
                             placeholder="e.g. IN12345678"
                             value={guest.visaNumber || ''}
                             onChange={(e) => handleGuestChange(index, 'visaNumber', e.target.value.toUpperCase())}
@@ -4737,8 +4746,9 @@ const CheckIn = () => {
                           />
                         </div>
                         <div>
-                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Visa Type</label>
+                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Visa Type <span className="text-red-500">*</span></label>
                           <select
+                            required={Boolean(guest.isForeignGuest && index === 0)}
                             value={guest.visaType || ''}
                             onChange={(e) => handleGuestChange(index, 'visaType', e.target.value)}
                             className="w-full px-3.5 py-2.5 bg-white border border-indigo-200 rounded-xl text-sm font-bold outline-none"
@@ -4762,6 +4772,23 @@ const CheckIn = () => {
                             className="w-full px-3.5 py-2.5 bg-white border border-indigo-200 rounded-xl text-sm font-bold outline-none"
                           />
                         </div>
+                        <div>
+                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Purpose of Visit <span className="text-red-500">*</span></label>
+                          <select
+                            required={Boolean(guest.isForeignGuest && index === 0)}
+                            value={guest.purposeOfVisit || ''}
+                            onChange={(e) => handleGuestChange(index, 'purposeOfVisit', e.target.value)}
+                            className="w-full px-3.5 py-2.5 bg-white border border-indigo-200 rounded-xl text-sm font-bold outline-none"
+                          >
+                            <option value="">Select Purpose</option>
+                            <option value="Tourism">Tourism</option>
+                            <option value="Business">Business</option>
+                            <option value="Medical">Medical</option>
+                            <option value="Conference / Event">Conference / Event</option>
+                            <option value="Transit">Transit</option>
+                            <option value="Other">Other</option>
+                          </select>
+                        </div>
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                         <div>
@@ -4774,9 +4801,10 @@ const CheckIn = () => {
                           />
                         </div>
                         <div>
-                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Arrived From</label>
+                          <label className="block text-[10px] font-black text-indigo-900 uppercase mb-1">Arrived From <span className="text-red-500">*</span></label>
                           <input
                             type="text"
+                            required={Boolean(guest.isForeignGuest && index === 0)}
                             placeholder="e.g. Delhi / London"
                             value={guest.arrivedFrom || ''}
                             onChange={(e) => handleGuestChange(index, 'arrivedFrom', e.target.value)}
