@@ -259,8 +259,8 @@ exports.getHotelLiveSnapshot = async (req, res, next) => {
         .select('room guest totalAmount paidAmount expectedCheckOutDate')
         .lean(),
       Payment.find({ ...hostelFilter, paymentDate: { $gte: startOfToday, $lte: endOfToday } })
-        .populate('collectedBy', 'name')
-        .select('amount paymentMethod collectedBy')
+        .populate('createdBy', 'name')
+        .select('amount paymentMethod createdBy')
         .lean(),
       Expense.find({ ...hostelFilter, expenseDate: { $gte: startOfToday, $lte: endOfToday } })
         .select('title category amount paymentMethod')
@@ -314,7 +314,7 @@ exports.getHotelLiveSnapshot = async (req, res, next) => {
       if (p.paymentMethod === 'Cash') todayCash += amt;
       else if (p.paymentMethod === 'UPI') todayUpi += amt;
       else if (p.paymentMethod === 'Card') todayCard += amt;
-      const sName = (p.collectedBy?.name || 'Admin / Desk').trim();
+      const sName = (p.createdBy?.name || 'Admin / Desk').trim();
       const prev = staffMap.get(sName) || { name: sName, total: 0, cash: 0, upi: 0, count: 0 };
       prev.total += amt;
       if (p.paymentMethod === 'Cash') prev.cash += amt;
