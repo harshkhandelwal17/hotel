@@ -286,6 +286,8 @@ export default function HotelVoiceAgent({
   const isOpenRef = useRef(false);
   isOpenRef.current = isOpen;
   const lastInputWasVoiceRef = useRef(false);
+  const micSessionActiveRef = useRef(false);
+  const silentRetryCountRef = useRef(0);
 
   const maybeAutoListen = useCallback(() => {
     if (
@@ -2737,8 +2739,17 @@ export default function HotelVoiceAgent({
       clearTimeout(openMicRestartTimerRef.current);
       openMicRestartTimerRef.current = null;
     }
+    micSessionActiveRef.current = false;
     try {
-      recognitionRef.current?.stop();
+      if (recognitionRef.current) {
+        recognitionRef.current.onstart = null;
+        recognitionRef.current.onresult = null;
+        recognitionRef.current.onerror = null;
+        recognitionRef.current.onend = null;
+        recognitionRef.current.abort?.();
+        recognitionRef.current.stop?.();
+        recognitionRef.current = null;
+      }
     } catch (_) {}
     setIsListening(false);
     setInterimText('');
@@ -2748,6 +2759,9 @@ export default function HotelVoiceAgent({
     if (!speechSupported) {
       setIsOpen(true);
       toast({ message: 'Voice mic Chrome/Edge me chalta hai — aap niche type karke bhi command de sakte hain!', type: 'info' });
+      return;
+    }
+    if (micSessionActiveRef.current || recognitionRef.current) {
       return;
     }
     manualMicPausedRef.current = false;
@@ -2770,12 +2784,15 @@ export default function HotelVoiceAgent({
     rec.maxAlternatives = 1;
 
     let finalTranscript = '';
+    let fatalError = false;
+    micSessionActiveRef.current = true;
 
     rec.onstart = () => {
       setIsListening(true);
       setInterimText('Listening...');
     };
     rec.onresult = (event) => {
+      silentRetryCountRef.current = 0;
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const piece = event.results[i][0].transcript;
@@ -2791,22 +2808,39 @@ export default function HotelVoiceAgent({
       setIsListening(false);
       setInterimText('');
       if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+        fatalError = true;
         manualMicPausedRef.current = true;
         toast({ message: 'Microphone permission allow karein browser address bar me.', type: 'error' });
       } else if (event.error === 'language-not-supported') {
+        fatalError = true;
         setVoiceLang('hi-IN');
-        toast({ message: 'Voice language hi-IN par switch kar di gayi hai, dubara bolein.', type: 'info' });
+        toast({ message: 'Voice language hi-IN par switch kar di gayi hai, dubara Mic dabayein.', type: 'info' });
       } else if (event.error === 'audio-capture') {
+        fatalError = true;
+        manualMicPausedRef.current = true;
         toast({ message: 'Mic detect nahi hua — system mic check karein.', type: 'error' });
+      } else if (event.error === 'network' || event.error === 'aborted') {
+        fatalError = true;
+        manualMicPausedRef.current = true;
+        if (event.error === 'network') {
+          toast({ message: 'Browser voice network error — Mic dubara tap karein ya niche type karein.', type: 'info' });
+        }
+      } else if (event.error === 'no-speech') {
+        silentRetryCountRef.current += 1;
       }
     };
     rec.onend = () => {
+      micSessionActiveRef.current = false;
+      recognitionRef.current = null;
       setIsListening(false);
       setInterimText('');
       const spoken = finalTranscript.trim();
       if (spoken) {
-        handleCommand(spoken, true);
+        silentRetryCountRef.current = 0;
+        handleCommandRef.current?.(spoken, true);
       } else if (
+        !fatalError &&
+        silentRetryCountRef.current < 2 &&
         isOpenRef.current &&
         autoListenRef.current &&
         !manualMicPausedRef.current &&
@@ -2814,7 +2848,7 @@ export default function HotelVoiceAgent({
         !_globalSpeakingRef.current &&
         !(typeof window !== 'undefined' && window.speechSynthesis?.speaking)
       ) {
-        // Keep mic alive continuously while Voice Panel is open (never during TTS playback!)
+        // Gentle single retry if silence happened once, without fighting or flickering
         openMicRestartTimerRef.current = setTimeout(() => {
           if (
             isOpenRef.current &&
@@ -2822,11 +2856,12 @@ export default function HotelVoiceAgent({
             !manualMicPausedRef.current &&
             !processingRef.current &&
             !_globalSpeakingRef.current &&
+            !micSessionActiveRef.current &&
             !isListeningRef.current
           ) {
             startListeningRef.current?.();
           }
-        }, 420);
+        }, 700);
       }
     };
 
@@ -2834,60 +2869,50 @@ export default function HotelVoiceAgent({
     try {
       rec.start();
     } catch (_) {
+      micSessionActiveRef.current = false;
+      recognitionRef.current = null;
       setIsListening(false);
     }
-  }, [handleCommand, speechSupported, stopWakeListener, toast, voiceLang]);
+  }, [speechSupported, stopWakeListener, toast, voiceLang]);
 
-  // Unbreakable Always-On Mic Watchdog while Voice Panel is open (never drops silently!)
+  // Clean one-shot Mic start when Voice Panel opens (NO aggressive watchdog interval!)
   useEffect(() => {
-    if (!isOpen || !autoListen || !speechSupported) {
-      if (!isOpen && openMicRestartTimerRef.current) {
-        clearTimeout(openMicRestartTimerRef.current);
-        openMicRestartTimerRef.current = null;
-      }
+    if (!isOpen) {
+      silentRetryCountRef.current = 0;
+      stopListening(false);
       return;
     }
+    if (!autoListen || !speechSupported) return;
 
+    silentRetryCountRef.current = 0;
     const startTimer = setTimeout(() => {
       if (
         isOpenRef.current &&
         autoListenRef.current &&
         !manualMicPausedRef.current &&
+        !micSessionActiveRef.current &&
         !isListeningRef.current &&
         !_globalSpeakingRef.current
       ) {
         startListeningRef.current?.();
       }
-    }, 280);
-
-    const watchdog = setInterval(() => {
-      if (
-        isOpenRef.current &&
-        autoListenRef.current &&
-        !manualMicPausedRef.current &&
-        !isListeningRef.current &&
-        !processingRef.current &&
-        !_globalSpeakingRef.current &&
-        !(typeof window !== 'undefined' && window.speechSynthesis?.speaking)
-      ) {
-        startListeningRef.current?.();
-      }
-    }, 1200);
+    }, 350);
 
     return () => {
       clearTimeout(startTimer);
-      clearInterval(watchdog);
     };
-  }, [isOpen, autoListen, speechSupported]);
+  }, [isOpen, autoListen, speechSupported, stopListening]);
 
   startListeningRef.current = startListening;
 
-  // Always-on "Hello NX" Wake-Word Standby Listener (pauses automatically when main mic is active!)
+  // Always-on "Hello NX" Wake-Word Standby Listener (completely paused while Voice Panel is open or main mic is active!)
   const startWakeListener = useCallback(() => {
     if (
       !speechSupported ||
       !wakeWordEnabledRef.current ||
+      isOpenRef.current ||
       isListeningRef.current ||
+      micSessionActiveRef.current ||
       wakeDeniedRef.current ||
       !user ||
       user.role === 'superadmin' ||
@@ -2911,7 +2936,7 @@ export default function HotelVoiceAgent({
     };
 
     rec.onresult = (event) => {
-      if (triggered || isListeningRef.current) return;
+      if (triggered || isListeningRef.current || isOpenRef.current) return;
       let latest = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
         latest += event.results[i][0].transcript + ' ';
@@ -2945,21 +2970,26 @@ export default function HotelVoiceAgent({
     rec.onerror = (event) => {
       setWakeStandbyActive(false);
       wakeRecognitionRef.current = null;
-      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+      if (
+        event.error === 'not-allowed' ||
+        event.error === 'service-not-allowed' ||
+        event.error === 'audio-capture' ||
+        event.error === 'network'
+      ) {
         wakeDeniedRef.current = true;
         return;
       }
-      // Recover silently from no-speech / network / aborted
-      if (wakeWordEnabledRef.current && !isListeningRef.current && !triggered) {
-        wakeRestartTimerRef.current = setTimeout(() => startWakeListener(), 900);
+      // Recover gently only when panel is closed and wake word is still enabled
+      if (wakeWordEnabledRef.current && !isOpenRef.current && !isListeningRef.current && !triggered) {
+        wakeRestartTimerRef.current = setTimeout(() => startWakeListener(), 1500);
       }
     };
 
     rec.onend = () => {
       setWakeStandbyActive(false);
       wakeRecognitionRef.current = null;
-      if (wakeWordEnabledRef.current && !isListeningRef.current && !triggered && !wakeDeniedRef.current) {
-        wakeRestartTimerRef.current = setTimeout(() => startWakeListener(), 550);
+      if (wakeWordEnabledRef.current && !isOpenRef.current && !isListeningRef.current && !triggered && !wakeDeniedRef.current) {
+        wakeRestartTimerRef.current = setTimeout(() => startWakeListener(), 1200);
       }
     };
 
@@ -2977,15 +3007,15 @@ export default function HotelVoiceAgent({
       localStorage.setItem('hotel_voice_wake_nx', String(wakeWordEnabled));
     } catch (_) {}
 
-    if (!wakeWordEnabled || isListening) {
+    if (!wakeWordEnabled || isListening || isOpen) {
       stopWakeListener();
       return;
     }
 
     // Start standby right away, and also arm on first user click/keydown if browser blocked autoplay before gesture
-    const timer = setTimeout(() => startWakeListener(), 450);
+    const timer = setTimeout(() => startWakeListener(), 600);
     const armOnGesture = () => {
-      if (wakeWordEnabledRef.current && !isListeningRef.current && !wakeRecognitionRef.current && !wakeDeniedRef.current) {
+      if (wakeWordEnabledRef.current && !isOpenRef.current && !isListeningRef.current && !wakeRecognitionRef.current && !wakeDeniedRef.current) {
         startWakeListener();
       }
     };
@@ -2998,7 +3028,7 @@ export default function HotelVoiceAgent({
       window.removeEventListener('keydown', armOnGesture);
       stopWakeListener();
     };
-  }, [wakeWordEnabled, isListening, voiceLang, startWakeListener, stopWakeListener]);
+  }, [wakeWordEnabled, isListening, isOpen, voiceLang, startWakeListener, stopWakeListener]);
 
   // Keyboard shortcut: Alt + V to toggle Voice Assistant listening
   useEffect(() => {
