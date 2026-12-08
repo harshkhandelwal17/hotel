@@ -862,16 +862,35 @@ exports.interpretVoiceWithAI = async (req, res) => {
       liveSummary = `CollectionToday:₹${colTotal}, ExpensesToday:₹${expTotal}, RestaurantToday:₹${posTotal}(${todayPos.length} orders), PendingLaundry:${pendingLaun}, ActiveReservations:${pendingRes}`;
     } catch (_) {}
 
-    const systemPrompt = `You are NX, a warm human AI for NXHotel (${nowIst}). Live: ${liveSummary || 'ready'}.
-Reply ONLY JSON: {"intent":"...","entities":{},"replyText":"...","replyHi":"..."}
-Intents: CHECK_IN, CHECK_OUT, EXTEND_STAY, SHIFT_ROOM, POS_ORDER, LAUNDRY_DISPATCH, RESERVATION_ACTION, SHARE_BILL, COLLECT_PAYMENT, CREATE_RESERVATION, ADD_EXPENSE, ROOM_MAINTENANCE, ROOM_ACTIVATE, ROOM_HOUSEKEEPING, SEND_REMINDER, QUERY_ANALYTICS, QUERY_COMPARE, QUERY_SUMMARY, QUERY_VACANT, QUERY_OCCUPIED, QUERY_OVERDUE, QUERY_COLLECTION, QUERY_EXPENSES, QUERY_DUES, QUERY_ARRIVALS, QUERY_RESTAURANT, QUERY_LAUNDRY, QUERY_OTA, QUERY_GUEST, QUERY_ROOM, QUERY_CAPABILITIES, UNIVERSAL_SEARCH, NAVIGATE, OPEN_MODAL, CONFIRM, CANCEL, RESET_FLOW, HUMAN_TALK.
-For HUMAN_TALK give natural 1-2 sentence reply in replyText(Hinglish) & replyHi(Hindi). For CHECK_IN preserve flow.draft and extract roomNumber/guestName/mobileNumber/occupants/durationDays/paidAmount/paymentMethod.`;
+    const systemPrompt = `You are NX, a fast, ultra-accurate semantic AI for NXHotel (${nowIst}). Live: ${liveSummary || 'ready'}.
+Understand ANY Hindi, English, or Hinglish word order, slang, or 1-line multi-detail command.
+Reply ONLY valid JSON:
+{"intent":"...","entities":{},"replyText":"...","replyHi":"..."}
+
+Intents:
+CHECK_IN, CHECK_OUT, EXTEND_STAY, SHIFT_ROOM, POS_ORDER, LAUNDRY_DISPATCH, RESERVATION_ACTION, SHARE_BILL, COLLECT_PAYMENT, CREATE_RESERVATION, ADD_EXPENSE, ROOM_MAINTENANCE, ROOM_ACTIVATE, ROOM_HOUSEKEEPING, SEND_REMINDER, QUERY_ANALYTICS, QUERY_COMPARE, QUERY_SUMMARY, QUERY_VACANT, QUERY_OCCUPIED, QUERY_OVERDUE, QUERY_COLLECTION, QUERY_EXPENSES, QUERY_DUES, QUERY_ARRIVALS, QUERY_RESTAURANT, QUERY_LAUNDRY, QUERY_OTA, QUERY_GUEST, QUERY_ROOM, QUERY_CAPABILITIES, UNIVERSAL_SEARCH, NAVIGATE, OPEN_MODAL, CONFIRM, CANCEL, RESET_FLOW, HUMAN_TALK.
+
+Entity rules (extract ONLY what is genuinely stated; never guess):
+- roomNumber: match hotel room (e.g. "12", "104", "A 001").
+- guestName: ONLY a real person's name (never put payment, room, city, "full paid", "booking", or greetings in guestName!).
+- mobileNumber: 10-digit Indian phone only.
+- occupants: integer guest count.
+- durationDays: integer days (default 1 only if stated or check-in).
+- totalAmount: room rate/tariff number; paidAmount: advance/paid amount number; isFullPaid: boolean; isHalfPaid: boolean; paymentMethod: "Cash"|"UPI"|"Card"|"Khata".
+- address: guest city/address; idProofType: "Aadhaar"|"PAN"|"Driving License"|"Voter ID"|"Passport"; idProofNumber: string; gender: "Male"|"Female"|"Other".
+- For ADD_EXPENSE: title, amount, category, paymentMethod.
+- For EXTEND_STAY: roomNumber, guestName, days.
+- For CHECK_IN follow-ups: look at flow.lastAskedSlot (e.g. if lastAskedSlot=="guestName" and user says a name, set guestName).
+- For HUMAN_TALK: warm 1-2 sentence reply in replyText (Hinglish) & replyHi (Hindi).`;
 
     const userContextMsg = JSON.stringify({
       msg: clean,
       pending: Boolean(hasPendingAction),
-      flow: activeFlow?.lastIntent ? { intent: activeFlow.lastIntent, draft: activeFlow.lastDraft } : null,
-      rooms: (roomsSummary || []).slice(0, 10).map((r) => `${r.roomNumber}:${r.isOccupied ? 'occ' : 'free'}`)
+      flow: activeFlow?.lastIntent
+        ? { intent: activeFlow.lastIntent, lastAskedSlot: activeFlow.lastAskedSlot || '', draft: activeFlow.lastDraft }
+        : null,
+      rooms: (roomsSummary || []).slice(0, 20).map((r) => `${r.roomNumber}:${r.isOccupied ? 'occ' : 'free'}@${r.price24h || 0}`),
+      stays: (activeStaysSummary || []).slice(0, 12).map((s) => `${s.roomNumber}:${s.guestName}(due:${s.due})`)
     });
 
     const parseSafeJson = (rawStr) => {
@@ -911,7 +930,7 @@ For HUMAN_TALK give natural 1-2 sentence reply in replyText(Hinglish) & replyHi(
         stream: false,
         format: 'json',
         keep_alive: '30m',
-        options: { temperature: 0.3, num_predict: 220 },
+        options: { temperature: 0.1, num_predict: 260, num_ctx: 2048 },
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userContextMsg }
@@ -929,7 +948,30 @@ For HUMAN_TALK give natural 1-2 sentence reply in replyText(Hinglish) & replyHi(
       return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Ollama unavailable' });
     }
 
-    const ent = aiResult.entities || {};
+    const ent = { ...(aiResult.entities || {}) };
+    // Deterministic sanitizer so Ollama never hallucinates malformed numbers or room names
+    if (ent.roomNumber) {
+      const targetNorm = String(ent.roomNumber).replace(/\s+/g, '').toUpperCase();
+      const matchedRoom = (roomsSummary || []).find(
+        (r) => String(r.roomNumber || '').replace(/\s+/g, '').toUpperCase() === targetNorm
+      );
+      ent.roomNumber = matchedRoom ? matchedRoom.roomNumber : String(ent.roomNumber).trim().toUpperCase();
+    }
+    if (ent.mobileNumber) {
+      const digits = String(ent.mobileNumber).replace(/\D/g, '');
+      const m10 = digits.match(/([6-9]\d{9})$/);
+      ent.mobileNumber = m10 ? m10[1] : '';
+    }
+    if (ent.paymentMethod) {
+      const pm = String(ent.paymentMethod).trim().toLowerCase();
+      ent.paymentMethod = pm === 'upi' ? 'UPI' : pm === 'card' ? 'Card' : pm === 'khata' ? 'Khata' : pm === 'cash' ? 'Cash' : '';
+    }
+    for (const numKey of ['occupants', 'durationDays', 'totalAmount', 'paidAmount', 'amount', 'days']) {
+      if (ent[numKey] !== undefined && ent[numKey] !== null && ent[numKey] !== '') {
+        const n = Number(ent[numKey]);
+        ent[numKey] = Number.isFinite(n) && n >= 0 ? n : null;
+      }
+    }
     if (ent.isBackdated && !ent.backdatedCheckInIso) {
       const now = new Date();
       if (ent.backdatedOffsetHours) {

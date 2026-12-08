@@ -818,9 +818,10 @@ export default function HotelVoiceAgent({
 
         const { rooms, activeStays, reservations } = await loadLiveContext();
 
-        // 0A1. INSTANT-FIRST HYBRID ENGINE (<1ms deterministic accuracy, zero hallucination):
-        // Step 1: In-house NLP + self-learning brain handles all hotel workflows, greetings & software queries in <1ms.
-        // Step 2: Only if UNKNOWN (open-ended / unseen phrasing), ask self-hosted Ollama (qwen2.5:3b)!
+        // 0A1. SMART HYBRID SEMANTIC ENGINE (Fast <1ms local + Ollama AI for any unseen permutation):
+        // Step 1: In-house NLP + self-learning brain handles clear hotel workflows & queries in <1ms.
+        // Step 2: If UNKNOWN, low-confidence, or a complex 1-line Hindi/Hinglish sentence where key slots were missed,
+        //         escalate to self-hosted Ollama (qwen2.5) and merge deterministic entities!
         let parsed = parseHotelVoiceCommand(clean, {
           rooms,
           activeStays,
@@ -829,7 +830,21 @@ export default function HotelVoiceAgent({
           agentMemory: agentMemoryRef.current
         });
 
-        if (!parsed || parsed.intent === 'UNKNOWN') {
+        const wordCount = clean.split(/\s+/).filter(Boolean).length;
+        const pEnt = parsed?.entities || {};
+        const isComplexMissed1Line =
+          parsed &&
+          wordCount >= 6 &&
+          ((parsed.intent === 'CHECK_IN' &&
+            !pEnt.roomNumber &&
+            !pEnt.guestName &&
+            !pEnt.mobileNumber &&
+            !pEnt.address &&
+            !pEnt.idProofNumber) ||
+            (parsed.intent === 'ADD_EXPENSE' && (!pEnt.amount || !pEnt.title)) ||
+            (typeof parsed.confidence === 'number' && parsed.confidence < 0.72));
+
+        if (!parsed || parsed.intent === 'UNKNOWN' || isComplexMissed1Line) {
           try {
             const recentHist = (messagesRef.current || [])
               .slice(-4)
@@ -872,7 +887,13 @@ export default function HotelVoiceAgent({
               } else {
                 const prevDraft = agentMemoryRef.current?.lastDraft || {};
                 const isSameFlow = agentMemoryRef.current?.lastIntent === d.intent;
-                const e = d.entities || {};
+                const e = {
+                  ...(d.entities || {}),
+                  // Preserve deterministic local regex hits if Ollama left them blank
+                  roomNumber: d.entities?.roomNumber || pEnt.roomNumber || '',
+                  mobileNumber: d.entities?.mobileNumber || pEnt.mobileNumber || '',
+                  idProofNumber: d.entities?.idProofNumber || pEnt.idProofNumber || ''
+                };
                 const mergedEntities = isSameFlow
                   ? {
                       ...prevDraft,
