@@ -1,40 +1,50 @@
-# NXHotel Open-Source AI Server Deployment Guide (₹0 API Cost)
+# NXHotel 100% Free & Open-Source Server Deployment Guide (₹0 API Cost Forever)
 
-Everything runs 100% open-source on your server so client browsers stay fast and light.
+No paid APIs, no expiring free trials. Everything runs on your own server.
 
-## 1. Generate & Train Your Custom Hotel Model (`nx-hotel-agent`)
-1. Generate/update the 1,000-sample Hindi + English + Hinglish dataset:
+---
+
+## Option A — Fastest Production GPU Server (vLLM + Faster-Whisper)
+Best for multi-client production (sub-1 second response, handles concurrent hotels):
+
+1. **Run `vLLM` (OpenAI-Compatible Open-Source Server):**
    ```bash
-   node ai-training/generate_hotel_dataset.mjs
+   pip install vllm
+   vllm serve Qwen/Qwen2.5-7B-Instruct --port 8000 --max-model-len 4096
    ```
-2. Fine-tune on your GPU server (or free Google Colab T4 GPU):
+2. **Connect Backend (`backend/.env`):**
+   ```env
+   AI_ENGINE_URL=http://127.0.0.1:8000
+   AI_MODEL=Qwen/Qwen2.5-7B-Instruct
+   ```
+3. **Optional — Self-Hosted `Faster-Whisper` for noisy hotel receptions:**
    ```bash
    cd ai-training
-   pip install unsloth datasets trl transformers accelerate bitsandbytes
-   python train_nx_hotel_agent.py
+   pip install faster-whisper fastapi uvicorn
+   uvicorn voice_server:app --host 0.0.0.0 --port 8001
    ```
-   This exports `./nx_hotel_gguf/unsloth.Q4_K_M.gguf` (~2 GB).
+   And in `backend/.env`:
+   ```env
+   WHISPER_URL=http://127.0.0.1:8001
+   ```
 
-## 2. Deploy on Ollama Server
-1. Install Ollama on your Linux/Mac server:
+---
+
+## Option B — Zero-Setup Self-Hosted Server (Ollama / llama.cpp)
+1. **Install Ollama:**
    ```bash
    curl -fsSL https://ollama.com/install.sh | sh
    ```
-2. Register your custom fine-tuned model:
-   ```bash
-   cd ai-training
-   ollama create nx-hotel-agent -f Modelfile
+2. **Pull base model (if GPU) OR load custom fine-tuned `nx-hotel-agent` (if CPU):**
+   - GPU (8 GB+ VRAM): `ollama pull qwen2.5:7b`
+   - CPU-only (4–8 GB RAM): train `nx-hotel-agent` using `train_nx_hotel_agent.py` + `nx_hotel_dataset.jsonl` (free on Google Colab T4), then:
+     ```bash
+     cd ai-training
+     ollama create nx-hotel-agent -f Modelfile
+     ```
+3. **Backend `.env`:**
+   ```env
+   OLLAMA_URL=http://127.0.0.1:11434
+   OLLAMA_MODEL=qwen2.5:7b
    ```
-   *(If you have a GPU server and want an even stronger base model right away without training first, run `ollama pull qwen2.5:7b`.)*
-
-## 3. Connect NXHotel Backend to Your AI Server
-In `backend/.env` (or your server environment variables):
-```env
-OLLAMA_URL=http://127.0.0.1:11434
-OLLAMA_MODEL=nx-hotel-agent
-```
-`backend/src/controllers/voiceAgentController.js` automatically prioritizes `OLLAMA_MODEL` → `nx-hotel-agent` → `qwen2.5:7b` → `qwen2.5:1.5b` → `qwen2.5:3b` and applies strict deterministic validation so malformed values can never corrupt hotel records.
-
-## 4. Recommended Production Server Specs
-- **Minimum CPU-only:** 4 vCPU, 8 GB RAM (`nx-hotel-agent` 1.5B GGUF)
-- **Recommended GPU (Sub-1s response!):** Any 8 GB+ VRAM GPU (e.g., RTX 3060 / T4 / L4) running `nx-hotel-agent` 3B or `qwen2.5:7b` + optional `faster-whisper` (`small`) for noisy reception environments.
+   *(If `AI_ENGINE_URL` is unset, `voiceAgentController.js` automatically uses `OLLAMA_URL` and prioritizes `OLLAMA_MODEL` → `nx-hotel-agent` → `qwen2.5:7b` → `qwen2.5:1.5b` → `qwen2.5:3b`.)*

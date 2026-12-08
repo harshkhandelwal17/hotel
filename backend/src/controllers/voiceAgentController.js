@@ -774,6 +774,12 @@ exports.interpretVoiceWithAI = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Transcript required' });
     }
 
+    // 100% Open-Source Self-Hosted Inference:
+    // Mode A: Universal OpenAI-Compatible Server (vLLM / llama.cpp / LM Studio via AI_ENGINE_URL)
+    // Mode B: Local Ollama Server (default zero-config self-hosted fallback)
+    const aiEngineUrl = (process.env.AI_ENGINE_URL || '').replace(/\/+$/, '');
+    const aiEngineModel = process.env.AI_MODEL || process.env.OLLAMA_MODEL || 'nx-hotel-agent';
+
     const ollamaUrl = (process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/+$/, '');
     const preferredModels = [
       process.env.OLLAMA_MODEL,
@@ -791,55 +797,58 @@ exports.interpretVoiceWithAI = async (req, res) => {
       'mistral:latest'
     ].filter(Boolean);
 
-    // Use 30s cached Ollama status so there is ZERO lag when offline and 1 fewer roundtrip when online
-    let chosenModel = '';
-    const nowMs = Date.now();
-    if (nowMs - _ollamaProbeCache.checkedAt < 30000) {
-      chosenModel = _ollamaProbeCache.model;
-    } else {
-      try {
-        const tagsRes = await fetch(`${ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(700) });
-        if (tagsRes.ok) {
-          const tagsJson = await tagsRes.json();
-          const installed = (tagsJson.models || []).map((m) => m.name);
-          if (installed.length > 0) {
-            // Exact match first, then family prefix match — ALWAYS return the actual installed model name!
-            let picked = '';
-            for (const pref of preferredModels) {
-              if (installed.includes(pref)) {
-                picked = pref;
-                break;
-              }
-            }
-            if (!picked) {
+    let chosenModel = aiEngineUrl ? aiEngineModel : '';
+    if (!aiEngineUrl) {
+      // Use 30s cached Ollama status so there is ZERO lag when offline and 1 fewer roundtrip when online
+      const nowMs = Date.now();
+      if (nowMs - _ollamaProbeCache.checkedAt < 30000) {
+        chosenModel = _ollamaProbeCache.model;
+      } else {
+        try {
+          const tagsRes = await fetch(`${ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(700) });
+          if (tagsRes.ok) {
+            const tagsJson = await tagsRes.json();
+            const installed = (tagsJson.models || []).map((m) => m.name);
+            if (installed.length > 0) {
+              let picked = '';
               for (const pref of preferredModels) {
-                const hit = installed.find((inst) => inst.startsWith(pref.split(':')[0]));
-                if (hit) {
-                  picked = hit;
+                if (installed.includes(pref)) {
+                  picked = pref;
                   break;
                 }
               }
+              if (!picked) {
+                for (const pref of preferredModels) {
+                  const hit = installed.find((inst) => inst.startsWith(pref.split(':')[0]));
+                  if (hit) {
+                    picked = hit;
+                    break;
+                  }
+                }
+              }
+              chosenModel = picked || installed[0];
             }
-            chosenModel = picked || installed[0];
           }
+          _ollamaProbeCache = { checkedAt: nowMs, model: chosenModel };
+        } catch (_) {
+          _ollamaProbeCache = { checkedAt: nowMs, model: '' };
         }
-        _ollamaProbeCache = { checkedAt: nowMs, model: chosenModel };
-      } catch (_) {
-        _ollamaProbeCache = { checkedAt: nowMs, model: '' };
       }
     }
 
     if (!chosenModel) {
-      return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Ollama offline — using local open-source NLP' });
+      return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Self-hosted AI offline — using local open-source NLP' });
     }
 
     if (warmup) {
-      fetch(`${ollamaUrl}/api/generate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: chosenModel, prompt: 'hi', stream: false, keep_alive: '30m', options: { num_predict: 1 } }),
-        signal: AbortSignal.timeout(15000)
-      }).catch(() => {});
+      if (!aiEngineUrl) {
+        fetch(`${ollamaUrl}/api/generate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: chosenModel, prompt: 'hi', stream: false, keep_alive: '30m', options: { num_predict: 1 } }),
+          signal: AbortSignal.timeout(15000)
+        }).catch(() => {});
+      }
       return res.status(200).json({ success: true, warmed: chosenModel });
     }
 
@@ -933,28 +942,54 @@ Entity rules (extract ONLY what is genuinely stated; never guess):
       }
     };
 
-    // 100% Open-Source Self-Hosted Ollama (Zero 3rd-party APIs!)
+    // 100% Open-Source Self-Hosted Inference (vLLM / llama.cpp / Ollama — Zero Paid APIs!)
     let aiResult = null;
-    const oRes = await fetch(`${ollamaUrl}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: chosenModel,
-        stream: false,
-        format: 'json',
-        keep_alive: '30m',
-        options: { temperature: 0.05, num_predict: 160, num_ctx: 1024 },
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userContextMsg }
-        ]
-      }),
-      signal: AbortSignal.timeout(25000)
-    });
-    if (oRes.ok) {
-      const oJson = await oRes.json();
-      const content = oJson.message?.content;
-      if (content) aiResult = parseSafeJson(content);
+    if (aiEngineUrl) {
+      const eRes = await fetch(`${aiEngineUrl}/v1/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(process.env.AI_ENGINE_TOKEN ? { Authorization: `Bearer ${process.env.AI_ENGINE_TOKEN}` } : {})
+        },
+        body: JSON.stringify({
+          model: chosenModel,
+          temperature: 0.05,
+          max_tokens: 200,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userContextMsg }
+          ]
+        }),
+        signal: AbortSignal.timeout(25000)
+      });
+      if (eRes.ok) {
+        const eJson = await eRes.json();
+        const content = eJson.choices?.[0]?.message?.content;
+        if (content) aiResult = parseSafeJson(content);
+      }
+    } else {
+      const oRes = await fetch(`${ollamaUrl}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: chosenModel,
+          stream: false,
+          format: 'json',
+          keep_alive: '30m',
+          options: { temperature: 0.05, num_predict: 160, num_ctx: 1024 },
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userContextMsg }
+          ]
+        }),
+        signal: AbortSignal.timeout(25000)
+      });
+      if (oRes.ok) {
+        const oJson = await oRes.json();
+        const content = oJson.message?.content;
+        if (content) aiResult = parseSafeJson(content);
+      }
     }
 
     if (!aiResult || !aiResult.intent) {
@@ -1001,20 +1036,79 @@ Entity rules (extract ONLY what is genuinely stated; never guess):
       }
     }
 
+    // Live DB Grounding: auto-resolve roomNumber from activeStays if guestName was spoken,
+    // and warn if user tries CHECK_IN into an already-occupied room!
+    if (['CHECK_OUT', 'EXTEND_STAY', 'COLLECT_PAYMENT'].includes(aiResult.intent) && !ent.roomNumber && ent.guestName) {
+      const gLow = String(ent.guestName).trim().toLowerCase();
+      const stayHit = (activeStaysSummary || []).find((s) =>
+        String(s.guestName || '').toLowerCase().includes(gLow)
+      );
+      if (stayHit?.roomNumber) ent.roomNumber = stayHit.roomNumber;
+    }
+
+    let replyText = aiResult.replyText || '';
+    let replyHi = aiResult.replyHi || '';
+    if (aiResult.intent === 'CHECK_IN' && ent.roomNumber) {
+      const targetNorm = String(ent.roomNumber).replace(/\s+/g, '').toUpperCase();
+      const roomObj = (roomsSummary || []).find(
+        (r) => String(r.roomNumber || '').replace(/\s+/g, '').toUpperCase() === targetNorm
+      );
+      if (roomObj?.isOccupied) {
+        const freeRoom = (roomsSummary || []).find((r) => !r.isOccupied);
+        const occStay = (activeStaysSummary || []).find(
+          (s) => String(s.roomNumber || '').replace(/\s+/g, '').toUpperCase() === targetNorm
+        );
+        const guestHint = occStay?.guestName ? ` (${occStay.guestName})` : '';
+        const freeHint = freeRoom ? ` Khali Room ${freeRoom.roomNumber} de doon kya?` : '';
+        replyText = `Room ${roomObj.roomNumber} abhi occupied hai${guestHint}.${freeHint}`;
+        replyHi = `रूम ${roomObj.roomNumber} अभी खाली नहीं है${guestHint}।${freeRoom ? ` क्या खाली रूम ${freeRoom.roomNumber} दे दूँ?` : ''}`;
+      }
+    }
+
     return res.status(200).json({
       success: true,
-      provider: `ollama:${chosenModel}`,
+      provider: aiEngineUrl ? `selfhosted:${chosenModel}` : `ollama:${chosenModel}`,
       data: {
         intent: aiResult.intent,
         isCorrection: Boolean(aiResult.isCorrection),
         entities: ent,
         changedFields: Array.isArray(aiResult.changedFields) ? aiResult.changedFields : [],
-        replyText: aiResult.replyText || '',
-        replyHi: aiResult.replyHi || '',
+        replyText,
+        replyHi,
         replyEn: aiResult.replyEn || ''
       }
     });
   } catch (err) {
     return res.status(200).json({ success: false, fallbackToLocal: true, reason: err.message });
+  }
+};
+
+// @desc    Self-hosted Faster-Whisper STT proxy (100% free & open-source; falls back to browser STT if offline)
+// @route   POST /api/voice-agent/transcribe
+// @access  Private
+exports.transcribeWithWhisper = async (req, res) => {
+  try {
+    const whisperUrl = (process.env.WHISPER_URL || '').replace(/\/+$/, '');
+    const { audioBase64 = '', mimeType = 'audio/webm', language = 'hi' } = req.body || {};
+    if (!whisperUrl || !audioBase64) {
+      return res.status(200).json({ success: false, fallbackToBrowser: true, reason: 'Whisper server not configured' });
+    }
+    const wRes = await fetch(`${whisperUrl}/stt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audioBase64, mimeType, language }),
+      signal: AbortSignal.timeout(15000)
+    });
+    if (!wRes.ok) {
+      return res.status(200).json({ success: false, fallbackToBrowser: true, reason: 'Whisper server unavailable' });
+    }
+    const wJson = await wRes.json();
+    return res.status(200).json({
+      success: Boolean(wJson.text),
+      text: wJson.text || '',
+      provider: 'faster-whisper'
+    });
+  } catch (err) {
+    return res.status(200).json({ success: false, fallbackToBrowser: true, reason: err.message });
   }
 };

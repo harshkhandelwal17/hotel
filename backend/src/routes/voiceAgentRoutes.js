@@ -12,11 +12,13 @@ const {
   compareVoiceMetrics,
   recordVoiceAudit,
   getVoiceAuditLogs,
-  interpretVoiceWithAI
+  interpretVoiceWithAI,
+  transcribeWithWhisper
 } = require('../controllers/voiceAgentController');
 
 router.use(protect);
 router.post('/interpret', interpretVoiceWithAI);
+router.post('/transcribe', transcribeWithWhisper);
 router.get('/capabilities', getVoiceCapabilities);
 router.get('/brain', getVoiceBrain);
 router.get('/snapshot', getHotelLiveSnapshot);
