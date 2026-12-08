@@ -27,6 +27,8 @@
       "purpose": "maskable"
     }
   ],
+  "id": "/",
+  "scope": "/",
   "start_url": "/",
   "background_color": "#ffffff",
   "theme_color": "#ffffff",
