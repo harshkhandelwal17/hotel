@@ -889,8 +889,16 @@ export default function HotelVoiceAgent({
               } else {
                 const prevDraft = agentMemoryRef.current?.lastDraft || {};
                 const isSameFlow = agentMemoryRef.current?.lastIntent === d.intent;
+                const lastSlot = agentMemoryRef.current?.lastAskedSlot || '';
+                const explicitChange = /\b(?:change|badlo|badal|update|nahi|actually|galat|sorry)\b|बदलो|चेंज|गलत/i.test(clean);
+                const explicitNameSpoken = /(?:name|naam|नाम)\s*[:\-]?\s*[A-Za-z\u0900-\u097F]/i.test(clean);
+                const safeAiGuestName =
+                  isSameFlow && prevDraft.guestName && !explicitChange && !explicitNameSpoken && lastSlot !== 'guestName'
+                    ? ''
+                    : (d.entities?.guestName || '');
                 const e = {
                   ...(d.entities || {}),
+                  guestName: safeAiGuestName,
                   // Preserve deterministic local regex hits if Ollama left them blank
                   roomNumber: d.entities?.roomNumber || pEnt.roomNumber || '',
                   mobileNumber: d.entities?.mobileNumber || pEnt.mobileNumber || '',

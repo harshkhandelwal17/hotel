@@ -847,7 +847,8 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   const advBefore = norm.match(/\b(\d{2,6})\s*(?:rupees\s*)?(?:cash\s*|upi\s*|card\s*)?advance\b/i);
   const advAfter = norm.match(/\badvance\s*(?:rupees\s*)?(\d{2,6})\b/i);
   const payModeAmt = norm.match(/\b(\d{2,6})\s*(?:rupees\s*)?(?:cash|upi|card)\b/i);
-  const explicitRateAmt = norm.match(/\b(?:rate|price|total|bill|charge)\s*(?:rupees\s*)?(\d{2,6})\b/i);
+  const rateBefore = norm.match(/\b(\d{2,6})\s*(?:rupees\s*)?(?:rate|tariff|kiraya)\b/i);
+  const explicitRateAmt = rateBefore || norm.match(/\b(?:rate|tariff|price|total|bill|charge)\s*(?:rupees\s*)?(\d{2,6})\b/i);
   const rupeesAmt = norm.match(/\b(\d{2,6})\s*rupees\b/i);
 
   if (explicitZeroAdvance) {
@@ -1086,8 +1087,12 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     return null;
   };
 
-  // 1. INTENT: CHECK-OUT
-  if (/\bcheckout\b/i.test(lower) || /\b(?:nikal|nikalna|khali\s*karo|khali\s*kar|depart|leaving)\b/i.test(original) || /(?:खाली\s*कर|छोड़\s*रहे|जा\s*रहे|निकल\s*रहे|बिल\s*फाइनल)/.test(original)) {
+  // 1. INTENT: CHECK-OUT (never hijack "check in ... morning 10 AM checkout")
+  if (
+    (/\bcheckout\b/i.test(lower) || /\b(?:nikal|nikalna|khali\s*karo|khali\s*kar|depart|leaving)\b/i.test(original) || /(?:खाली\s*कर|छोड़\s*रहे|जा\s*रहे|निकल\s*रहे|बिल\s*फाइनल)/.test(original)) &&
+    !/\bcheckin\b/i.test(lower) &&
+    !isMorningCheckout
+  ) {
     return {
       intent: 'CHECK_OUT',
       raw: original,
@@ -1267,7 +1272,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   if (
     /\bexpenses\b/i.test(lower) &&
     (paidAmount || totalAmount) &&
-    (/\b(?:add|likh|dal|daal|entry|karo|karna|note|record|hua)\b/i.test(original) || /(?:लिख|डाल|जोड़|एंट्री|करो|हुआ)/.test(original)) &&
+    (/\b(?:add|likh|dal|daal|entry|karo|karna|note|record|hua)\b/i.test(original) || /(?:लिख|डाल|जोड़|एंट्री|करो|हुआ)/.test(original) || Boolean(paidAmount || totalAmount)) &&
     !/\b(?:kitna|kitni|batao|dikhao|total|summary|report)\b/i.test(original)
   ) {
     const expAmt = paidAmount || totalAmount;
@@ -1328,11 +1333,17 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     };
   }
 
-  // 3. INTENT: COLLECT PAYMENT (on existing room — works even if room OR amount is missing, but NEVER hijack "kitna paisa baaki hai?" dues query!)
+  // 3. INTENT: COLLECT PAYMENT (on existing occupied room — never hijack Check-In with occupants/mobile/vacant room!)
+  const matchedRoomObj = effectiveRoomNumber
+    ? (rooms || []).find((r) => String(r.roomNumber || '').replace(/\s+/g, '').toLowerCase() === effectiveRoomNumber.replace(/\s+/g, '').toLowerCase())
+    : null;
   if (
     (/\bpayment\b|\badvance\b|\bjama\b|\bcollect\b|\breceive\b/i.test(lower)) &&
     !/\bcheckin\b|\bdues\b|\bhistory\b|\bopen\b/i.test(lower) &&
     !/\b(?:kitna|kitni|kiska|batao|dikhao|kholo|show|page|list)\b/i.test(original) &&
+    occupants === null &&
+    !mobileNumber &&
+    !(matchedRoomObj && !matchedRoomObj.isOccupied) &&
     agentMemory?.lastIntent !== 'CHECK_IN' &&
     agentMemory?.lastIntent !== 'CHECK_OUT' &&
     agentMemory?.lastIntent !== 'EXTEND_STAY'
@@ -1445,7 +1456,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   if (/\boverdue\b/i.test(lower) || /\b(?:aaj\s*kaun\s*jaane\s*wala|time\s*nikal\s*gaya|late\s*checkout\s*kaun|aaj\s*kitne\s*checkout)\b/i.test(original) || /(?:आज\s*कौन\s*जाने\s*वाला|टाइम\s*निकल\s*गया|आज\s*कितने\s*चेकआउट)/.test(original)) {
     return { intent: 'QUERY_OVERDUE', raw: original, norm, entities: {} };
   }
-  if (/\bexpenses\b/i.test(lower) && !/\b(?:kholo|open|dikhao|show|jao)\b/i.test(original)) {
+  if (/\bexpenses\b/i.test(lower) && totalAmount === null && paidAmount === null && !/\b(?:kholo|open|dikhao|show|jao)\b/i.test(original)) {
     return { intent: 'QUERY_EXPENSES', raw: original, norm, entities: {} };
   }
   if (/\brestaurant\b/i.test(lower) && !/\b(?:kholo|open|jao)\b/i.test(original) && (/\b(?:sale|sales|bill|order|orders|kitna|kitni|kitne|kamai|collection|batao|status)\b/i.test(original) || /(?:सेल|कितनी|कितने|कमाई|बिल|ऑर्डर|बताओ)/.test(original))) {
@@ -1474,7 +1485,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   if (/\barrivals?\b|\baaj\s*ki\s*booking\b|\btoday.*reservations?\b/i.test(lower) || /(?:आज\s*की\s*बुकिंग|कौन\s*आने\s*वाला|अराइवल)/.test(original)) {
     return { intent: 'QUERY_ARRIVALS', raw: original, norm, entities: {} };
   }
-  if (roomNumber && (/\b(?:kaun|kon|who|status|detail|bill|kiska|kitna|rate)\b/i.test(original) || /(?:कौन|स्टेटस|बिल|कितना|किसका|रुका|किराया)/.test(original))) {
+  if (roomNumber && !guestName && !mobileNumber && occupants === null && paidAmount === null && (/\b(?:kaun|kon|who|status|detail|bill|kiska|kitna|rate)\b/i.test(original) || /(?:कौन|स्टेटस|बिल|कितना|किसका|रुका|किराया)/.test(original))) {
     return { intent: 'QUERY_ROOM', raw: original, norm, entities: { roomNumber } };
   }
 

@@ -1,0 +1,208 @@
+import { parseHotelVoiceCommand } from '../src/utils/voiceCommandParser.js';
+
+const rooms = [
+  { _id: 'r1', roomNumber: '12', status: 'vacant', isOccupied: false, price24h: 1200, roomType: { name: 'Double', basePrice: 1200 } },
+  { _id: 'r2', roomNumber: 'A 001', status: 'vacant', isOccupied: false, price24h: 1800, roomType: { name: 'Suite', basePrice: 1800 } },
+  { _id: 'r3', roomNumber: '104', status: 'occupied', isOccupied: true, price24h: 1000, roomType: { name: 'Single', basePrice: 1000 } },
+  { _id: 'r4', roomNumber: '205', status: 'occupied', isOccupied: true, price24h: 1500, roomType: { name: 'Deluxe', basePrice: 1500 } }
+];
+
+const activeStays = [
+  { _id: 's1', room: { roomNumber: '104' }, guest: { fullName: 'Aman Verma' }, totalAmount: 2000, paidAmount: 500 },
+  { _id: 's2', room: { roomNumber: '205' }, guest: { fullName: 'Priya Singh' }, totalAmount: 1500, paidAmount: 1500 }
+];
+
+const cases = [
+  // --- 1-Line Check-In Permutations ---
+  {
+    name: 'Check-In Hindi 1-line: रूम नंबर 12 देना है 1000 में 2 गेस्ट आए हैं',
+    run: () => parseHotelVoiceCommand('रूम नंबर 12 देना है 1000 में 2 गेस्ट आए हैं', { rooms, activeStays }),
+    check: (r) => r.intent === 'CHECK_IN' && r.entities.roomNumber === '12' && r.entities.totalAmount === 1000 && r.entities.occupants === 2 && !r.entities.guestName
+  },
+  {
+    name: 'Check-In Hinglish 1-line with name & mobile',
+    run: () => parseHotelVoiceCommand('room 12 me naam Rahul Sharma 9876543210 2 guest 1500 rate 500 upi advance', { rooms, activeStays }),
+    check: (r) =>
+      r.intent === 'CHECK_IN' &&
+      r.entities.roomNumber === '12' &&
+      r.entities.guestName === 'Rahul Sharma' &&
+      r.entities.mobileNumber === '9876543210' &&
+      r.entities.occupants === 2 &&
+      r.entities.totalAmount === 1500 &&
+      r.entities.paidAmount === 500 &&
+      r.entities.paymentMethod === 'UPI'
+  },
+  {
+    name: 'Check-In Alphanumeric room A 001 with couple',
+    run: () => parseHotelVoiceCommand('room A 001 couple check in 1800 full paid cash', { rooms, activeStays }),
+    check: (r) =>
+      r.intent === 'CHECK_IN' &&
+      r.entities.roomNumber === 'A 001' &&
+      r.entities.occupants === 2 &&
+      r.entities.totalAmount === 1800 &&
+      r.entities.isFullPaid === true &&
+      r.entities.paymentMethod === 'Cash' &&
+      !r.entities.guestName
+  },
+  {
+    name: 'Check-In Backdated 2 hours ago',
+    run: () => parseHotelVoiceCommand('room 12 me 2 ghante purana checkin 1 guest', { rooms, activeStays }),
+    check: (r) => r.intent === 'CHECK_IN' && r.entities.roomNumber === '12' && r.entities.isBackdated === true && r.entities.occupants === 1
+  },
+  {
+    name: 'Check-In 10 AM morning checkout',
+    run: () => parseHotelVoiceCommand('room 12 check in subah 10 baje checkout 2 log', { rooms, activeStays }),
+    check: (r) => r.intent === 'CHECK_IN' && r.entities.roomNumber === '12' && r.entities.isMorningCheckout === true && r.entities.occupants === 2
+  },
+
+  // --- Cross-Field Pollution Traps ---
+  {
+    name: 'Trap: Full payment Hindi never leaks into guestName or ₹2',
+    run: () => parseHotelVoiceCommand('फुल पेमेंट कर दो', { rooms, activeStays, agentMemory: { lastIntent: 'CHECK_IN', lastAskedSlot: 'payment' } }),
+    check: (r) => !r.entities.guestName && r.entities.isFullPaid === true && r.entities.paidAmount === null
+  },
+  {
+    name: 'Trap: Random Hindi city phrase never leaks into guestName',
+    run: () => parseHotelVoiceCommand('इंदौर से आए हैं', { rooms, activeStays }),
+    check: (r) => !r.entities.guestName
+  },
+  {
+    name: 'Trap: House number in address never overwrites totalAmount',
+    run: () => parseHotelVoiceCommand('address house no 450 Indore dalo', { rooms, activeStays, agentMemory: { lastIntent: 'CHECK_IN', lastAskedSlot: 'address' } }),
+    check: (r) => r.entities.totalAmount === null && !r.entities.guestName && /450.*Indore/i.test(r.entities.address || '')
+  },
+  {
+    name: 'Trap: Aadhaar card never sets paymentMethod=Card or guestName',
+    run: () => parseHotelVoiceCommand('aadhaar card number 9876 5432 1012 likho', { rooms, activeStays, agentMemory: { lastIntent: 'CHECK_IN', lastAskedSlot: 'idProofNumber' } }),
+    check: (r) => !r.entities.guestName && !r.entities.paymentMethod && r.entities.idProofType === 'Aadhaar' && r.entities.idProofNumber === '9876 5432 1012'
+  },
+  {
+    name: 'Trap: PAN card never sets paymentMethod=Card',
+    run: () => parseHotelVoiceCommand('pan card ABCDE1234F dalo', { rooms, activeStays, agentMemory: { lastIntent: 'CHECK_IN', lastAskedSlot: 'idProofNumber' } }),
+    check: (r) => !r.entities.guestName && !r.entities.paymentMethod && r.entities.idProofType === 'PAN Card' && /ABCDE1234F/i.test(r.entities.idProofNumber || '')
+  },
+  {
+    name: 'Trap: Greeting Good Morning never becomes guestName',
+    run: () => parseHotelVoiceCommand('गुड मॉर्निंग', { rooms, activeStays }),
+    check: (r) => r.intent === 'HUMAN_TALK' && !r.entities?.guestName
+  },
+  {
+    name: 'Trap: Room vacancy question never becomes guestName',
+    run: () => parseHotelVoiceCommand('रूम 12 खाली है क्या', { rooms, activeStays }),
+    check: (r) => !r.entities?.guestName
+  },
+
+  // --- Multi-Turn Slot Follow-ups ---
+  {
+    name: 'Slot follow-up: Bare name when lastAskedSlot === guestName',
+    run: () => parseHotelVoiceCommand('Harsh Khandelwal', { rooms, activeStays, agentMemory: { lastIntent: 'CHECK_IN', lastAskedSlot: 'guestName' } }),
+    check: (r) => r.entities.guestName === 'Harsh Khandelwal'
+  },
+  {
+    name: 'Slot follow-up: Bare mobile number',
+    run: () => parseHotelVoiceCommand('9876543210', { rooms, activeStays, agentMemory: { lastIntent: 'CHECK_IN', lastAskedSlot: 'mobile' } }),
+    check: (r) => r.entities.mobileNumber === '9876543210' && !r.entities.guestName
+  },
+  {
+    name: 'Slot follow-up: Bare occupants count',
+    run: () => parseHotelVoiceCommand('3', { rooms, activeStays, agentMemory: { lastIntent: 'CHECK_IN', lastAskedSlot: 'occupants' } }),
+    check: (r) => r.entities.occupants === 3 && !r.entities.guestName
+  },
+  {
+    name: 'Slot follow-up: Zero advance ("koi advance nahi")',
+    run: () => parseHotelVoiceCommand('koi advance nahi baad me denge', { rooms, activeStays, agentMemory: { lastIntent: 'CHECK_IN', lastAskedSlot: 'payment' } }),
+    check: (r) => r.entities.paidAmount === 0 && !r.entities.guestName
+  },
+  {
+    name: 'Slot follow-up: Gender female',
+    run: () => parseHotelVoiceCommand('gender female', { rooms, activeStays, agentMemory: { lastIntent: 'CHECK_IN', lastAskedSlot: 'gender' } }),
+    check: (r) => r.entities.gender === 'Female' && !r.entities.guestName
+  },
+
+  // --- Check-Out / Extend / Payment / Expense / Queries ---
+  {
+    name: 'Check-Out room 104 cash',
+    run: () => parseHotelVoiceCommand('104 checkout cash', { rooms, activeStays }),
+    check: (r) => r.intent === 'CHECK_OUT' && r.entities.roomNumber === '104' && r.entities.paymentMethod === 'Cash'
+  },
+  {
+    name: 'Check-Out by guest name Aman Verma',
+    run: () => parseHotelVoiceCommand('Aman Verma ka checkout kar do upi se', { rooms, activeStays }),
+    check: (r) => r.intent === 'CHECK_OUT' && r.entities.guestName === 'Aman Verma' && r.entities.paymentMethod === 'UPI'
+  },
+  {
+    name: 'Extend stay 104 by 2 days',
+    run: () => parseHotelVoiceCommand('room 104 ko 2 din extend kardo', { rooms, activeStays }),
+    check: (r) => r.intent === 'EXTEND_STAY' && r.entities.roomNumber === '104' && r.entities.durationDays === 2
+  },
+  {
+    name: 'Collect payment 500 UPI from 104',
+    run: () => parseHotelVoiceCommand('room 104 se 500 upi payment jama karo', { rooms, activeStays }),
+    check: (r) => r.intent === 'COLLECT_PAYMENT' && r.entities.roomNumber === '104' && r.entities.amount === 500 && r.entities.paymentMethod === 'UPI'
+  },
+  {
+    name: 'Add Expense: Doodh 250 cash',
+    run: () => parseHotelVoiceCommand('expense doodh 250 cash', { rooms, activeStays }),
+    check: (r) => r.intent === 'ADD_EXPENSE' && r.entities.amount === 250 && r.entities.paymentMethod === 'Cash' && /doodh/i.test(r.entities.title || '')
+  },
+  {
+    name: 'Query Vacant rooms Hindi',
+    run: () => parseHotelVoiceCommand('कितने रूम खाली हैं', { rooms, activeStays }),
+    check: (r) => r.intent === 'QUERY_VACANT'
+  },
+  {
+    name: 'Query Dues Hinglish',
+    run: () => parseHotelVoiceCommand('kitna paisa baaki hai aaj', { rooms, activeStays }),
+    check: (r) => r.intent === 'QUERY_DUES'
+  },
+  {
+    name: 'Query Today Collection',
+    run: () => parseHotelVoiceCommand('aaj kitna collection hua', { rooms, activeStays }),
+    check: (r) => r.intent === 'QUERY_COLLECTION'
+  },
+  {
+    name: 'Query Today Summary',
+    run: () => parseHotelVoiceCommand('aaj ka poora summary batao', { rooms, activeStays }),
+    check: (r) => r.intent === 'QUERY_SUMMARY'
+  },
+  {
+    name: 'Calculator expression',
+    run: () => parseHotelVoiceCommand('1500 + 350 kitna hota hai', { rooms, activeStays }),
+    check: (r) => r.intent === 'HUMAN_TALK' && /1,?850/.test(r.entities?.text || '')
+  },
+  {
+    name: 'Capabilities query',
+    run: () => parseHotelVoiceCommand('is software me kya kya features hain', { rooms, activeStays }),
+    check: (r) => r.intent === 'QUERY_CAPABILITIES'
+  },
+  {
+    name: 'Room maintenance mode',
+    run: () => parseHotelVoiceCommand('room 12 maintenance me daal do ac kharab hai', { rooms, activeStays }),
+    check: (r) => r.intent === 'ROOM_MAINTENANCE' && r.entities.roomNumber === '12'
+  },
+  {
+    name: 'Confirm pending action',
+    run: () => parseHotelVoiceCommand('haan confirm kardo', { rooms, activeStays, hasPendingAction: true }),
+    check: (r) => r.intent === 'CONFIRM'
+  },
+  {
+    name: 'Cancel / Reset flow',
+    run: () => parseHotelVoiceCommand('cancel kardo', { rooms, activeStays, hasPendingAction: true }),
+    check: (r) => r.intent === 'CANCEL'
+  }
+];
+
+let failed = 0;
+for (let i = 0; i < cases.length; i++) {
+  const c = cases[i];
+  const res = c.run();
+  const ok = Boolean(c.check(res));
+  console.log(`${ok ? 'PASS' : 'FAIL'} [${i + 1}/${cases.length}] ${c.name}`);
+  if (!ok) {
+    failed++;
+    console.log('   Got:', JSON.stringify(res));
+  }
+}
+
+console.log(`\nSummary: ${cases.length - failed}/${cases.length} passed`);
+process.exit(failed > 0 ? 1 : 0);
