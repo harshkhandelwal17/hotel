@@ -1148,16 +1148,41 @@ export default function RestaurantPos() {
     }).slice(0, 8);
   }, [menuItems, orders]);
 
-  // Category Items Count
+  // Category Items Count & Dynamic Categories (only categories that actually exist in this hotel's menu!)
   const categoryCounts = useMemo(() => {
     const counts = { All: menuItems.length };
     menuItems.forEach(i => {
-      if (i.category) {
-        counts[i.category] = (counts[i.category] || 0) + 1;
+      const cat = String(i.category || '').trim();
+      if (cat) {
+        counts[cat] = (counts[cat] || 0) + 1;
       }
     });
     return counts;
   }, [menuItems]);
+
+  const dynamicCategories = useMemo(() => {
+    const seen = new Set();
+    menuItems.forEach(i => {
+      const cat = String(i.category || '').trim();
+      if (cat) seen.add(cat);
+    });
+    return ['All', ...Array.from(seen).sort((a, b) => a.localeCompare(b))];
+  }, [menuItems]);
+
+  const formCategorySuggestions = useMemo(() => {
+    const seen = new Set(CATEGORIES.filter(c => c !== 'All'));
+    menuItems.forEach(i => {
+      const cat = String(i.category || '').trim();
+      if (cat) seen.add(cat);
+    });
+    return Array.from(seen).sort((a, b) => a.localeCompare(b));
+  }, [menuItems]);
+
+  useEffect(() => {
+    if (selectedCategory !== 'All' && !dynamicCategories.includes(selectedCategory)) {
+      setSelectedCategory('All');
+    }
+  }, [dynamicCategories, selectedCategory]);
 
   // ⌨️ Global POS Keyboard Shortcuts:
   // F2 or '/' -> search input
@@ -1714,9 +1739,9 @@ export default function RestaurantPos() {
                   </div>
                 )}
 
-                {/* Category Pills */}
+                {/* Category Pills (100% Dynamic — only shows categories that have items) */}
                 <div className="flex overflow-x-auto gap-1.5 pb-1 no-scrollbar">
-                  {CATEGORIES.map(cat => {
+                  {dynamicCategories.map(cat => {
                     const count = categoryCounts[cat] || 0;
                     return (
                       <button
@@ -3308,15 +3333,19 @@ export default function RestaurantPos() {
                   <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">
                     {isHindi ? 'श्रेणी (Category)' : 'Category'}
                   </label>
-                  <select
+                  <input
+                    type="text"
+                    list="pos-category-options"
                     value={itemForm.category}
                     onChange={(e) => setItemForm(f => ({ ...f, category: e.target.value }))}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-hidden cursor-pointer"
-                  >
-                    {CATEGORIES.filter(c => c !== 'All').map(cat => (
-                      <option key={cat} value={cat}>{cat}</option>
+                    placeholder="e.g. Dal, Chinese & Starters, Main Course"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-hidden"
+                  />
+                  <datalist id="pos-category-options">
+                    {formCategorySuggestions.map(cat => (
+                      <option key={cat} value={cat} />
                     ))}
-                  </select>
+                  </datalist>
                 </div>
                 <div>
                   <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">
