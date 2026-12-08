@@ -95,7 +95,8 @@ export function normalizeSpokenText(raw) {
     .replace(/महीने|महीना|महिनों|\bmonths?\b|\bmahine?\b|\bmahina\b/gi, 'months')
     .replace(/हफ्ते|हफ्ता|सप्ताह|\bweeks?\b|\bhafte\b|\bhafta\b/gi, 'weeks')
     .replace(/साल|वर्ष|\byears?\b|\bsaal\b/gi, 'years')
-    .replace(/कमाया|कमाई|अर्न|इनकम|प्रॉफिट|मुनाफा|\bearn(?:ed|ing|ings)?\b|\bkamaya\b|\bkamai\b|\bincome\b|\bprofit\b|\brevenue\b/gi, 'earn')
+    .replace(/कमाया|कमाई|अर्न|इनकम|प्रॉफिट|मुनाफा|रेवेन्यू|रेवेन्यु|\bearn(?:ed|ing|ings)?\b|\bkamaya\b|\bkamai\b|\bincome\b|\bprofit\b|\brevenue\b/gi, 'earn')
+    .replace(/परसों|परसो/gi, 'parso')
     .replace(/पुराना|पुरानी|पहले|बैकडेटेड|बैकडेट|\bpuran[aei]?\b|\bpehle\b|\bpahle\b|\bago\b|\bbackdated?\b|\bback\s*date\b/gi, 'backdated')
     .replace(/लोग|व्यक्ति|आदमी|मेहमान|\blog\b|\baadmi\b|\bvyakti\b|\bguests?\b|\bpersons?\b|\bmembers?\b/gi, 'occupants')
     .replace(/बढ़ाओ|बढ़ाना|बढ़ा|एक्सटेंड|\bextend\b/gi, 'extend')
@@ -504,7 +505,10 @@ function extractTimeRange(norm, original) {
   if (/\b(?:is\s*saal|this\s*year|yearly|1\s*years)\b/i.test(`${norm} ${lowerOrig}`) || /इस\s*साल/.test(original)) {
     return { range: 'this_year', days: 0, months: 12, explicit: true };
   }
-  if (/\b(?:kal|yesterday)\b/i.test(original) || /(?:बीते\s*कल|कल\s*का|कल\s*की)/.test(original)) {
+  if (/\b(?:parso|day\s*before\s*yesterday)\b/i.test(`${norm} ${lowerOrig}`) || /(?:परसों|परसो)/.test(original)) {
+    return { range: 'day_before_yesterday', days: 2, months: 0, explicit: true };
+  }
+  if (/\b(?:kal|yesterday)\b/i.test(original) || /(?:बीते\s*कल|कल)/.test(original)) {
     return { range: 'yesterday', days: 1, months: 0, explicit: true };
   }
   return { range: 'today', days: 1, months: 0, explicit: false };
@@ -1425,7 +1429,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   if (
     timeRange.explicit &&
     !roomNumber &&
-    (/\b(?:earn|collection|expenses|restaurant|hisab|drawer|sales?)\b/i.test(lower) || /(?:कमाया|कमाई|खर्चा|सेल|कलेक्शन|प्रॉफिट)/.test(original))
+    (/\b(?:earn|collection|expenses|restaurant|hisab|drawer|sales?|cash|upi|card|revenue|profit)\b/i.test(lower) || /(?:कमाया|कमाई|खर्चा|सेल|कलेक्शन|प्रॉफिट|रेवेन्यू|कैश|यूपीआई)/.test(original))
   ) {
     const focus = /\bexpenses\b/i.test(lower)
       ? 'expenses'

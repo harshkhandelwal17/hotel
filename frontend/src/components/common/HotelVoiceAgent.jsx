@@ -250,7 +250,7 @@ export default function HotelVoiceAgent({
   const [isListening, setIsListening] = useState(false);
   const [interimText, setInterimText] = useState('');
   const [textInput, setTextInput] = useState('');
-  const [voiceLang, setVoiceLang] = useState('hi-IN'); // 'hi-IN' | 'en-IN'
+  const [voiceLang, setVoiceLang] = useState('en-IN'); // 'en-IN' (Hinglish/English) | 'hi-IN'
   const [voiceSpeakEnabled, setVoiceSpeakEnabled] = useState(true);
   const [autoListen, setAutoListen] = useState(true); // Hands-free auto-listen after agent asks/confirms
   const [wakeWordEnabled, setWakeWordEnabled] = useState(() => {
@@ -898,7 +898,7 @@ export default function HotelVoiceAgent({
                 })),
                 voiceLang
               },
-              { timeout: 25000 }
+              { timeout: 9000 }
             );
             if (aiRes.data?.success && aiRes.data?.data?.intent) {
               const d = aiRes.data.data;

@@ -259,6 +259,21 @@ const cases = [
     check: (r) => r.intent === 'QUERY_YESTERDAY_COLLECTION' || (r.intent === 'QUERY_ANALYTICS' && r.entities?.range === 'yesterday')
   },
   {
+    name: 'Screenshot exact phrase: मुझे कल का रेवेन्यू जानना है',
+    run: () => parseHotelVoiceCommand('मुझे कल का रेवेन्यू जानना है', { rooms, activeStays }),
+    check: (r) => r.intent === 'QUERY_ANALYTICS' && r.entities?.range === 'yesterday'
+  },
+  {
+    name: 'Date filter: parso kitna cash aaya',
+    run: () => parseHotelVoiceCommand('parso kitna cash aaya', { rooms, activeStays }),
+    check: (r) => r.intent === 'QUERY_ANALYTICS' && r.entities?.range === 'day_before_yesterday'
+  },
+  {
+    name: 'Date filter: 1 month ka revenue batao',
+    run: () => parseHotelVoiceCommand('1 month ka revenue batao', { rooms, activeStays }),
+    check: (r) => r.intent === 'QUERY_ANALYTICS' && r.entities?.range === 'last_30_days'
+  },
+  {
     name: 'Cancel / Reset flow',
     run: () => parseHotelVoiceCommand('cancel kardo', { rooms, activeStays, hasPendingAction: true }),
     check: (r) => r.intent === 'CANCEL'

@@ -537,40 +537,48 @@ exports.getVoiceRangeAnalytics = async (req, res, next) => {
       endDate = new Date(startDate);
       endDate.setHours(23, 59, 59, 999);
       labelEn = 'Yesterday';
-      labelHi = 'कल';
+      labelHi = 'Kal';
+    } else if (range === 'day_before_yesterday') {
+      startDate = new Date(now);
+      startDate.setDate(startDate.getDate() - 2);
+      startDate.setHours(0, 0, 0, 0);
+      endDate = new Date(startDate);
+      endDate.setHours(23, 59, 59, 999);
+      labelEn = 'Day Before Yesterday (Parso)';
+      labelHi = 'Parso';
     } else if (range === 'week' || range === 'last_7_days') {
       startDate = new Date(now);
       startDate.setDate(startDate.getDate() - 6);
       startDate.setHours(0, 0, 0, 0);
       labelEn = 'Last 7 Days';
-      labelHi = 'पिछले 7 दिन';
+      labelHi = 'Pichle 7 Din';
     } else if (range === 'this_month') {
       startDate = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
       labelEn = 'This Month';
-      labelHi = 'इस महीने';
+      labelHi = 'Is Mahine';
     } else if (range === 'last_month') {
       startDate = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0);
       endDate = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
       labelEn = 'Last Month';
-      labelHi = 'पिछले महीने';
+      labelHi = 'Pichle Mahine';
     } else if (range === 'last_30_days') {
       startDate = new Date(now);
       startDate.setDate(startDate.getDate() - 29);
       startDate.setHours(0, 0, 0, 0);
       labelEn = 'Last 1 Month (30 Days)';
-      labelHi = 'पिछले 1 महीने';
+      labelHi = 'Pichle 1 Mahine';
     } else if (range === 'last_n_months' && customMonths > 0) {
       startDate = new Date(now);
       startDate.setMonth(startDate.getMonth() - customMonths);
       startDate.setHours(0, 0, 0, 0);
       labelEn = `Last ${customMonths} Month${customMonths > 1 ? 's' : ''}`;
-      labelHi = `पिछले ${customMonths} महीने`;
+      labelHi = `Pichle ${customMonths} Mahine`;
     } else if (range === 'last_n_days' && customDays > 0) {
       startDate = new Date(now);
       startDate.setDate(startDate.getDate() - (customDays - 1));
       startDate.setHours(0, 0, 0, 0);
       labelEn = `Last ${customDays} Days`;
-      labelHi = `पिछले ${customDays} दिन`;
+      labelHi = `Pichle ${customDays} Din`;
     } else if (range === 'this_year') {
       startDate = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0);
       labelEn = 'This Year';
