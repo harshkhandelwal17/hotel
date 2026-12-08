@@ -126,7 +126,15 @@ export default function RestaurantPos() {
   const [guestPhone, setGuestPhone] = useState('');
   const [discountAmount, setDiscountAmount] = useState('');
   const [discountType, setDiscountType] = useState('flat'); // 'flat' (₹) | 'percent' (%)
-  const [taxPercent, setTaxPercent] = useState(5); // 5% default restaurant GST in India
+  const [taxPercent, setTaxPercent] = useState(() => {
+    try {
+      const saved = localStorage.getItem('pos_default_gst');
+      if (saved !== null && saved !== '' && !Number.isNaN(Number(saved))) {
+        return Number(saved);
+      }
+    } catch (_) {}
+    return 5;
+  }); // Persisted per-hotel restaurant GST rate
   const [orderNotes, setOrderNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('Cash');
   const [cashTendered, setCashTendered] = useState('');
@@ -319,6 +327,28 @@ export default function RestaurantPos() {
     } finally {
       setLoadingOrders(false);
     }
+  };
+
+  // Restore saved GST rate whenever property switches
+  useEffect(() => {
+    if (!activeHostelId) return;
+    try {
+      const saved = localStorage.getItem(`pos_default_gst_${activeHostelId}`);
+      if (saved !== null && saved !== '' && !Number.isNaN(Number(saved))) {
+        setTaxPercent(Number(saved));
+      }
+    } catch (_) {}
+  }, [activeHostelId]);
+
+  const handleChangeTaxPercent = (val) => {
+    const num = Number.isFinite(Number(val)) ? Number(val) : 0;
+    setTaxPercent(num);
+    try {
+      localStorage.setItem('pos_default_gst', String(num));
+      if (activeHostelId) {
+        localStorage.setItem(`pos_default_gst_${activeHostelId}`, String(num));
+      }
+    } catch (_) {}
   };
 
   useEffect(() => {
@@ -2414,7 +2444,7 @@ export default function RestaurantPos() {
                     <span className="text-slate-600">{isHindi ? 'जीएसटी दर (GST Rate):' : 'GST Rate:'}</span>
                     <select
                       value={taxPercent}
-                      onChange={(e) => setTaxPercent(Number(e.target.value) || 0)}
+                      onChange={(e) => handleChangeTaxPercent(e.target.value)}
                       className="px-2 py-0.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold outline-hidden cursor-pointer"
                     >
                       <option value={5}>5% GST (2.5% CGST + 2.5% SGST)</option>
