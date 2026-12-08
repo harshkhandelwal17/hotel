@@ -205,7 +205,8 @@ exports.updateHostel = async (req, res, next) => {
           'dailyRegisterEnabled',
           'restaurantPosEnabled',
           'otaSyncEnabled',
-          'whatsappSyncEnabled'
+          'whatsappSyncEnabled',
+          'aiVoiceEnabled'
         ];
         protectedFields.forEach(field => delete updateData[field]);
       } else {

@@ -12,6 +12,7 @@ import {
   LogIn, 
   Activity, 
   Sparkles, 
+  Mic,
   MessageSquare, 
   Plus, 
   Lock, 
@@ -1486,8 +1487,8 @@ const SuperAdminDashboard = () => {
                             }`}
                             title="Enable or disable NX AI Voice Assistant for this hotel"
                           >
-                            <Sparkles size={11} className={h.aiVoiceEnabled ? 'text-emerald-600' : 'text-gray-400'} />
-                            {h.aiVoiceEnabled ? 'NX AI On' : 'NX AI Off'}
+                            <Mic size={11} className={h.aiVoiceEnabled ? 'text-emerald-600' : 'text-gray-400'} />
+                            {h.aiVoiceEnabled ? 'AI Voice On' : 'AI Voice Off'}
                           </button>
                         </div>
                       </td>

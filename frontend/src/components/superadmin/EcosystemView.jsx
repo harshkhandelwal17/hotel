@@ -3,7 +3,7 @@ import {
   Crown, Building, Users, Mail, Phone, LogIn, KeyRound, 
   Pencil, Plus, Lock, Unlock, Sparkles, MessageSquare, 
   Shirt, ShieldCheck, ArrowRight, ExternalLink, Calendar, CheckCircle2, AlertTriangle, Clock,
-  Network, Briefcase, BookOpen, UtensilsCrossed, Globe
+  Network, Briefcase, BookOpen, UtensilsCrossed, Globe, Mic
 } from 'lucide-react';
 
 const EcosystemView = ({ 
@@ -296,20 +296,7 @@ const EcosystemView = ({
                               </div>
 
                               <div className="flex items-center gap-1 shrink-0">
-                                {onToggleAiVoice && (
-                                <button
-                                  onClick={() => onToggleAiVoice(h._id)}
-                                  className={`px-2 py-1 rounded-lg font-bold flex items-center gap-1 transition-all cursor-pointer ${
-                                    h.aiVoiceEnabled ? 'bg-emerald-600 text-white shadow-xs' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
-                                  }`}
-                                  title="Enable or disable NX AI Voice Assistant for this hotel"
-                                >
-                                  <Sparkles size={11} />
-                                  <span>NX AI: {h.aiVoiceEnabled ? 'ON' : 'OFF'}</span>
-                                </button>
-                              )}
-
-                              {onOpenOtaSync && (
+                                {onOpenOtaSync && (
                                   <button
                                     onClick={() => onOpenOtaSync(h)}
                                     className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
@@ -456,7 +443,22 @@ const EcosystemView = ({
                             </div>
 
                             {/* Feature Toggles */}
-                            <div className="mt-3 flex items-center gap-1.5 pt-2 border-t border-slate-100 text-[10px] overflow-x-auto no-scrollbar">
+                            <div className="mt-3 flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 text-[10px]">
+                              {onToggleAiVoice && (
+                                <button
+                                  onClick={() => onToggleAiVoice(h._id)}
+                                  className={`px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                                    h.aiVoiceEnabled
+                                      ? 'bg-emerald-600 text-white shadow-xs ring-1 ring-emerald-700/20'
+                                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200/80'
+                                  }`}
+                                  title="Enable or disable NX AI Voice Assistant for this hotel"
+                                >
+                                  <Mic size={11} />
+                                  <span>AI Voice: {h.aiVoiceEnabled ? 'ON' : 'OFF'}</span>
+                                </button>
+                              )}
+
                               <button
                                 onClick={() => onToggleAiOcr(h._id)}
                                 className={`px-2 py-1 rounded-lg font-bold flex items-center gap-1 transition-all cursor-pointer ${
@@ -536,19 +538,6 @@ const EcosystemView = ({
                                 >
                                   <Globe size={11} />
                                   <span>OTA: {h.otaSyncEnabled ? 'ON' : 'OFF'}</span>
-                                </button>
-                              )}
-
-                              {onToggleAiVoice && (
-                                <button
-                                  onClick={() => onToggleAiVoice(h._id)}
-                                  className={`px-2 py-1 rounded-lg font-bold flex items-center gap-1 transition-all cursor-pointer ${
-                                    h.aiVoiceEnabled ? 'bg-emerald-600 text-white shadow-xs' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
-                                  }`}
-                                  title="Enable or disable NX AI Voice Assistant for this hotel"
-                                >
-                                  <Sparkles size={11} />
-                                  <span>NX AI: {h.aiVoiceEnabled ? 'ON' : 'OFF'}</span>
                                 </button>
                               )}
 
