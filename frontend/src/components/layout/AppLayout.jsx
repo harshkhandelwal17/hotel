@@ -67,7 +67,11 @@ const AppLayout = ({ children }) => {
   useEffect(() => {
     fetchHostels();
     window.addEventListener('propertyChanged', fetchHostels);
-    return () => window.removeEventListener('propertyChanged', fetchHostels);
+    window.addEventListener('focus', fetchHostels);
+    return () => {
+      window.removeEventListener('propertyChanged', fetchHostels);
+      window.removeEventListener('focus', fetchHostels);
+    };
   }, [user]);
 
   const getTimeAgo = (dateStr) => {

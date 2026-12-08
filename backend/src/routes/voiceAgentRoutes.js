@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const mongoose = require('mongoose');
 const { protect } = require('../middlewares/auth');
 const Hostel = require('../models/Hostel');
 const { userId } = require('../utils/hostelAccess');
@@ -23,13 +24,17 @@ const requireAiVoiceEnabled = async (req, res, next) => {
     if (req.user?.role === 'superadmin') return next();
     const targetId = req.query.hostel || req.body?.hostel;
     if (req.user?.role === 'receptionist') {
-      const h = await Hostel.findById(req.user.assignedHostel).select('aiVoiceEnabled').lean();
+      const assignedId = req.user.assignedHostel?._id || req.user.assignedHostel;
+      if (!assignedId || !mongoose.Types.ObjectId.isValid(assignedId)) {
+        return res.status(403).json({ success: false, message: 'NX AI Assistant is not enabled for this hotel.' });
+      }
+      const h = await Hostel.findById(assignedId).select('aiVoiceEnabled').lean();
       if (!h?.aiVoiceEnabled) {
         return res.status(403).json({ success: false, message: 'NX AI Assistant is not enabled for this hotel.' });
       }
       return next();
     }
-    if (targetId && targetId !== 'all') {
+    if (targetId && targetId !== 'all' && mongoose.Types.ObjectId.isValid(targetId)) {
       const h = await Hostel.findOne({ _id: targetId, owner: userId(req.user) }).select('aiVoiceEnabled').lean();
       if (!h?.aiVoiceEnabled) {
         return res.status(403).json({ success: false, message: 'NX AI Assistant is not enabled for this property.' });
