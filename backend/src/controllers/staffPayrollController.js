@@ -124,7 +124,7 @@ exports.getEmployees = async (req, res, next) => {
 
 exports.createEmployee = async (req, res, next) => {
   try {
-    const { hostel, name, phone, designation, baseSalary, joiningDate, notes } = req.body;
+    const { hostel, name, phone, designation, shift, idProofType, idProofNumber, emergencyContact, baseSalary, joiningDate, notes } = req.body;
     const owned = await Hostel.findOne({ _id: hostel, owner: userId(req.user) });
     if (!owned) {
       return res.status(403).json({ success: false, message: 'Not authorized for this property' });
@@ -134,6 +134,10 @@ exports.createEmployee = async (req, res, next) => {
       name,
       phone: phone || '',
       designation: designation || 'Housekeeping',
+      shift: shift || 'General',
+      idProofType: idProofType || 'Aadhaar',
+      idProofNumber: idProofNumber || '',
+      emergencyContact: emergencyContact || '',
       baseSalary: Math.max(0, Number(baseSalary) || 0),
       joiningDate: joiningDate ? new Date(joiningDate) : new Date(),
       notes: notes || '',
@@ -152,10 +156,14 @@ exports.updateEmployee = async (req, res, next) => {
     const owned = await Hostel.exists({ _id: emp.hostel, owner: userId(req.user) });
     if (!owned) return res.status(403).json({ success: false, message: 'Not authorized' });
 
-    const { name, phone, designation, baseSalary, joiningDate, isActive, notes } = req.body;
+    const { name, phone, designation, shift, idProofType, idProofNumber, emergencyContact, baseSalary, joiningDate, isActive, notes } = req.body;
     if (name !== undefined) emp.name = name;
     if (phone !== undefined) emp.phone = phone;
     if (designation !== undefined) emp.designation = designation;
+    if (shift !== undefined) emp.shift = shift;
+    if (idProofType !== undefined) emp.idProofType = idProofType;
+    if (idProofNumber !== undefined) emp.idProofNumber = idProofNumber;
+    if (emergencyContact !== undefined) emp.emergencyContact = emergencyContact;
     if (baseSalary !== undefined) emp.baseSalary = Math.max(0, Number(baseSalary) || 0);
     if (joiningDate) emp.joiningDate = new Date(joiningDate);
     if (isActive !== undefined) emp.isActive = Boolean(isActive);

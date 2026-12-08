@@ -304,6 +304,33 @@ const cases = [
     check: (r) => r.intent === 'SELECT_GUEST_MATCH' && r.entities?.index === 1
   },
   {
+    name: 'Screenshot exact: मुझे रजत की हिस्ट्री दिखाओ',
+    run: () => parseHotelVoiceCommand('मुझे रजत की हिस्ट्री दिखाओ', { rooms, activeStays }),
+    check: (r) => r.intent === 'QUERY_GUEST' && /रजत/.test(r.entities?.guestName || '') && r.entities?.openHistoryUi === true
+  },
+  {
+    name: 'Screenshot exact: फर्स्ट वाला disambiguation',
+    run: () => parseHotelVoiceCommand('फर्स्ट वाला', {
+      rooms,
+      activeStays,
+      agentMemory: {
+        lastIntent: 'QUERY_GUEST_DISAMBIGUATE',
+        guestCandidates: [{ _id: '1', fullName: 'Rajat' }, { _id: '2', fullName: 'Rajat Chaturvedi' }]
+      }
+    }),
+    check: (r) => r.intent === 'SELECT_GUEST_MATCH' && r.entities?.index === 0
+  },
+  {
+    name: 'Voice Staff: Ramesh ko aaj half day mark karo',
+    run: () => parseHotelVoiceCommand('Ramesh ko aaj half day mark karo', { rooms, activeStays }),
+    check: (r) => r.intent === 'STAFF_MARK_ATTENDANCE' && /Ramesh/i.test(r.entities?.staffName || '') && r.entities?.status === 'HD'
+  },
+  {
+    name: 'Voice Staff: Ramesh ki salary kitni bani',
+    run: () => parseHotelVoiceCommand('Ramesh ki salary kitni bani', { rooms, activeStays }),
+    check: (r) => r.intent === 'QUERY_STAFF_SALARY' && /Ramesh/i.test(r.entities?.staffName || '')
+  },
+  {
     name: 'Cancel / Reset flow',
     run: () => parseHotelVoiceCommand('cancel kardo', { rooms, activeStays, hasPendingAction: true }),
     check: (r) => r.intent === 'CANCEL'

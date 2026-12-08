@@ -682,7 +682,7 @@ function matchHumanSmallTalkAndUtility(originalRaw, norm) {
     return {
       intent: 'HUMAN_TALK',
       entities: {
-        text: '🙏 Namaste! Main NX Open-Source Assistant hoon — bataiye kya madad karoon?',
+        text: '🙏 Namaste! Main NX Assistant hoon — bataiye kya madad karoon?',
         hi: 'नमस्ते! बताइए क्या मदद करूँ?',
         en: 'Hello! How can I help you today?'
       }
@@ -975,13 +975,13 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     return list;
   };
 
-  // 0B2. Multi-match Guest Disambiguation Follow-up ("pehle wala", "2nd", "Harsh Khandelwal", "iska dikhao")
+  // 0B2. Multi-match Guest Disambiguation Follow-up ("pehle wala", "first wala", "फर्स्ट वाला", "2nd", "Harsh Khandelwal")
   if (agentMemory?.lastIntent === 'QUERY_GUEST_DISAMBIGUATE' && Array.isArray(agentMemory?.guestCandidates) && agentMemory.guestCandidates.length > 0) {
     let pickIdx = null;
-    if (/\b(?:1|first|pehle|pehla|1st|one)\b|पहला|पहले/i.test(original)) pickIdx = 0;
-    else if (/\b(?:2|second|dusra|doosra|2nd|two)\b|दूसरा/i.test(original)) pickIdx = 1;
-    else if (/\b(?:3|third|teesra|3rd|three)\b|तीसरा/i.test(original)) pickIdx = 2;
-    else if (/\b(?:4|fourth|chautha|4th|four)\b/i.test(original)) pickIdx = 3;
+    if (/\b(?:1|first|pehle|pehla|1st|one)\b/i.test(original) || /(?:फर्स्ट|पहला|पहले)/.test(original)) pickIdx = 0;
+    else if (/\b(?:2|second|dusra|doosra|2nd|two)\b/i.test(original) || /(?:सेकंड|दूसरा|दूसरे)/.test(original)) pickIdx = 1;
+    else if (/\b(?:3|third|teesra|3rd|three)\b/i.test(original) || /(?:थर्ड|तीसरा|तीसरे)/.test(original)) pickIdx = 2;
+    else if (/\b(?:4|fourth|chautha|4th|four)\b/i.test(original) || /(?:फोर्थ|चौथा)/.test(original)) pickIdx = 3;
     const candMob = (original.match(/\b([6-9]\d{9})\b/) || [])[1] || '';
     const candName = original
       .replace(/\b(?:iska|unki|uska|dikhao|dikha|open|kholo|show|history|detail|details|wala|wali|ka|ki|ke|hai|karo|do)\b/gi, ' ')
@@ -1515,6 +1515,31 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   if (/\bota\b/i.test(lower) && !/\b(?:kholo|open|jao)\b/i.test(original) && !/\b(?:kya\s*hota|what\s*is|kaise)\b/i.test(original)) {
     return { intent: 'QUERY_OTA', raw: original, norm, entities: {} };
   }
+  // 5A-Staff. Voice Staff Attendance & Salary Queries ("Ramesh ko aaj half day mark karo", "Ramesh ki salary kitni bani")
+  if (
+    (/\b(?:half\s*day|present|absent|leave|week\s*off|attendance|haajri)\b/i.test(original) || /(?:हाफ\s*डे|एब्सेंट|प्रेजेंट|छुट्टी|हाजिरी)/.test(original)) &&
+    !roomNumber && !occupants
+  ) {
+    let attStatus = 'P';
+    if (/\b(?:half\s*day|hd)\b|हाफ\s*डे/i.test(original)) attStatus = 'HD';
+    else if (/\b(?:absent|leave)\b|एब्सेंट|छुट्टी/i.test(original)) attStatus = 'L';
+    else if (/\b(?:week\s*off|wo)\b/i.test(original)) attStatus = 'WO';
+    const staffM = original.match(/^([A-Za-z\u0900-\u097F]{2,25})\s+(?:ko|ka|ki|ke|is|aaj|half|present|absent|leave)/i);
+    const sName = staffM?.[1] && !/^(?:aaj|kal|staff|sab|kisko|kaun|today)$/i.test(staffM[1]) ? staffM[1] : '';
+    if (sName) {
+      return { intent: 'STAFF_MARK_ATTENDANCE', raw: original, norm, entities: { staffName: sName, status: attStatus } };
+    }
+  }
+
+  if (
+    (/\bsalary\b|पगार|सैलरी/i.test(original)) &&
+    !roomNumber && !occupants
+  ) {
+    const staffM = original.match(/^([A-Za-z\u0900-\u097F]{2,25})\s+(?:ki|ka|ke)\s+(?:salary|पगार|सैलरी)/i);
+    const sName = staffM?.[1] && !/^(?:staff|sab|total|kitni|meri|hamari)$/i.test(staffM[1]) ? staffM[1] : '';
+    return { intent: 'QUERY_STAFF_SALARY', raw: original, norm, entities: { staffName: sName } };
+  }
+
   // 5A-Owner. Staff / Receptionist / Working Person Earnings & Cash in Hand
   if (
     (/\b(?:receptionist|staff|employee|working\s*person|operator|manager|kaam\s*karne)\b/i.test(original) ||
@@ -1567,8 +1592,8 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
 
   const detailNameM =
     original.match(/\bguest\s+(?:jo\s+)?([A-Za-z\u0900-\u097F]{2,25})(?:\s+hai)?/i) ||
-    original.match(/(?:^|\b(?:mujhe|batao|show|dekhna\s*hai|dekhni\s*hai|dikhao|open)\s+)([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})\s+(?:ki|ka|ke|uski|uska)\s+(?:detail|details|data|record|profile|info|history|डिटेल|डाटा|रिकॉर्ड|हिस्ट्री)/i) ||
-    original.match(/\bhistory\s+(?:dekhna\s*hai|dekhni\s*hai|dikhao|batao|kholo)?\s*([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})\s*(?:ki|ka|ke)?/i);
+    original.match(/(?:^|\b(?:mujhe|batao|show|dekhna\s*hai|dekhni\s*hai|dikhao|open)\s+|(?:मुझे|दिखाओ|बताओ)\s+)([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})\s+(?:ki|ka|ke|uski|uska|की|का|के|उसकी|उसका)\s+(?:detail|details|data|record|profile|info|history|डिटेल|डाटा|रिकॉर्ड|हिस्ट्री)/i) ||
+    original.match(/(?:history|हिस्ट्री)\s+(?:dekhna\s*hai|dekhni\s*hai|dikhao|batao|kholo|दिखाओ|बताओ|खोलो)?\s*([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})\s*(?:ki|ka|ke|की|का|के)?/i);
   const wantsHistoryUi = /\bhistory\b|हिस्ट्री/i.test(`${lower} ${original}`);
   if (
     agentMemory?.lastIntent !== 'CHECK_IN' &&

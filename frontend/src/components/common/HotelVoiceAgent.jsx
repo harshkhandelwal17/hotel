@@ -349,12 +349,12 @@ export default function HotelVoiceAgent({
     {
       id: 'welcome',
       role: 'agent',
-      text: 'Namaste! Main NX Open-Source AI hoon (100% self-hosted, zero 3rd-party API). Kisi bhi tarah normal baat karein ya command dein — Check-In, Check-Out, Guests/Duration, Reports, ya "Good morning"!'
+      text: 'Namaste! Main NX Assistant hoon. Kisi bhi tarah normal baat karein ya command dein — Check-In, Check-Out, Guests, Staff, Reports, ya "Good morning"!'
     }
   ]);
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
-  const [aiProviderBadge, setAiProviderBadge] = useState('Open-Source AI');
+  const [aiProviderBadge, setAiProviderBadge] = useState('NX Assistant');
 
   // Pending confirmed action card (checkout / extend / payment / checkin)
   const [pendingAction, setPendingAction] = useState(null);
@@ -903,7 +903,7 @@ export default function HotelVoiceAgent({
             if (aiRes.data?.success && aiRes.data?.data?.intent) {
               const d = aiRes.data.data;
               const prov = String(aiRes.data.provider || '');
-              setAiProviderBadge(prov.startsWith('ollama:') ? `🦙 ${prov.replace(/^ollama:/i, '')}` : 'Open-Source AI');
+              setAiProviderBadge(prov.startsWith('ollama:') ? `🦙 ${prov.replace(/^ollama:/i, '')}` : 'NX Assistant');
               if (d.intent === 'HUMAN_TALK') {
                 parsed = {
                   intent: 'HUMAN_TALK',
@@ -2198,6 +2198,64 @@ export default function HotelVoiceAgent({
           return;
         }
 
+        if (parsed.intent === 'STAFF_MARK_ATTENDANCE') {
+          const { staffName: sName, status: attSt } = parsed.entities || {};
+          const propQuery = globalProperty && globalProperty !== 'all' ? `?hostel=${globalProperty}` : '';
+          const empRes = await axios.get(`${API}/api/staff-payroll/employees${propQuery}`);
+          const emps = empRes.data?.data || [];
+          const hit = emps.find((e) => (e.name || '').toLowerCase().includes((sName || '').toLowerCase()));
+          if (!hit) {
+            pushMsg('agent', `"${sName}" naam ka koi active employee nahi mila. Admin → Staff me check karein.`);
+            speakReply(`${sName} naam ka employee nahi mila.`, `Employee ${sName} not found.`, voiceLang, voiceSpeakEnabled);
+            return;
+          }
+          const todayStr = new Date().toISOString().slice(0, 10);
+          const mRes = await axios.post(`${API}/api/staff-payroll/attendance`, { employeeId: hit._id, date: todayStr, status: attSt });
+          const net = mRes.data?.payroll?.netSalary ?? hit.baseSalary ?? 0;
+          const labelMap = { P: 'Present', HD: 'Half Day', L: 'Leave / Absent', WO: 'Week Off' };
+          const msg = `✅ ${hit.name} ko aaj (${todayStr}) ${labelMap[attSt] || attSt} mark kar diya gaya! Updated Net Salary: ₹${net.toLocaleString('en-IN')}.`;
+          pushMsg('agent', msg, { quickLink: { label: 'Staff Payroll →', to: '/admin/staff' } });
+          speakReply(
+            `${hit.name} ko aaj ${labelMap[attSt] || attSt} mark kar diya hai. Net salary ${net} rupaye hai.`,
+            `Marked ${hit.name} as ${labelMap[attSt] || attSt} today.`,
+            voiceLang,
+            voiceSpeakEnabled
+          );
+          return;
+        }
+
+        if (parsed.intent === 'QUERY_STAFF_SALARY') {
+          const { staffName: sName } = parsed.entities || {};
+          const curMonth = new Date().toISOString().slice(0, 7);
+          const propQuery = globalProperty && globalProperty !== 'all' ? `&hostel=${globalProperty}` : '';
+          const pRes = await axios.get(`${API}/api/staff-payroll/monthly?month=${curMonth}${propQuery}`);
+          const rows = pRes.data?.data || [];
+          const summary = pRes.data?.summary || {};
+          if (sName) {
+            const hit = rows.find((r) => (r.employee?.name || '').toLowerCase().includes(sName.toLowerCase()));
+            if (hit) {
+              const msg = `💰 ${hit.employee.name} (${curMonth}): Pro-Rata ₹${(hit.proRataBase ?? hit.baseSalary ?? 0).toLocaleString('en-IN')} • Net Salary ₹${(hit.netSalary || 0).toLocaleString('en-IN')} • Paid ₹${(hit.paidAmount || 0).toLocaleString('en-IN')} • Due ₹${(hit.balance || 0).toLocaleString('en-IN')} (${hit.status}).`;
+              pushMsg('agent', msg, { quickLink: { label: 'Staff Payroll →', to: '/admin/staff' } });
+              speakReply(
+                `${hit.employee.name} ki is mahine ki net salary ${hit.netSalary || 0} rupaye hai, aur balance ${hit.balance || 0} rupaye baaki hai.`,
+                `${hit.employee.name}'s net salary this month is ${hit.netSalary || 0} rupees.`,
+                voiceLang,
+                voiceSpeakEnabled
+              );
+              return;
+            }
+          }
+          const msg = `💼 Total Staff Payroll (${curMonth}): Net Payable ₹${(summary.totalNet || 0).toLocaleString('en-IN')} • Paid ₹${(summary.totalPaid || 0).toLocaleString('en-IN')} • Pending ₹${(summary.totalPending || 0).toLocaleString('en-IN')}.`;
+          pushMsg('agent', msg, { quickLink: { label: 'Staff Payroll →', to: '/admin/staff' } });
+          speakReply(
+            `Is mahine ka total staff payroll ${summary.totalNet || 0} rupaye hai, jisme ${summary.totalPending || 0} rupaye baaki hai.`,
+            `Total staff payroll this month is ${summary.totalNet || 0} rupees.`,
+            voiceLang,
+            voiceSpeakEnabled
+          );
+          return;
+        }
+
         if (parsed.intent === 'QUERY_STAFF_LIST') {
           const propQuery = globalProperty && globalProperty !== 'all' ? `?hostel=${globalProperty}` : '';
           const snapRes = await axios.get(`${API}/api/voice-agent/snapshot${propQuery}`);
@@ -2565,9 +2623,22 @@ export default function HotelVoiceAgent({
           if ((d.expenses || []).length > 0) hits.push(`Expenses: ${d.expenses.slice(0, 3).map((ex) => `${ex.title} ₹${ex.amount}`).join(', ')}`);
 
           if (hits.length > 0) {
+            if ((d.guests || []).length > 1) {
+              const topList = d.guests.slice(0, 6);
+              navigate(`/guests?search=${encodeURIComponent(clean)}`);
+              agentMemoryRef.current = {
+                ...agentMemoryRef.current,
+                lastIntent: 'QUERY_GUEST_DISAMBIGUATE',
+                guestCandidates: topList
+              };
+              const gLines = topList.map((g, idx) => `${idx + 1}) ${g.fullName} (${g.phone || 'No phone'})`).join('\n');
+              pushMsg('agent', `👥 "${clean}" naam ke ${d.guests.length} guests mile hain:\n${gLines}\nKaun sa dekhna hai? Number (1st, 2nd...) ya naam bolein!`);
+              speakReply(`${d.guests.length} guests mile hain. Kaun sa dekhna hai, number ya naam bolein?`, `Found ${d.guests.length} guests. Which one should I open?`, voiceLang, voiceSpeakEnabled, () => { maybeAutoListen(); });
+              return;
+            }
             const msg = `🔎 "${clean}" ke liye hotel me yeh live records mile:\n• ${hits.join('\n• ')}`;
             pushMsg('agent', msg);
-            speakReply(`होटल रिकॉर्ड में ${hits.length} मैच मिले हैं, स्क्रीन पर देख सकते हैं।`, `Found matching hotel records on screen.`, voiceLang, voiceSpeakEnabled);
+            speakReply(`Hotel record me ${hits.length} matches mile hain, screen par dekh sakte hain.`, `Found matching hotel records on screen.`, voiceLang, voiceSpeakEnabled);
             return;
           }
         } catch (_) {}

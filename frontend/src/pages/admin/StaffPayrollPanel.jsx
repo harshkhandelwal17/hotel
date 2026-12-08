@@ -13,7 +13,10 @@ import {
   CheckCircle2,
   X,
   Clock,
-  History
+  History,
+  Printer,
+  Share2,
+  Shield
 } from 'lucide-react';
 
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
@@ -29,7 +32,8 @@ const DESIGNATIONS = [
   'Other'
 ];
 
-const ADDON_CATEGORIES = ['Bonus', 'Overtime', 'Incentive', 'Allowance', 'Other'];
+const SHIFTS = ['General', 'Morning', 'Evening', 'Night'];
+const ID_TYPES = ['Aadhaar', 'PAN', 'Voter ID', 'Driving License', 'Passport', 'Other'];
 const DEDUCTION_CATEGORIES = ['Advance', 'Absent / Leave', 'Late', 'Damage', 'Other'];
 
 const ATT_OPTIONS = [
@@ -78,6 +82,9 @@ export default function StaffPayrollPanel({ hostels = [] }) {
   const [payModal, setPayModal] = useState(null);
   const [payForm, setPayForm] = useState({ amount: '', paymentMethod: 'Cash', notes: '' });
   const [paySaving, setPaySaving] = useState(false);
+
+  // Printable Salary Slip Modal
+  const [slipModal, setSlipModal] = useState(null);
 
   // Full Employee History & Attendance Calendar Modal
   const [historyModal, setHistoryModal] = useState(null); // { employee, month, monthlyHistory, monthAttendance }
@@ -152,6 +159,10 @@ export default function StaffPayrollPanel({ hostels = [] }) {
         name: '',
         phone: '',
         designation: 'Housekeeping',
+        shift: 'General',
+        idProofType: 'Aadhaar',
+        idProofNumber: '',
+        emergencyContact: '',
         baseSalary: '',
         joiningDate: todayDateValue(),
         notes: ''
@@ -169,6 +180,10 @@ export default function StaffPayrollPanel({ hostels = [] }) {
         name: emp.name || '',
         phone: emp.phone || '',
         designation: emp.designation || 'Housekeeping',
+        shift: emp.shift || 'General',
+        idProofType: emp.idProofType || 'Aadhaar',
+        idProofNumber: emp.idProofNumber || '',
+        emergencyContact: emp.emergencyContact || '',
         baseSalary: String(emp.baseSalary ?? 0),
         joiningDate: jd,
         notes: emp.notes || ''
@@ -467,6 +482,16 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                             <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200/60">
                               {emp.designation}
                             </span>
+                            {emp.shift && emp.shift !== 'General' && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200/60">
+                                {emp.shift} Shift
+                              </span>
+                            )}
+                            {emp.idProofNumber && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/60">
+                                <Shield size={10} /> KYC
+                              </span>
+                            )}
                             <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${statusColor}`}>
                               {row.status}
                             </span>
@@ -527,6 +552,14 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                           className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 cursor-pointer"
                         >
                           <IndianRupee size={13} /> Pay
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSlipModal(row)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-800 hover:bg-slate-200 cursor-pointer"
+                          title="Salary Slip Print / WhatsApp"
+                        >
+                          <Printer size={13} /> Slip
                         </button>
                         <button
                           type="button"
@@ -764,17 +797,65 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                     />
                   </div>
                 </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Shift</label>
+                    <select
+                      value={empModal.data.shift || 'General'}
+                      onChange={(e) => setEmpModal({ ...empModal, data: { ...empModal.data, shift: e.target.value } })}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none"
+                    >
+                      {SHIFTS.map((s) => (
+                        <option key={s} value={s}>{s}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Property</label>
+                    <select
+                      value={empModal.data.hostel}
+                      onChange={(e) => setEmpModal({ ...empModal, data: { ...empModal.data, hostel: e.target.value } })}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none"
+                    >
+                      {hostels.map((h) => (
+                        <option key={h._id} value={h._id}>{h.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">KYC ID Type</label>
+                    <select
+                      value={empModal.data.idProofType || 'Aadhaar'}
+                      onChange={(e) => setEmpModal({ ...empModal, data: { ...empModal.data, idProofType: e.target.value } })}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none"
+                    >
+                      {ID_TYPES.map((t) => (
+                        <option key={t} value={t}>{t}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">ID Number</label>
+                    <input
+                      type="text"
+                      value={empModal.data.idProofNumber || ''}
+                      onChange={(e) => setEmpModal({ ...empModal, data: { ...empModal.data, idProofNumber: e.target.value } })}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none"
+                      placeholder="12-digit Aadhaar / ID"
+                    />
+                  </div>
+                </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Property</label>
-                  <select
-                    value={empModal.data.hostel}
-                    onChange={(e) => setEmpModal({ ...empModal, data: { ...empModal.data, hostel: e.target.value } })}
+                  <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Emergency Contact</label>
+                  <input
+                    type="tel"
+                    value={empModal.data.emergencyContact || ''}
+                    onChange={(e) => setEmpModal({ ...empModal, data: { ...empModal.data, emergencyContact: e.target.value } })}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none"
-                  >
-                    {hostels.map((h) => (
-                      <option key={h._id} value={h._id}>{h.name}</option>
-                    ))}
-                  </select>
+                    placeholder="Family / emergency phone"
+                  />
                 </div>
                 <div className="pt-2 flex justify-end gap-2">
                   <button type="button" onClick={() => setEmpModal(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-700">
@@ -852,6 +933,76 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                   </button>
                 </div>
               </form>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Pay Salary Modal */}
+      {slipModal &&
+        createPortal(
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[9999] flex items-center justify-center p-4" onClick={() => setSlipModal(null)}>
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md border border-slate-200 overflow-hidden" onClick={(e) => e.stopPropagation()}>
+              <div className="px-5 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50 print:hidden">
+                <h3 className="text-sm font-black text-slate-900">Salary Slip — {slipModal.employee?.name} ({month})</h3>
+                <button type="button" onClick={() => setSlipModal(null)} className="text-slate-400 hover:text-slate-700 p-1">✕</button>
+              </div>
+              <div className="p-5 space-y-3 text-xs">
+                <div className="text-center border-b border-slate-100 pb-3">
+                  <p className="text-base font-black text-slate-900">{slipModal.employee?.hostel?.name || 'NXHotel'}</p>
+                  <p className="text-slate-500 font-semibold">Monthly Salary Slip • {month}</p>
+                </div>
+                <div className="grid grid-cols-2 gap-2 bg-slate-50 p-3 rounded-xl">
+                  <div><span className="text-slate-500">Employee:</span> <strong className="text-slate-900">{slipModal.employee?.name}</strong></div>
+                  <div><span className="text-slate-500">Role:</span> <strong>{slipModal.employee?.designation}</strong></div>
+                  <div><span className="text-slate-500">Shift:</span> <strong>{slipModal.employee?.shift || 'General'}</strong></div>
+                  <div><span className="text-slate-500">Cycle:</span> <strong>{slipModal.eligibleDays ?? slipModal.daysInMonth}/{slipModal.daysInMonth || 30} days</strong></div>
+                </div>
+                <div className="space-y-1.5 border-t border-b border-slate-100 py-3">
+                  <div className="flex justify-between"><span>Pro-Rata Base Salary</span><strong>₹{(slipModal.proRataBase ?? slipModal.baseSalary ?? 0).toLocaleString('en-IN')}</strong></div>
+                  <div className="flex justify-between text-emerald-700"><span>+ Add-ons / Bonus</span><strong>+₹{(slipModal.addonTotal || 0).toLocaleString('en-IN')}</strong></div>
+                  <div className="flex justify-between text-rose-700"><span>- Attendance Deduction</span><strong>-₹{(slipModal.attendanceDeduction || 0).toLocaleString('en-IN')}</strong></div>
+                  <div className="flex justify-between text-rose-700"><span>- Manual Deductions / Advance</span><strong>-₹{(slipModal.deductionTotal || 0).toLocaleString('en-IN')}</strong></div>
+                </div>
+                <div className="flex justify-between text-sm font-black text-slate-900">
+                  <span>Net Payable</span><span>₹{(slipModal.netSalary || 0).toLocaleString('en-IN')}</span>
+                </div>
+                <div className="flex justify-between text-emerald-700 font-bold">
+                  <span>Paid</span><span>₹{(slipModal.paidAmount || 0).toLocaleString('en-IN')}</span>
+                </div>
+                <div className="flex justify-between text-amber-800 font-bold">
+                  <span>Balance Due</span><span>₹{(slipModal.balance || 0).toLocaleString('en-IN')}</span>
+                </div>
+              </div>
+              <div className="px-5 py-3 bg-slate-50 border-t border-slate-100 flex justify-end gap-2 print:hidden">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const emp = slipModal.employee || {};
+                    const phone = String(emp.phone || '').replace(/\D/g, '').slice(-10);
+                    const txt = encodeURIComponent(
+                      `*${emp.hostel?.name || 'NXHotel'} Salary Slip (${month})*\n` +
+                      `Name: ${emp.name} (${emp.designation})\n` +
+                      `Cycle: ${slipModal.eligibleDays ?? slipModal.daysInMonth}/${slipModal.daysInMonth || 30} days\n` +
+                      `Pro-Rata Base: ₹${slipModal.proRataBase ?? slipModal.baseSalary ?? 0}\n` +
+                      `Add-ons: +₹${slipModal.addonTotal || 0}\n` +
+                      `Deductions: -₹${(slipModal.attendanceDeduction || 0) + (slipModal.deductionTotal || 0)}\n` +
+                      `*Net Salary: ₹${slipModal.netSalary || 0}*\nPaid: ₹${slipModal.paidAmount || 0} | Due: ₹${slipModal.balance || 0}`
+                    );
+                    window.open(phone ? `https://wa.me/91${phone}?text=${txt}` : `https://wa.me/?text=${txt}`, '_blank');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer"
+                >
+                  <Share2 size={13} /> WhatsApp
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                >
+                  <Printer size={13} /> Print Slip
+                </button>
+              </div>
             </div>
           </div>,
           document.body

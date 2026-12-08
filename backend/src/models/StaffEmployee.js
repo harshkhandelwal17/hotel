@@ -27,6 +27,26 @@ const staffEmployeeSchema = new mongoose.Schema({
     enum: ['Receptionist', 'Manager', 'Housekeeping', 'Chef / Kitchen', 'Waiter', 'Watchman / Security', 'Maintenance', 'Other'],
     default: 'Housekeeping'
   },
+  shift: {
+    type: String,
+    enum: ['Morning', 'Evening', 'Night', 'General'],
+    default: 'General'
+  },
+  idProofType: {
+    type: String,
+    enum: ['Aadhaar', 'PAN', 'Voter ID', 'Driving License', 'Passport', 'Other'],
+    default: 'Aadhaar'
+  },
+  idProofNumber: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  emergencyContact: {
+    type: String,
+    trim: true,
+    default: ''
+  },
   baseSalary: {
     type: Number,
     default: 0,
