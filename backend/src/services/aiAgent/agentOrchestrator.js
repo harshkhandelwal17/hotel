@@ -833,16 +833,42 @@ async function runHotelAgent({ transcript, user, hostelScope = 'all' }) {
       updateSession(uid, user?.role, hostelScope, {
         turn: { role: 'user', text: String(transcript || '').slice(0, 160), intent: 'LLM_REPLY' }
       });
+      updateSession(uid, user?.role, hostelScope, {
+        turn: { role: 'assistant', text: llmPlan.replyText.slice(0, 220), intent: 'LLM_REPLY' }
+      });
       return {
         handled: true,
         intent: 'LLM_REPLY',
         replyText: llmPlan.replyText,
         replySpoken: llmPlan.replySpoken,
+        providerBadge: llmPlan.badge || 'NX AI',
         card: null,
         frontendAction: null,
         trace: {
           requestId,
           intent: 'LLM_REPLY',
+          provider: llmPlan.provider,
+          selectedTools: [],
+          durationMs: Date.now() - startedAt,
+          estimatedCostUsd: 0
+        }
+      };
+    }
+
+    if (llmPlan?.mode === 'action' && llmPlan.intent) {
+      updateSession(uid, user?.role, hostelScope, {
+        turn: { role: 'user', text: String(transcript || '').slice(0, 160), intent: llmPlan.intent }
+      });
+      return {
+        handled: false,
+        actionIntent: {
+          intent: llmPlan.intent,
+          entities: llmPlan.entities || {},
+          badge: llmPlan.badge || 'NX AI'
+        },
+        trace: {
+          requestId,
+          intent: llmPlan.intent,
           provider: llmPlan.provider,
           selectedTools: [],
           durationMs: Date.now() - startedAt,
@@ -863,22 +889,27 @@ async function runHotelAgent({ transcript, user, hostelScope = 'all' }) {
           intent: 'LLM_TOOL_DENIED',
           replyText: `🔒 ${denied.error}`,
           replySpoken: denied.error,
+          providerBadge: llmPlan.badge || 'NX AI',
           card: null,
           frontendAction: null,
           trace: { requestId, intent: 'LLM_TOOL_DENIED', provider: llmPlan.provider, selectedTools: llmPlan.tools.map((t) => t.name), durationMs: Date.now() - startedAt, errorCategory: denied.errorCategory }
         };
       }
-      const summary = await summarizeToolResultsWithFreeLlm({ transcript, toolResults: llmToolResults });
+      const summary = await summarizeToolResultsWithFreeLlm({ transcript, toolResults: llmToolResults, session });
       if (summary?.replyText) {
         updateSession(uid, user?.role, hostelScope, {
           ...(uiAction?.path ? { lastRoute: uiAction.path } : {}),
           turn: { role: 'user', text: String(transcript || '').slice(0, 160), intent: 'LLM_TOOL_EXECUTED' }
+        });
+        updateSession(uid, user?.role, hostelScope, {
+          turn: { role: 'assistant', text: summary.replyText.slice(0, 220), intent: 'LLM_TOOL_EXECUTED' }
         });
         return {
           handled: true,
           intent: 'LLM_TOOL_EXECUTED',
           replyText: summary.replyText,
           replySpoken: summary.replySpoken,
+          providerBadge: summary.badge || llmPlan.badge || 'NX AI',
           card: null,
           frontendAction: uiAction,
           trace: {
@@ -907,12 +938,15 @@ async function runHotelAgent({ transcript, user, hostelScope = 'all' }) {
 
   const response = buildGroundedResponse(plan, toolResults, session);
 
-  // Update bounded session memory
+  // Update bounded session memory (store both user & assistant turns for natural LLM multi-turn context!)
   if (response.handled) {
     updateSession(uid, user?.role, hostelScope, {
       ...(response.sessionPatch || {}),
       ...(response.frontendAction?.path ? { lastRoute: response.frontendAction.path } : {}),
       turn: { role: 'user', text: String(transcript || '').slice(0, 160), intent: plan.intent }
+    });
+    updateSession(uid, user?.role, hostelScope, {
+      turn: { role: 'assistant', text: String(response.replyText || '').slice(0, 220), intent: plan.intent }
     });
   }
 

@@ -891,6 +891,7 @@ function HotelVoiceAgent({
           pendingActionRef.current ||
           ['CHECK_IN', 'CHECK_OUT', 'EXTEND_STAY', 'COLLECT_PAYMENT', 'QUERY_GUEST_DISAMBIGUATE'].includes(agentMemoryRef.current?.lastIntent)
         );
+        let llmActionOverride = null;
         if (!inActiveLocalWriteFlow) {
           try {
             const agRes = await axios.post(
@@ -899,9 +900,10 @@ function HotelVoiceAgent({
                 transcript: clean,
                 hostel: globalProperty && globalProperty !== 'all' ? globalProperty : 'all'
               },
-              { timeout: 6000 }
+              { timeout: 11000 }
             );
             const ag = agRes.data?.data;
+            if (ag?.providerBadge) setAiProviderBadge(ag.providerBadge);
             if (ag?.handled) {
               pushMsg('agent', ag.replyText, { card: ag.card || null });
               if (ag.frontendAction) {
@@ -920,15 +922,16 @@ function HotelVoiceAgent({
               speakAndListen(ag.replySpoken || ag.replyText, ag.replySpoken || ag.replyText, true);
               return;
             }
+            if (ag?.actionIntent?.intent) {
+              llmActionOverride = ag.actionIntent;
+              if (ag.actionIntent.badge) setAiProviderBadge(ag.actionIntent.badge);
+            }
           } catch (_) {
             // Gracefully fall through to deterministic local NLU if server agent is unavailable
           }
         }
 
-        // 0A1. SMART HYBRID SEMANTIC ENGINE (Fast <1ms local + Ollama AI for any unseen permutation):
-        // Step 1: In-house NLP + self-learning brain handles clear hotel workflows & queries in <1ms.
-        // Step 2: If UNKNOWN, low-confidence, or a complex 1-line Hindi/Hinglish sentence where key slots were missed,
-        //         escalate to self-hosted Ollama (qwen2.5) and merge deterministic entities!
+        // 0A1. SMART HYBRID SEMANTIC ENGINE (Fast <1ms local + Gemini/Groq LLM action extraction):
         let parsed = parseHotelVoiceCommand(clean, {
           rooms,
           activeStays,
@@ -936,6 +939,13 @@ function HotelVoiceAgent({
           learnedBrain: overrideBrain || voiceBrain,
           agentMemory: agentMemoryRef.current
         });
+        if (llmActionOverride && (!parsed || parsed.intent === 'UNKNOWN')) {
+          parsed = {
+            intent: llmActionOverride.intent,
+            raw: clean,
+            entities: llmActionOverride.entities || {}
+          };
+        }
 
         const wordCount = clean.split(/\s+/).filter(Boolean).length;
         const pEnt = parsed?.entities || {};
