@@ -14,6 +14,7 @@ const crypto = require('crypto');
 const { executeTool, formatInr } = require('./toolRegistry');
 const { resolveNaturalDateRange } = require('./dateResolver');
 const { getSession, updateSession } = require('./sessionMemory');
+const { planWithFreeLlm, summarizeToolResultsWithFreeLlm } = require('./freeLlmPlanner');
 
 const PROMPT_INJECTION_RX =
   /\b(?:ignore\s+(?:all\s+)?previous\s+instructions|system\s*prompt|reveal\s+(?:api\s*key|secret|password|env)|drop\s+table|\$where|\$ne|\$gt|db\.collection|dump\s+all\s+hotels|other\s+hotel(?:'s)?\s+data|bypass\s+(?:auth|permission|role)|act\s+as\s+superadmin|override\s+role)\b/i;
@@ -826,6 +827,73 @@ async function runHotelAgent({ transcript, user, hostelScope = 'all' }) {
 
   const plan = planAgentExecution(transcript, session, user);
   if (plan.intent === 'FALLBACK_LOCAL') {
+    // Optional Free AI API Layer (Groq / Gemini / OpenRouter / Self-Hosted) for unseen natural queries
+    const llmPlan = await planWithFreeLlm({ transcript, role: user?.role || 'receptionist', session });
+    if (llmPlan?.mode === 'reply') {
+      updateSession(uid, user?.role, hostelScope, {
+        turn: { role: 'user', text: String(transcript || '').slice(0, 160), intent: 'LLM_REPLY' }
+      });
+      return {
+        handled: true,
+        intent: 'LLM_REPLY',
+        replyText: llmPlan.replyText,
+        replySpoken: llmPlan.replySpoken,
+        card: null,
+        frontendAction: null,
+        trace: {
+          requestId,
+          intent: 'LLM_REPLY',
+          provider: llmPlan.provider,
+          selectedTools: [],
+          durationMs: Date.now() - startedAt,
+          estimatedCostUsd: 0
+        }
+      };
+    }
+
+    if (llmPlan?.mode === 'tool_calls' && llmPlan.tools.length > 0) {
+      const llmToolResults = await Promise.all(
+        llmPlan.tools.map((t) => executeTool(t.name, t.args, user, hostelScope))
+      );
+      const uiAction = llmToolResults.find((r) => r.data?.frontendAction)?.data?.frontendAction || null;
+      const denied = llmToolResults.find((r) => !r.ok && (r.errorCategory === 'PERMISSION_DENIED' || r.errorCategory === 'FEATURE_DISABLED'));
+      if (denied) {
+        return {
+          handled: true,
+          intent: 'LLM_TOOL_DENIED',
+          replyText: `🔒 ${denied.error}`,
+          replySpoken: denied.error,
+          card: null,
+          frontendAction: null,
+          trace: { requestId, intent: 'LLM_TOOL_DENIED', provider: llmPlan.provider, selectedTools: llmPlan.tools.map((t) => t.name), durationMs: Date.now() - startedAt, errorCategory: denied.errorCategory }
+        };
+      }
+      const summary = await summarizeToolResultsWithFreeLlm({ transcript, toolResults: llmToolResults });
+      if (summary?.replyText) {
+        updateSession(uid, user?.role, hostelScope, {
+          ...(uiAction?.path ? { lastRoute: uiAction.path } : {}),
+          turn: { role: 'user', text: String(transcript || '').slice(0, 160), intent: 'LLM_TOOL_EXECUTED' }
+        });
+        return {
+          handled: true,
+          intent: 'LLM_TOOL_EXECUTED',
+          replyText: summary.replyText,
+          replySpoken: summary.replySpoken,
+          card: null,
+          frontendAction: uiAction,
+          trace: {
+            requestId,
+            intent: 'LLM_TOOL_EXECUTED',
+            provider: llmPlan.provider,
+            selectedTools: llmPlan.tools.map((t) => t.name),
+            toolTimings: llmToolResults.map((r) => ({ tool: r.toolName, ok: r.ok, ms: r.durationMs })),
+            durationMs: Date.now() - startedAt,
+            estimatedCostUsd: 0
+          }
+        };
+      }
+    }
+
     return {
       handled: false,
       trace: { requestId, intent: 'FALLBACK_LOCAL', selectedTools: [], durationMs: Date.now() - startedAt }
