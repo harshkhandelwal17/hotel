@@ -222,12 +222,22 @@ function speakReply(hiText, enText, lang = 'hi-IN', enabled = true, onDone = nul
     const finish = () => {
       if (fired) return;
       fired = true;
+      try {
+        if (window.speechSynthesis?.speaking) window.speechSynthesis.cancel();
+      } catch (_) {}
       runDone();
     };
     utter.onend = finish;
     utter.onerror = finish;
-    window.speechSynthesis.speak(utter);
-    setTimeout(finish, Math.min(9500, Math.max(1800, clean.length * 85)));
+    // Small 40ms gap after cancel() avoids Chrome macOS speechSynthesis stall bug where onend never fires
+    setTimeout(() => {
+      try {
+        window.speechSynthesis.speak(utter);
+      } catch (_) {
+        finish();
+      }
+    }, 40);
+    setTimeout(finish, Math.min(9000, Math.max(1600, clean.length * 80)));
   } catch (_) {
     _globalSpeakingRef.current = false;
     setTimeout(runDone, 200);
@@ -299,8 +309,7 @@ function HotelVoiceAgent({
       isOpenRef.current &&
       autoListenRef.current &&
       !manualMicPausedRef.current &&
-      !_globalSpeakingRef.current &&
-      !(typeof window !== 'undefined' && window.speechSynthesis?.speaking)
+      !_globalSpeakingRef.current
     ) {
       if (openMicRestartTimerRef.current) clearTimeout(openMicRestartTimerRef.current);
       openMicRestartTimerRef.current = setTimeout(() => {
@@ -309,11 +318,12 @@ function HotelVoiceAgent({
           autoListenRef.current &&
           !manualMicPausedRef.current &&
           !_globalSpeakingRef.current &&
+          !micSessionActiveRef.current &&
           !isListeningRef.current
         ) {
-          startListeningRef.current?.();
+          startListeningRef.current?.(false);
         }
-      }, 260);
+      }, 280);
     }
   }, []);
 
@@ -2745,6 +2755,19 @@ function HotelVoiceAgent({
         pushMsg('agent', `⚠️ Error: ${err.message}`);
       } finally {
         setProcessing(false);
+        // Safety net: if Auto ON is active and no TTS is playing, guarantee mic re-opens after command completes
+        setTimeout(() => {
+          if (
+            isOpenRef.current &&
+            autoListenRef.current &&
+            !manualMicPausedRef.current &&
+            !_globalSpeakingRef.current &&
+            !micSessionActiveRef.current &&
+            !isListeningRef.current
+          ) {
+            maybeAutoListen();
+          }
+        }, 550);
       }
     },
     [clearActiveFlow, executePendingAction, globalProperty, loadLiveContext, location.pathname, navigate, pushMsg, reinforceBrain, voiceBrain, voiceLang, voiceSpeakEnabled]
@@ -2960,8 +2983,7 @@ function HotelVoiceAgent({
           }, 350);
           return;
         }
-        manualMicPausedRef.current = true;
-        setMicError('Mic browser ne stop kar diya — dusre open tabs close/refresh karein ya mic permission check karein (niche type bhi kar sakte hain).');
+        setMicError('Mic temporary pause hua — dubara bolne ke liye green Mic button dabayein.');
       } else if (event.error === 'no-speech') {
         silentRetryCountRef.current += 1;
         // Keep hands-free mic alive silently if Auto ON is enabled (up to 6 quiet cycles ~ 60s)
