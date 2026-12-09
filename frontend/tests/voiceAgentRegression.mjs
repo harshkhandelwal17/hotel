@@ -358,6 +358,36 @@ const cases = [
     check: (r) => r.intent === 'CHECK_IN' && r.entities?.roomNumber === '12' && r.entities?.occupants === 1 && r.entities?.totalAmount === 100
   },
   {
+    name: 'Nested Voice: restaurant menu me naya dish add karo',
+    run: () => parseHotelVoiceCommand('restaurant menu me naya dish add karo', { rooms, activeStays }),
+    check: (r) => r.intent === 'NAVIGATE' && r.entities?.path === '/pos?tab=menu&action=add'
+  },
+  {
+    name: 'Nested Voice: menu upload karna hai',
+    run: () => parseHotelVoiceCommand('menu upload karna hai', { rooms, activeStays }),
+    check: (r) => r.intent === 'NAVIGATE' && r.entities?.path === '/pos?tab=menu'
+  },
+  {
+    name: 'Nested Voice: running kot tables dikhao',
+    run: () => parseHotelVoiceCommand('running kot tables dikhao', { rooms, activeStays }),
+    check: (r) => r.intent === 'NAVIGATE' && r.entities?.path === '/pos?tab=tables'
+  },
+  {
+    name: 'Nested Voice: foreign guests dikhao',
+    run: () => parseHotelVoiceCommand('foreign guests dikhao', { rooms, activeStays }),
+    check: (r) => r.intent === 'NAVIGATE' && r.entities?.path === '/guests'
+  },
+  {
+    name: 'Nested Voice: whatsapp connect karna hai',
+    run: () => parseHotelVoiceCommand('whatsapp connect karna hai', { rooms, activeStays }),
+    check: (r) => r.intent === 'NAVIGATE' && r.entities?.path === '/admin/hostels'
+  },
+  {
+    name: 'Nested Voice: payroll attendance sheet dikhao',
+    run: () => parseHotelVoiceCommand('payroll attendance sheet dikhao', { rooms, activeStays }),
+    check: (r) => r.intent === 'NAVIGATE' && r.entities?.path === '/admin/staff'
+  },
+  {
     name: 'Cancel / Reset flow',
     run: () => parseHotelVoiceCommand('cancel kardo', { rooms, activeStays, hasPendingAction: true }),
     check: (r) => r.intent === 'CANCEL'

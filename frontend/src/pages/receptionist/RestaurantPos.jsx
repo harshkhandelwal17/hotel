@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { 
   UtensilsCrossed, Plus, PlusCircle, Search, ShoppingBag, Trash2, Printer, 
@@ -101,8 +102,12 @@ export default function RestaurantPos() {
   const { user } = useAuth();
   const { isHindi } = useLanguage();
   const toast = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [activeTab, setActiveTab] = useState('pos'); // 'pos' | 'tables' | 'history' | 'menu'
+  const [activeTab, setActiveTab] = useState(() => {
+    const t = searchParams.get('tab');
+    return ['pos', 'tables', 'history', 'menu'].includes(t) ? t : 'pos';
+  }); // 'pos' | 'tables' | 'history' | 'menu'
   const [hostels, setHostels] = useState([]);
   const [selectedHostel, setSelectedHostel] = useState('');
   
@@ -331,6 +336,24 @@ export default function RestaurantPos() {
       setLoadingOrders(false);
     }
   };
+
+  // Sync deep-link query params from NX Voice Assistant (e.g. /pos?tab=menu&action=add, /pos?tab=tables)
+  useEffect(() => {
+    const t = searchParams.get('tab');
+    const act = searchParams.get('action');
+    if (t && ['pos', 'tables', 'history', 'menu'].includes(t)) {
+      setActiveTab(t);
+    }
+    if (act === 'add') {
+      setActiveTab('menu');
+      setEditingItem(null);
+      setItemForm({ itemCode: '', name: '', category: 'Main Course', price: '', isVeg: true, isAvailable: true, description: '' });
+      setShowItemModal(true);
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete('action');
+      setSearchParams(nextParams, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
 
   // Restore saved GST rate from Hostel DB (cross-device) or localStorage whenever property switches
   useEffect(() => {
