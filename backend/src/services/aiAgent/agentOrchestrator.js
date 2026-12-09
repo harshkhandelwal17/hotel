@@ -36,6 +36,63 @@ function extractRoomNumber(text) {
   return m ? m[1].replace(/\s+/g, '').toUpperCase() : '';
 }
 
+function extractGuestQuery(text) {
+  const raw = String(text || '').trim();
+  const wantsContact = /\b(?:number|no\.?|num|mobile|phone|contact|call|mob)\b|नंबर|मोबाइल|फ़ोन|फोन/i.test(raw);
+  const STOP = new Set([
+    'aaj', 'kal', 'parso', 'is', 'iss', 'pichle', 'last', 'today', 'yesterday', 'tomorrow',
+    'kitne', 'kitna', 'kaun', 'kon', 'room', 'hotel', 'property', 'foreign', 'all', 'aane',
+    'aaye', 'aye', 'checking', 'check', 'count', 'list', 'detail', 'details', 'history',
+    'hai', 'hain', 'tha', 'the', 'unka', 'unki', 'unke', 'uska', 'uski', 'uske', 'jo',
+    'ka', 'ki', 'ke', 'ko', 'se', 'me', 'mein', 'number', 'no', 'mobile', 'phone', 'contact',
+    'do', 'dena', 'batao', 'bataiye', 'dikhao', 'dikhana', 'please', 'bhai', 'sir', 'guest', 'customer',
+    'naam', 'name', 'wala', 'wali', 'wale', 'mere', 'mera', 'hamare', 'apne', 'pending', 'payment', 'dues'
+  ]);
+  const cleanCandidate = (str) =>
+    String(str || '')
+      .replace(/[.,?!।]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 2 && !STOP.has(w.toLowerCase()))
+      .slice(0, 3)
+      .join(' ')
+      .trim();
+
+  // Pattern A: "Rajat jo guest hai unka number do" / "Rajat jo customer hai..."
+  const mA = raw.match(/(?:^|\b)(?:bhai\s+|mujhe\s+|mera\s+)?([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})\s+jo\s+(?:guest|customer|ruka|aaya|aaye)\b/i);
+  if (mA) {
+    const q = cleanCandidate(mA[1]);
+    if (q) return { query: q, wantsContact };
+  }
+
+  // Pattern B: "Rajat ka number do" / "Rajat ki history" / "Rahul Sharma pehle kitni baar..."
+  const mB = raw.match(/(?:^|\b(?:guest|customer)\s+)([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})\s+(?:pehle|pahle|kitni\s*baar|ki\s*(?:history|detail|details|profile|stay|info)|ka\s*(?:record|history|profile|number|no\.?|mobile|phone|contact|detail|details)|unka\s*(?:number|no\.?|mobile|phone))/i);
+  if (mB) {
+    const q = cleanCandidate(mB[1]);
+    if (q) return { query: q, wantsContact };
+  }
+
+  // Pattern C: "guest Rajat" (only when word right after guest is NOT a stop word like "hai/ka/ki")
+  const mC = raw.match(/\b(?:guest|customer)\s+([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})/i);
+  if (mC) {
+    const firstWord = mC[1].trim().split(/\s+/)[0].toLowerCase();
+    if (!STOP.has(firstWord)) {
+      const q = cleanCandidate(mC[1]);
+      if (q) return { query: q, wantsContact };
+    }
+  }
+
+  // Pattern D: "... number do/batao <Name>" or "<Name> mobile number"
+  if (wantsContact) {
+    const mD = raw.match(/(?:^|\b)([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,1})\s+(?:ka|ki|ke|unka|unki)?\s*(?:mobile|phone|contact)?\s*(?:number|no\.?|num)\b/i);
+    if (mD) {
+      const q = cleanCandidate(mD[1]);
+      if (q) return { query: q, wantsContact: true };
+    }
+  }
+
+  return null;
+}
+
 function formatDateReadable(d) {
   if (!d) return '—';
   try {
@@ -64,6 +121,20 @@ function planAgentExecution(rawText, session, user) {
     return {
       intent: 'SECURITY_BLOCKED',
       blockedReason: 'Prompt injection or unauthorized cross-tenant / credential request blocked.'
+    };
+  }
+
+  // 0B. CLOSE MODAL / EXIT TAB / GO BACK ("band karo", "close karo", "bahar jao", "back jao", "wapas jao")
+  if (
+    /^(?:ise\s+|is\s+|ye\s+|yeh\s+|tab\s+|modal\s+|popup\s+|page\s+|window\s+|form\s+|is\s*tab\s*ko\s*|is\s*page\s*ko\s*)?(?:band\s*karo|band\s*kar\s*do|close\s*karo|close\s*kar\s*do|close|hatao|hata\s*do|बंद\s*करो|क्लोज\s*करो)$/i.test(text) ||
+    /\b(?:bahar\s*(?:jao|niklo|aao|chalo)|back\s*(?:jao|karo|chalo)|wapas\s*(?:jao|aao|chalo)|piche\s*(?:jao|chalo)|go\s*back|exit\s*(?:karo|tab|page|modal)|close\s*(?:this|tab|modal|popup|dialog)|tab\s*band\s*karo|modal\s*band\s*karo)\b|बाहर\s*जाओ|वापस\s*जाओ|पीछे\s*जाओ/i.test(text)
+  ) {
+    const isBack = /\b(?:bahar|back|wapas|piche|exit|home|dashboard)\b|बाहर|वापस|पीछे/i.test(text);
+    const mode = isBack ? 'back' : 'close';
+    return {
+      intent: 'UI_CLOSE_OR_BACK',
+      tools: [{ name: 'close_or_back', args: { mode } }],
+      meta: { mode }
     };
   }
 
@@ -128,6 +199,13 @@ function planAgentExecution(rawText, session, user) {
         tools: targetRoom
           ? [{ name: 'get_room_details', args: { roomNumber: targetRoom } }]
           : [{ name: 'search_guests', args: { query: session.lastGuest.fullName } }]
+      };
+    }
+    if (/\b(?:number|no\.?|mobile|phone|contact)\b|नंबर|मोबाइल|फोन/i.test(text) && session.lastGuest?.fullName) {
+      return {
+        intent: 'SEARCH_GUEST',
+        tools: [{ name: 'search_guests', args: { query: session.lastGuest.fullName } }],
+        meta: { wantsContact: true }
       };
     }
     if (/\b(?:baki|baaki|pending|due|dues|balance|kitna\s*dena|payment)\b|बाकी|बकाया|पेमेंट/i.test(text)) {
@@ -273,17 +351,13 @@ function planAgentExecution(rawText, session, user) {
     };
   }
 
-  // 15. GUEST SEARCH & VISIT COUNT ("Rahul Sharma pehle kitni baar hamare hotel mein aaye hain?")
-  const guestVisitM =
-    text.match(/^([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})\s+(?:pehle|pahle|kitni\s*baar|ki\s*(?:history|detail|details|profile|stay)|ka\s*(?:record|history|profile))/i) ||
-    text.match(/\b(?:guest|customer)\s+([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})\b/i);
-  if (
-    guestVisitM &&
-    !/^(?:aaj|kal|parso|is|iss|pichle|last|today|yesterday|kitne|kaun|kon|room|hotel|property|foreign|all|aane|aaye|aye|checking|check|count|list|detail|history)/i.test(guestVisitM[1].trim())
-  ) {
+  // 15. GUEST SEARCH, CONTACT NUMBER & VISIT COUNT ("Rajat jo guest hai unka no do", "Rahul Sharma pehle kitni baar aaye hain?")
+  const guestLookup = extractGuestQuery(text);
+  if (guestLookup && !explicitRoom) {
     return {
       intent: 'SEARCH_GUEST',
-      tools: [{ name: 'search_guests', args: { query: guestVisitM[1].trim() } }]
+      tools: [{ name: 'search_guests', args: { query: guestLookup.query } }],
+      meta: { wantsContact: guestLookup.wantsContact }
     };
   }
 
@@ -608,20 +682,56 @@ function buildGroundedResponse(plan, toolResults, session) {
     };
   }
 
-  // GUEST SEARCH & VISIT COUNT
-  if (plan.intent === 'SEARCH_GUEST' && primary) {
-    if (primary.count === 0) {
-      return { handled: true, replyText: `"${primary.query}" naam ka koi guest record nahi mila.`, replySpoken: `${primary.query} ka koi record nahi mila.`, card: null, frontendAction: null };
-    }
-    const g = primary.guests[0];
+  // UI CLOSE / EXIT / GO BACK
+  if (plan.intent === 'UI_CLOSE_OR_BACK') {
+    const isBack = plan.meta?.mode === 'back';
     return {
       handled: true,
-      replyText: `👤 **${g.fullName}** (${g.mobileNumber || '—'}) hamare hotel me ab tak **${g.visitCount} baar** aa chuke hain • Total Paid: ${formatInr(g.totalSpent)} • Pending: ${formatInr(g.pendingDue)}.`,
-      replySpoken: `${g.fullName} hamare hotel me ${g.visitCount} baar aa chuke hain.`,
+      replyText: isBack ? '↩️ Theek hai, bahar aa gaye — pichle page / Dashboard par wapas le aaya.' : '✅ Theek hai, band kar diya.',
+      replySpoken: isBack ? 'Theek hai, wapas bahar aa gaye.' : 'Theek hai, band kar diya.',
+      card: null,
+      frontendAction: uiAction
+    };
+  }
+
+  // GUEST SEARCH, CONTACT NUMBER & VISIT COUNT
+  if (plan.intent === 'SEARCH_GUEST' && primary) {
+    if (primary.count === 0) {
+      return {
+        handled: true,
+        replyText: `"${primary.query}" naam ka koi guest record nahi mila. Kya aap unka pura naam ya room number bata sakte hain?`,
+        replySpoken: `${primary.query} naam ka koi guest record nahi mila.`,
+        card: null,
+        frontendAction: null
+      };
+    }
+    const g = primary.guests[0];
+    const spokenPhone = g.mobileNumber ? g.mobileNumber.replace(/\D/g, '').split('').join(' ') : 'record me nahi';
+    if (plan.meta?.wantsContact) {
+      const roomBit = g.activeStay?.roomNumber ? ` (Abhi Room ${g.activeStay.roomNumber} me ruke hain)` : ` (${g.visitCount} visits)`;
+      return {
+        handled: true,
+        replyText: `📞 **${g.fullName}** ka mobile number **${g.mobileNumber || 'Record me nahi hai'}** hai${roomBit}.${primary.count > 1 ? ` (${primary.count} matching guests niche card me hain.)` : ''}`,
+        replySpoken: `${g.fullName} ka mobile number ${spokenPhone} hai.`,
+        card: {
+          title: `Guest Contact (${primary.count})`,
+          rows: primary.guests.slice(0, 5).map((x) => ({
+            label: `${x.fullName}${x.activeStay?.roomNumber ? ` • Rm ${x.activeStay.roomNumber}` : ` (${x.visitCount} visits)`}`,
+            value: x.mobileNumber || 'No Number'
+          }))
+        },
+        frontendAction: null,
+        sessionPatch: { lastGuest: { guestId: g.guestId, fullName: g.fullName, mobile: g.mobileNumber } }
+      };
+    }
+    return {
+      handled: true,
+      replyText: `👤 **${g.fullName}** (📞 ${g.mobileNumber || '—'}) hamare hotel me ab tak **${g.visitCount} baar** aa chuke hain • Total Paid: ${formatInr(g.totalSpent)} • Pending: ${formatInr(g.pendingDue)}.`,
+      replySpoken: `${g.fullName} hamare hotel me ${g.visitCount} baar aa chuke hain. Unka mobile number ${spokenPhone} hai.`,
       card: {
         title: `Guest Matches (${primary.count})`,
         rows: primary.guests.slice(0, 5).map((x) => ({
-          label: `${x.fullName} (${x.visitCount} visits${x.isForeignGuest ? ' • 🌍' : ''})`,
+          label: `${x.fullName} • ${x.mobileNumber || '—'} (${x.visitCount}v${x.isForeignGuest ? ' 🌍' : ''})`,
           value: x.pendingDue > 0 ? `Due ${formatInr(x.pendingDue)}` : `Paid ${formatInr(x.totalSpent)}`
         }))
       },

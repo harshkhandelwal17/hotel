@@ -268,7 +268,8 @@ function HotelVoiceAgent({
   onOpenShortcuts,
   onOpenLanguageSettings,
   onOpenChangePassword,
-  onOpenCommandPalette
+  onOpenCommandPalette,
+  onCloseAllModals
 }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -904,8 +905,8 @@ function HotelVoiceAgent({
       setProcessing(true);
 
       try {
-        // 0. Global hands-free STOP command
-        if (/^(?:ruko|stop|band\s*karo|mic\s*band|chup|quiet|रुको|बंद\s*करो)$/i.test(clean)) {
+        // 0. Global hands-free MIC STOP command (only explicit mic/silence words — "band karo" closes open UI/modals!)
+        if (/^(?:ruko|stop\s*listening|mic\s*band(?:\s*karo)?|voice\s*band(?:\s*karo)?|chup|quiet|रुको|माइक\s*बंद)$/i.test(clean)) {
           manualMicPausedRef.current = true;
           clearActiveFlow();
           const msg = 'Theek hai, mic pause kar diya hai. Dubara bolne ke liye Mic dabaye ya "Hello NX" bolein.';
@@ -944,7 +945,9 @@ function HotelVoiceAgent({
               if (ag.frontendAction) {
                 dispatchVoiceFrontendAction(ag.frontendAction, {
                   navigate,
+                  location,
                   userRole: user?.role || '',
+                  onCloseAllModals,
                   modalHandlers: {
                     police_report: onOpenPoliceReport,
                     shortcuts: onOpenShortcuts,
@@ -3426,7 +3429,7 @@ function HotelVoiceAgent({
       {/* Voice Agent Drawer Modal */}
       {isOpen &&
         createPortal(
-          <div className="fixed inset-x-0 bottom-0 sm:inset-auto sm:bottom-20 sm:right-6 z-[9990] sm:w-[410px] max-w-full p-2 sm:p-0 animate-in slide-in-from-bottom-4 duration-200">
+          <div data-nx-voice-agent="true" className="fixed inset-x-0 bottom-0 sm:inset-auto sm:bottom-20 sm:right-6 z-[9990] sm:w-[410px] max-w-full p-2 sm:p-0 animate-in slide-in-from-bottom-4 duration-200">
             <div className="bg-white border border-gray-200 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[82vh]">
               {/* Header */}
               <div className="bg-gray-950 text-white px-4 py-3 flex items-center justify-between gap-2">

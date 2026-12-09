@@ -578,7 +578,7 @@ const TOOLS = {
       if (!q) return { count: 0, guests: [] };
       const rx = new RegExp(escapeRegex(q), 'i');
 
-      const guests = await Guest.find({
+      let guests = await Guest.find({
         ...ctx.scope.filter,
         $or: [{ fullName: rx }, { mobileNumber: rx }, { nationality: rx }]
       })
@@ -586,6 +586,22 @@ const TOOLS = {
         .sort({ createdAt: -1 })
         .limit(10)
         .lean();
+
+      // Token fallback: if user said "Rajat guest" or "Rajat Kumar" and full string didn't match, try individual tokens
+      if (guests.length === 0) {
+        const tokens = q
+          .split(/\s+/)
+          .map((t) => t.replace(/[^a-zA-Z0-9\u0900-\u097F]/g, ''))
+          .filter((t) => t.length >= 2 && !/^(?:guest|customer|ji|sir|madam|bhai|unka|unki|number|mobile|phone|detail|history)$/i.test(t));
+        if (tokens.length > 0) {
+          const orClauses = tokens.map((tok) => ({ fullName: new RegExp(escapeRegex(tok), 'i') }));
+          guests = await Guest.find({ ...ctx.scope.filter, $or: orClauses })
+            .select('fullName mobileNumber idProofType idProofNumber isForeignGuest nationality cFormStatus createdAt')
+            .sort({ createdAt: -1 })
+            .limit(10)
+            .lean();
+        }
+      }
 
       const enriched = await Promise.all(
         guests.map(async (g) => {
@@ -1027,6 +1043,25 @@ const TOOLS = {
       return {
         allowed: true,
         frontendAction: { type: 'NAVIGATE', path: fullPath, label: args.label || route }
+      };
+    }
+  },
+
+  // 20. CLOSE CURRENT MODAL / EXIT TAB / GO BACK
+  close_or_back: {
+    name: 'close_or_back',
+    domain: 'ui',
+    description: 'Close any currently open modal/popup/tab on screen, or go back / exit to previous page or Dashboard.',
+    riskLevel: 'ui',
+    requiresConfirmation: false,
+    allowedRoles: ['superadmin', 'admin', 'receptionist', 'sales'],
+    requiredFeatureFlag: null,
+    schema: { mode: 'close|back|dashboard (default close)' },
+    async execute(args) {
+      const mode = ['close', 'back', 'dashboard'].includes(args?.mode) ? args.mode : 'close';
+      return {
+        allowed: true,
+        frontendAction: { type: 'CLOSE_UI', mode }
       };
     }
   }

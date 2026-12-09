@@ -1835,6 +1835,20 @@ const AppLayout = ({ children }) => {
           onOpenLanguageSettings={() => setShowLangModal(true)}
           onOpenChangePassword={() => setShowChangePasswordModal(true)}
           onOpenCommandPalette={() => setShowCommandPalette(true)}
+          onCloseAllModals={() => {
+            const hadAny =
+              showPoliceModal ||
+              showShortcutsModal ||
+              showLangModal ||
+              showChangePasswordModal ||
+              showCommandPalette;
+            setShowPoliceModal(false);
+            setShowShortcutsModal(false);
+            setShowLangModal(false);
+            setShowChangePasswordModal(false);
+            setShowCommandPalette(false);
+            return hadAny;
+          }}
         />
       )}
       
