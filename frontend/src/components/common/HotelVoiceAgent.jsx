@@ -2953,20 +2953,80 @@ function HotelVoiceAgent({
     let finalTranscript = '';
     let latestInterim = '';
     let maxConfidence = 0;
+    let submitted = false;
     const startedAt = Date.now();
     micSessionActiveRef.current = true;
+
+    const finalizeAndExecute = () => {
+      if (submitted) return;
+      submitted = true;
+      if (speechSilenceTimerRef.current) {
+        clearTimeout(speechSilenceTimerRef.current);
+        speechSilenceTimerRef.current = null;
+      }
+      const spoken = `${finalTranscript} ${latestInterim}`.replace(/\s+/g, ' ').trim();
+      // Detach & stop recognition immediately so Chrome NEVER hangs waiting for onend!
+      try {
+        rec.onstart = null;
+        rec.onresult = null;
+        rec.onerror = null;
+        rec.onend = null;
+        rec.abort?.();
+        rec.stop?.();
+      } catch (_) {}
+      micSessionActiveRef.current = false;
+      recognitionRef.current = null;
+      setIsListening(false);
+      setInterimText('');
+
+      if (!spoken) return;
+
+      const wordCount = spoken.split(/\s+/).filter(Boolean).length;
+      const passesFocus =
+        !noiseFilterEnabledRef.current ||
+        !audioGuardRef.current?.isActive() ||
+        wordCount >= 2 ||
+        audioGuardRef.current.isDominantVoiceVerified(maxConfidence, spoken.length);
+
+      if (!passesFocus) {
+        // Single-word faint distant noise — ignore silently & keep listening
+        audioGuardRef.current?.resetUtterance();
+        setIgnoredNoiseHint('🔇 Background noise ignored');
+        if (ignoredNoiseTimerRef.current) clearTimeout(ignoredNoiseTimerRef.current);
+        ignoredNoiseTimerRef.current = setTimeout(() => setIgnoredNoiseHint(''), 1500);
+        if (
+          isOpenRef.current &&
+          autoListenRef.current &&
+          !manualMicPausedRef.current &&
+          !processingRef.current &&
+          !_globalSpeakingRef.current
+        ) {
+          openMicRestartTimerRef.current = setTimeout(() => {
+            if (
+              isOpenRef.current &&
+              autoListenRef.current &&
+              !manualMicPausedRef.current &&
+              !processingRef.current &&
+              !_globalSpeakingRef.current &&
+              !micSessionActiveRef.current &&
+              !isListeningRef.current
+            ) {
+              startListeningRef.current?.(false);
+            }
+          }, 200);
+        }
+        return;
+      }
+
+      silentRetryCountRef.current = 0;
+      audioGuardRef.current?.resetUtterance();
+      handleCommandRef.current?.(spoken, true);
+    };
 
     const scheduleAutoSubmit = (delayMs) => {
       if (speechSilenceTimerRef.current) clearTimeout(speechSilenceTimerRef.current);
       speechSilenceTimerRef.current = setTimeout(() => {
-        // Never cut the user off if they are still actively making vocal sound!
-        if (audioGuardRef.current?.isUserCurrentlySpeaking?.()) {
-          scheduleAutoSubmit(1500);
-          return;
-        }
-        try {
-          rec.stop();
-        } catch (_) {}
+        finalizeAndExecute();
       }, delayMs);
     };
 
@@ -2977,6 +3037,7 @@ function HotelVoiceAgent({
       setInterimText('Listening... Boliye');
     };
     rec.onresult = (event) => {
+      if (submitted) return;
       silentRetryCountRef.current = 0;
       abortedRetryDoneRef.current = false;
       let interim = '';
@@ -2991,12 +3052,14 @@ function HotelVoiceAgent({
         }
       }
       latestInterim = interim;
-      const combined = (finalTranscript + interim).trim();
+      const combined = `${finalTranscript} ${interim}`.replace(/\s+/g, ' ').trim();
       setInterimText(devanagariToHinglish(combined));
 
-      // Generous natural pause (3.2s after final phrase, 3.8s if still mid-phrase) + live voice-activity check so user NEVER gets cut off!
+      // Smart end-of-speech detection:
+      // - Every time user keeps speaking, timer resets cleanly (never cuts mid-sentence!)
+      // - 1.25s after a completed phrase (or 1.85s after interim), executes IMMEDIATELY!
       if (useContinuous && combined) {
-        scheduleAutoSubmit(interim.trim() ? 3800 : 3200);
+        scheduleAutoSubmit(interim.trim() ? 1850 : 1250);
       }
     };
     rec.onerror = (event) => {
@@ -3047,54 +3110,21 @@ function HotelVoiceAgent({
       }
     };
     rec.onend = () => {
+      if (submitted) return;
       if (speechSilenceTimerRef.current) {
         clearTimeout(speechSilenceTimerRef.current);
         speechSilenceTimerRef.current = null;
+      }
+      const spoken = `${finalTranscript} ${latestInterim}`.replace(/\s+/g, ' ').trim();
+      if (spoken) {
+        finalizeAndExecute();
+        return;
       }
       micSessionActiveRef.current = false;
       recognitionRef.current = null;
       setIsListening(false);
       setInterimText('');
-      const spoken = (finalTranscript || latestInterim).trim();
-      if (spoken) {
-        const passesFocus =
-          !noiseFilterEnabledRef.current ||
-          !audioGuardRef.current?.isActive() ||
-          audioGuardRef.current.isDominantVoiceVerified(maxConfidence, spoken.length);
-
-        if (!passesFocus) {
-          // Distant surrounding chatter / background TV / lobby noise — ignore silently & keep listening!
-          audioGuardRef.current?.resetUtterance();
-          setIgnoredNoiseHint('🔇 Background noise ignored (Sirf aapki close voice sun raha hoon)');
-          if (ignoredNoiseTimerRef.current) clearTimeout(ignoredNoiseTimerRef.current);
-          ignoredNoiseTimerRef.current = setTimeout(() => setIgnoredNoiseHint(''), 1800);
-          if (
-            isOpenRef.current &&
-            autoListenRef.current &&
-            !manualMicPausedRef.current &&
-            !processingRef.current &&
-            !_globalSpeakingRef.current
-          ) {
-            openMicRestartTimerRef.current = setTimeout(() => {
-              if (
-                isOpenRef.current &&
-                autoListenRef.current &&
-                !manualMicPausedRef.current &&
-                !processingRef.current &&
-                !_globalSpeakingRef.current &&
-                !micSessionActiveRef.current &&
-                !isListeningRef.current
-              ) {
-                startListeningRef.current?.(false);
-              }
-            }, 220);
-          }
-        } else {
-          silentRetryCountRef.current = 0;
-          audioGuardRef.current?.resetUtterance();
-          handleCommandRef.current?.(spoken, true);
-        }
-      } else if (
+      if (
         isOpenRef.current &&
         autoListenRef.current &&
         !manualMicPausedRef.current &&
