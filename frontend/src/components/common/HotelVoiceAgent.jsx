@@ -267,10 +267,10 @@ function HotelVoiceAgent({
   const [autoListen, setAutoListen] = useState(true); // Hands-free auto-listen after agent asks/confirms
   const [wakeWordEnabled, setWakeWordEnabled] = useState(() => {
     try {
-      const saved = localStorage.getItem('hotel_voice_wake_nx_v2');
-      return saved === 'true';
+      const saved = localStorage.getItem('hotel_voice_wake_nx_v3');
+      return saved === null ? true : saved === 'true';
     } catch {
-      return false;
+      return true;
     }
   });
   const [wakeStandbyActive, setWakeStandbyActive] = useState(false);
@@ -3193,7 +3193,7 @@ function HotelVoiceAgent({
 
   useEffect(() => {
     try {
-      localStorage.setItem('hotel_voice_wake_nx_v2', String(wakeWordEnabled));
+      localStorage.setItem('hotel_voice_wake_nx_v3', String(wakeWordEnabled));
     } catch (_) {}
 
     if (!wakeWordEnabled || isListening || isOpen) {
