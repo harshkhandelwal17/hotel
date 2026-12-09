@@ -325,11 +325,25 @@ function HotelVoiceAgent({
         clearTimeout(openMicRestartTimerRef.current);
         openMicRestartTimerRef.current = null;
       }
+      if (speechSilenceTimerRef.current) {
+        clearTimeout(speechSilenceTimerRef.current);
+        speechSilenceTimerRef.current = null;
+      }
+      micSessionActiveRef.current = false;
       try {
-        recognitionRef.current?.abort?.();
-        recognitionRef.current?.stop?.();
+        if (recognitionRef.current) {
+          // Detach listeners BEFORE aborting so TTS pause NEVER fires onerror('aborted') or poisons manualMicPausedRef!
+          recognitionRef.current.onstart = null;
+          recognitionRef.current.onresult = null;
+          recognitionRef.current.onerror = null;
+          recognitionRef.current.onend = null;
+          recognitionRef.current.abort?.();
+          recognitionRef.current.stop?.();
+          recognitionRef.current = null;
+        }
       } catch (_) {}
       setIsListening(false);
+      setInterimText('');
     };
     return () => {
       if (_globalSpeakingStateSetter === setIsSpeaking) _globalSpeakingStateSetter = null;
@@ -2853,8 +2867,10 @@ function HotelVoiceAgent({
 
     setIsOpen(true);
     try {
-      if (window.speechSynthesis?.speaking) {
-        window.speechSynthesis.cancel();
+      if (window.speechSynthesis?.speaking || _globalSpeakingRef.current) {
+        window.speechSynthesis?.cancel();
+        _globalSpeakingRef.current = false;
+        setIsSpeaking(false);
       }
     } catch (_) {}
 
@@ -2896,14 +2912,14 @@ function HotelVoiceAgent({
       const combined = (finalTranscript + interim).trim();
       setInterimText(devanagariToHinglish(combined));
 
-      // Auto-submit cleanly 1.6s after user finishes speaking (only needed in continuous mode)
+      // Auto-submit cleanly 2.4s after user finishes speaking (gives natural thinking pauses mid-sentence!)
       if (useContinuous && combined) {
         if (speechSilenceTimerRef.current) clearTimeout(speechSilenceTimerRef.current);
         speechSilenceTimerRef.current = setTimeout(() => {
           try {
             rec.stop();
           } catch (_) {}
-        }, 1600);
+        }, 2400);
       }
     };
     rec.onerror = (event) => {
@@ -2947,7 +2963,11 @@ function HotelVoiceAgent({
         manualMicPausedRef.current = true;
         setMicError('Mic browser ne stop kar diya — dusre open tabs close/refresh karein ya mic permission check karein (niche type bhi kar sakte hain).');
       } else if (event.error === 'no-speech') {
-        setMicError('Awaaz sunai nahi di — Mic dabakar dubara bolein.');
+        silentRetryCountRef.current += 1;
+        // Keep hands-free mic alive silently if Auto ON is enabled (up to 6 quiet cycles ~ 60s)
+        if (!autoListenRef.current || silentRetryCountRef.current >= 6) {
+          setMicError('Mic standby me hai — bolne ke liye green Mic button dabayein.');
+        }
       }
     };
     rec.onend = () => {
@@ -2963,6 +2983,29 @@ function HotelVoiceAgent({
       if (spoken) {
         silentRetryCountRef.current = 0;
         handleCommandRef.current?.(spoken, true);
+      } else if (
+        isOpenRef.current &&
+        autoListenRef.current &&
+        !manualMicPausedRef.current &&
+        !processingRef.current &&
+        !_globalSpeakingRef.current &&
+        !(typeof window !== 'undefined' && window.speechSynthesis?.speaking) &&
+        silentRetryCountRef.current < 6
+      ) {
+        // Gently keep hands-free listening active while panel is open & Auto ON (no flicker!)
+        openMicRestartTimerRef.current = setTimeout(() => {
+          if (
+            isOpenRef.current &&
+            autoListenRef.current &&
+            !manualMicPausedRef.current &&
+            !processingRef.current &&
+            !_globalSpeakingRef.current &&
+            !micSessionActiveRef.current &&
+            !isListeningRef.current
+          ) {
+            startListeningRef.current?.(false);
+          }
+        }, 500);
       }
     };
 
