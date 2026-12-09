@@ -4,14 +4,16 @@
  * Uses Web Audio API (hardware echoCancellation + noiseSuppression + autoGainControl:false
  * + 280Hz–3400Hz human vocal bandpass filter + adaptive ambient noise floor) to:
  *
- * 1. Focus ONLY on the dominant / closest speaker (highest vocal-band energy above room noise),
- *    filtering out distant hotel lobby chatter, TV, AC/fan hum, and background murmur.
- * 2. Detect real-time hands-free BARGE-IN when the user speaks while NX AI is speaking,
- *    immediately pausing TTS so the agent stops, listens, and executes the new instruction.
+ * 1. Focus on the dominant / closest speaker (highest vocal-band energy above room noise),
+ *    filtering out faint distant hotel lobby chatter, TV, and AC/fan hum.
+ * 2. Track live vocal activity (`isUserCurrentlySpeaking()`) so the silence auto-submit
+ *    timer NEVER cuts the user off while they are still talking!
+ *
+ * Note: Raw-volume auto-barge-in during OS speechSynthesis is intentionally NOT triggered
+ * on laptop speakers because OS TTS bypasses browser WebRTC AEC and would cut off AI speech.
  */
 
 export function createVoiceAudioGuard({
-  onBargeIn,
   onMeter,
   isAiSpeaking
 } = {}) {
@@ -26,21 +28,16 @@ export function createVoiceAudioGuard({
   let starting = false;
 
   // Adaptive acoustic state
-  let ambientFloor = 0.022;
+  let ambientFloor = 0.02;
   let utterancePeakScore = 0;
   let dominantFrames = 0;
   let lastDominantAt = 0;
-  let bargeFrames = 0;
-  let lastBargeAt = 0;
-  let aiSpeakStartedAt = 0;
-  let wasAiSpeaking = false;
+  let lastVocalActivityAt = 0;
   let lastMeterAt = 0;
   let timeBuf = null;
   let freqBuf = null;
 
   const SAMPLE_INTERVAL_MS = 60;
-  const BARGE_COOLDOWN_MS = 1400;
-  const AI_START_GRACE_MS = 320;
 
   function computeVocalScore() {
     if (!analyser || !timeBuf || !freqBuf) return 0;
@@ -68,7 +65,6 @@ export function createVoiceAudioGuard({
     const avgBand = bandSum / count / 255;
     const peakNorm = peakBin / 255;
 
-    // Emphasize dominant close-mic vocal energy (RMS + peak harmonic formant energy)
     return Math.min(1, rms * 3.6 + avgBand * 0.35 + peakNorm * 0.2);
   }
 
@@ -77,60 +73,31 @@ export function createVoiceAudioGuard({
     const now = Date.now();
     const aiSpeaking = Boolean(isAiSpeaking?.());
 
-    if (aiSpeaking && !wasAiSpeaking) {
-      aiSpeakStartedAt = now;
-      bargeFrames = 0;
-    }
-    wasAiSpeaking = aiSpeaking;
-
     const score = computeVocalScore();
-    const dominantThreshold = Math.max(0.058, ambientFloor * 2.05);
-    const isDominant = score >= dominantThreshold;
+    const dominantThreshold = Math.max(0.042, ambientFloor * 1.75);
+    const isDominant = !aiSpeaking && score >= dominantThreshold;
 
-    // Update rolling ambient noise floor ONLY when quiet / non-dominant and AI is not speaking
-    if (!aiSpeaking && score < ambientFloor * 1.7) {
-      ambientFloor = Math.min(0.18, Math.max(0.012, ambientFloor * 0.95 + score * 0.05));
+    // Update rolling ambient noise floor ONLY when quiet and AI is not speaking
+    if (!aiSpeaking && score < ambientFloor * 1.6) {
+      ambientFloor = Math.min(0.16, Math.max(0.012, ambientFloor * 0.95 + score * 0.05));
     }
 
     if (!aiSpeaking) {
       if (score > utterancePeakScore) utterancePeakScore = score;
+      if (score >= Math.max(0.032, ambientFloor * 1.4)) {
+        lastVocalActivityAt = now;
+      }
       if (isDominant) {
         dominantFrames += 1;
         lastDominantAt = now;
-      }
-      bargeFrames = 0;
-    } else {
-      // Hands-free BARGE-IN detection while AI is speaking:
-      // Require sustained close-mic vocal energy (> 180ms = 3 frames) above elevated threshold
-      // so hardware-cancelled speaker echo or brief claps/clicks NEVER trigger false interrupts.
-      const bargeThreshold = Math.max(0.115, ambientFloor * 2.55);
-      if (
-        now - aiSpeakStartedAt >= AI_START_GRACE_MS &&
-        now - lastBargeAt >= BARGE_COOLDOWN_MS &&
-        score >= bargeThreshold
-      ) {
-        bargeFrames += 1;
-        if (bargeFrames >= 3) {
-          bargeFrames = 0;
-          lastBargeAt = now;
-          // Mark this utterance as dominant right away since user is actively speaking
-          utterancePeakScore = score;
-          dominantFrames = 2;
-          lastDominantAt = now;
-          try {
-            onBargeIn?.();
-          } catch (_) {}
-        }
-      } else {
-        bargeFrames = Math.max(0, bargeFrames - 1);
       }
     }
 
     if (onMeter && now - lastMeterAt >= 100) {
       lastMeterAt = now;
-      const pct = Math.min(100, Math.round((score / Math.max(0.22, dominantThreshold * 2.4)) * 100));
+      const pct = Math.min(100, Math.round((score / Math.max(0.2, dominantThreshold * 2.4)) * 100));
       onMeter({
-        level: pct,
+        level: aiSpeaking ? 0 : pct,
         isDominant,
         ambientFloor: Number(ambientFloor.toFixed(3))
       });
@@ -154,7 +121,6 @@ export function createVoiceAudioGuard({
           }
         });
       } catch (_) {
-        // Fallback for browsers that reject explicit autoGainControl:false
         stream = await navigator.mediaDevices.getUserMedia({
           audio: {
             echoCancellation: true,
@@ -234,7 +200,6 @@ export function createVoiceAudioGuard({
     analyser = null;
     timeBuf = null;
     freqBuf = null;
-    bargeFrames = 0;
   }
 
   function resetUtterance() {
@@ -243,18 +208,27 @@ export function createVoiceAudioGuard({
   }
 
   /**
-   * Returns true if the speech segment had strong close-mic dominant vocal energy
-   * (or if the Web Audio guard is unavailable, in which case we never block speech).
+   * True if the user is actively making vocal sound within the last 900ms
+   * (prevents silence timer from cutting them off mid-sentence!).
    */
-  function isDominantVoiceVerified(sttConfidence = 1) {
+  function isUserCurrentlySpeaking() {
+    if (!active) return false;
+    return Date.now() - lastVocalActivityAt < 900;
+  }
+
+  /**
+   * Returns true if the speech segment had clear close-mic dominant vocal energy
+   * (filters out faint distant background chatter while never dropping real close speech).
+   */
+  function isDominantVoiceVerified(sttConfidence = 1, transcriptLength = 0) {
     if (!active) return true;
-    const dominantThreshold = Math.max(0.058, ambientFloor * 2.05);
-    const recentDominant = Date.now() - lastDominantAt < 4500;
-    if (dominantFrames >= 2 || (recentDominant && utterancePeakScore >= dominantThreshold)) {
+    const dominantThreshold = Math.max(0.042, ambientFloor * 1.75);
+    const recentDominant = Date.now() - lastDominantAt < 6000;
+    if (dominantFrames >= 1 || (recentDominant && utterancePeakScore >= dominantThreshold)) {
       return true;
     }
-    // High-confidence clear STT with moderate energy (e.g. quiet headset mic) still passes
-    if (sttConfidence >= 0.82 && utterancePeakScore >= Math.max(0.036, ambientFloor * 1.45)) {
+    // Clear multi-word sentence with good STT confidence & audible vocal energy passes
+    if (transcriptLength >= 8 && sttConfidence >= 0.7 && utterancePeakScore >= Math.max(0.025, ambientFloor * 1.25)) {
       return true;
     }
     return false;
@@ -264,6 +238,7 @@ export function createVoiceAudioGuard({
     start,
     stop,
     resetUtterance,
+    isUserCurrentlySpeaking,
     isDominantVoiceVerified,
     isActive: () => active
   };

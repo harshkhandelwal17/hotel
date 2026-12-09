@@ -253,7 +253,7 @@ function speakReply(hiText, enText, lang = 'hi-IN', enabled = true, onDone = nul
         finish();
       }
     }, 40);
-    setTimeout(finish, Math.min(9000, Math.max(1600, clean.length * 80)));
+    setTimeout(finish, Math.min(28000, Math.max(3000, clean.length * 115)));
   } catch (_) {
     if (mySession !== _speakSessionId) return;
     _globalSpeakingRef.current = false;
@@ -2944,7 +2944,7 @@ function HotelVoiceAgent({
       typeof navigator !== 'undefined' &&
       (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
         (/^((?!chrome|android).)*safari/i.test(navigator.userAgent)));
-    const useContinuous = !isFallbackRetry && !isMobileOrSafari;
+    const useContinuous = !isMobileOrSafari;
     rec.lang = voiceLang;
     rec.continuous = useContinuous;
     rec.interimResults = true;
@@ -2955,6 +2955,20 @@ function HotelVoiceAgent({
     let maxConfidence = 0;
     const startedAt = Date.now();
     micSessionActiveRef.current = true;
+
+    const scheduleAutoSubmit = (delayMs) => {
+      if (speechSilenceTimerRef.current) clearTimeout(speechSilenceTimerRef.current);
+      speechSilenceTimerRef.current = setTimeout(() => {
+        // Never cut the user off if they are still actively making vocal sound!
+        if (audioGuardRef.current?.isUserCurrentlySpeaking?.()) {
+          scheduleAutoSubmit(1500);
+          return;
+        }
+        try {
+          rec.stop();
+        } catch (_) {}
+      }, delayMs);
+    };
 
     rec.onstart = () => {
       audioGuardRef.current?.resetUtterance();
@@ -2980,14 +2994,9 @@ function HotelVoiceAgent({
       const combined = (finalTranscript + interim).trim();
       setInterimText(devanagariToHinglish(combined));
 
-      // Auto-submit cleanly 2.1s after user finishes speaking (gives natural thinking pauses mid-sentence!)
+      // Generous natural pause (3.2s after final phrase, 3.8s if still mid-phrase) + live voice-activity check so user NEVER gets cut off!
       if (useContinuous && combined) {
-        if (speechSilenceTimerRef.current) clearTimeout(speechSilenceTimerRef.current);
-        speechSilenceTimerRef.current = setTimeout(() => {
-          try {
-            rec.stop();
-          } catch (_) {}
-        }, 2100);
+        scheduleAutoSubmit(interim.trim() ? 3800 : 3200);
       }
     };
     rec.onerror = (event) => {
@@ -3051,7 +3060,7 @@ function HotelVoiceAgent({
         const passesFocus =
           !noiseFilterEnabledRef.current ||
           !audioGuardRef.current?.isActive() ||
-          audioGuardRef.current.isDominantVoiceVerified(maxConfidence);
+          audioGuardRef.current.isDominantVoiceVerified(maxConfidence, spoken.length);
 
         if (!passesFocus) {
           // Distant surrounding chatter / background TV / lobby noise — ignore silently & keep listening!
@@ -3171,8 +3180,8 @@ function HotelVoiceAgent({
   }, [noiseFilterEnabled]);
 
   // Real-time Web Audio Acoustic Guard while Voice Panel is open:
-  // 1) Hands-free BARGE-IN: stops AI speech immediately when user speaks mid-sentence & starts listening!
-  // 2) Dominant-Voice Noise Gate: measures 300–3400Hz close-mic vocal energy above ambient room floor.
+  // Measures 280–3400Hz close-mic vocal energy above ambient room floor for Dominant-Voice Noise Filtering
+  // and live vocal-activity extension so the user is NEVER cut off mid-sentence!
   useEffect(() => {
     if (!isOpen || !speechSupported) {
       audioGuardRef.current?.stop();
@@ -3183,21 +3192,7 @@ function HotelVoiceAgent({
 
     const guard = createVoiceAudioGuard({
       isAiSpeaking: () => _globalSpeakingRef.current,
-      onMeter: (m) => setVoiceMeter(m),
-      onBargeIn: () => {
-        if (!isOpenRef.current) return;
-        // User spoke while NX AI was speaking → immediately stop TTS, listen, and execute their new command!
-        cancelCurrentSpeech();
-        manualMicPausedRef.current = false;
-        if (openMicRestartTimerRef.current) {
-          clearTimeout(openMicRestartTimerRef.current);
-          openMicRestartTimerRef.current = null;
-        }
-        if (!micSessionActiveRef.current && !isListeningRef.current) {
-          startListeningRef.current?.(false);
-          setInterimText('✋ Ruka hoon — boliye, sun raha hoon...');
-        }
-      }
+      onMeter: (m) => setVoiceMeter(m)
     });
     audioGuardRef.current = guard;
     guard.start();
@@ -3337,13 +3332,24 @@ function HotelVoiceAgent({
     };
   }, [wakeWordEnabled, isListening, isOpen, voiceLang, startWakeListener, stopWakeListener]);
 
-  // Keyboard shortcut: Alt + V to toggle Voice Assistant listening
+  // Keyboard shortcut: Alt + V to toggle Voice Assistant listening; Spacebar interrupts AI Speaking instantly
   useEffect(() => {
     const onKey = (e) => {
       if (e.altKey && (e.key === 'v' || e.key === 'V')) {
         e.preventDefault();
         if (isListening) stopListening();
         else startListening();
+        return;
+      }
+      if (
+        e.code === 'Space' &&
+        isOpenRef.current &&
+        _globalSpeakingRef.current &&
+        !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName || '')
+      ) {
+        e.preventDefault();
+        cancelCurrentSpeech();
+        startListening();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -3805,7 +3811,7 @@ function HotelVoiceAgent({
                   <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-[10.5px] font-black">
                     <span className="flex items-center gap-1.5">
                       <Volume2 size={12} className="animate-pulse text-emerald-600" />
-                      <span>AI Speaking... (Bich me bol kar rok sakte hain)</span>
+                      <span>AI Speaking... (Space ya Stop dabakar bole)</span>
                     </span>
                     <button
                       type="button"
@@ -3906,7 +3912,7 @@ function HotelVoiceAgent({
               {(isListening || isSpeaking) && noiseFilterEnabled && (
                 <div className="px-3 py-1 bg-gray-50 border-t border-gray-100 flex items-center gap-2">
                   <span className="text-[9.5px] font-black uppercase tracking-wider text-gray-500 shrink-0">
-                    {voiceMeter.isDominant ? '🎯 Voice Locked' : isSpeaking ? '✋ Bolne par rukega' : '🔇 Noise Filter'}
+                    {voiceMeter.isDominant ? '🎯 Voice Locked' : isSpeaking ? '🔊 AI Speaking' : '🔇 Noise Filter'}
                   </span>
                   <div className="flex-1 h-1.5 bg-gray-200 rounded-full overflow-hidden">
                     <div
