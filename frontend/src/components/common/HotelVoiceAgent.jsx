@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { parseHotelVoiceCommand, devanagariToHinglish } from '../../utils/voiceCommandParser';
 import { dispatchVoiceFrontendAction } from '../../utils/voiceActionDispatcher';
+import { createVoiceAudioGuard } from '../../utils/voiceAudioGuard';
 import { apiCache } from '../../utils/apiCache';
 import { useToast } from '../ui/Toast';
 
@@ -177,16 +178,30 @@ let _globalAfterSpeakHook = null;
 let _globalSpeakingRef = { current: false };
 let _globalBeforeSpeakHook = null;
 let _globalSpeakingStateSetter = null;
+let _speakSessionId = 0;
+
+function cancelCurrentSpeech() {
+  _speakSessionId += 1;
+  _globalSpeakingRef.current = false;
+  _globalSpeakingStateSetter?.(false);
+  try {
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
+  } catch (_) {}
+}
 
 function speakReply(hiText, enText, lang = 'hi-IN', enabled = true, onDone = null) {
+  const mySession = ++_speakSessionId;
   const runDone = () => {
-    // 380ms acoustic echo cooldown so the mic NEVER picks up the tail of our own speaker output!
+    // 320ms acoustic echo cooldown so the mic NEVER picks up the tail of our own speaker output!
     setTimeout(() => {
+      if (mySession !== _speakSessionId) return;
       _globalSpeakingRef.current = false;
       _globalSpeakingStateSetter?.(false);
       if (onDone) onDone();
       else if (_globalAfterSpeakHook) _globalAfterSpeakHook();
-    }, 380);
+    }, 320);
   };
   if (!enabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
     _globalSpeakingRef.current = false;
@@ -220,7 +235,7 @@ function speakReply(hiText, enText, lang = 'hi-IN', enabled = true, onDone = nul
 
     let fired = false;
     const finish = () => {
-      if (fired) return;
+      if (fired || mySession !== _speakSessionId) return;
       fired = true;
       try {
         if (window.speechSynthesis?.speaking) window.speechSynthesis.cancel();
@@ -231,6 +246,7 @@ function speakReply(hiText, enText, lang = 'hi-IN', enabled = true, onDone = nul
     utter.onerror = finish;
     // Small 40ms gap after cancel() avoids Chrome macOS speechSynthesis stall bug where onend never fires
     setTimeout(() => {
+      if (mySession !== _speakSessionId) return;
       try {
         window.speechSynthesis.speak(utter);
       } catch (_) {
@@ -239,6 +255,7 @@ function speakReply(hiText, enText, lang = 'hi-IN', enabled = true, onDone = nul
     }, 40);
     setTimeout(finish, Math.min(9000, Math.max(1600, clean.length * 80)));
   } catch (_) {
+    if (mySession !== _speakSessionId) return;
     _globalSpeakingRef.current = false;
     setTimeout(runDone, 200);
   }
@@ -273,6 +290,16 @@ function HotelVoiceAgent({
       return true;
     }
   });
+  const [noiseFilterEnabled, setNoiseFilterEnabled] = useState(() => {
+    try {
+      const saved = localStorage.getItem('hotel_voice_focus_nx_v1');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [voiceMeter, setVoiceMeter] = useState({ level: 0, isDominant: false });
+  const [ignoredNoiseHint, setIgnoredNoiseHint] = useState('');
   const [wakeStandbyActive, setWakeStandbyActive] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [processing, setProcessing] = useState(false);
@@ -286,6 +313,11 @@ function HotelVoiceAgent({
   autoListenRef.current = autoListen;
   const wakeWordEnabledRef = useRef(wakeWordEnabled);
   wakeWordEnabledRef.current = wakeWordEnabled;
+  const noiseFilterEnabledRef = useRef(noiseFilterEnabled);
+  noiseFilterEnabledRef.current = noiseFilterEnabled;
+  const audioGuardRef = useRef(null);
+  const ignoredNoiseTimerRef = useRef(null);
+  const commandSeqRef = useRef(0);
   const isListeningRef = useRef(false);
   isListeningRef.current = isListening;
   const wakeRecognitionRef = useRef(null);
@@ -866,6 +898,7 @@ function HotelVoiceAgent({
         return;
       }
       lastInputWasVoiceRef.current = Boolean(fromVoice);
+      const myCmdSeq = ++commandSeqRef.current;
       const displayUserText = devanagariToHinglish(clean) || clean;
       pushMsg('user', displayUserText);
       setProcessing(true);
@@ -882,6 +915,7 @@ function HotelVoiceAgent({
         }
 
         const { rooms, activeStays, reservations } = await loadLiveContext();
+        if (myCmdSeq !== commandSeqRef.current) return;
 
         // 0A0. NX AI SERVER-SIDE TOOL-DRIVEN AGENT ORCHESTRATOR
         // Handles context-aware multi-turn follow-ups ("isme cash kitna?", "aur kal ka?", "dono ka difference"),
@@ -902,6 +936,7 @@ function HotelVoiceAgent({
               },
               { timeout: 11000 }
             );
+            if (myCmdSeq !== commandSeqRef.current) return;
             const ag = agRes.data?.data;
             if (ag?.providerBadge) setAiProviderBadge(ag.providerBadge);
             if (ag?.handled) {
@@ -2899,13 +2934,9 @@ function HotelVoiceAgent({
     } catch (_) {}
 
     setIsOpen(true);
-    try {
-      if (window.speechSynthesis?.speaking || _globalSpeakingRef.current) {
-        window.speechSynthesis?.cancel();
-        _globalSpeakingRef.current = false;
-        setIsSpeaking(false);
-      }
-    } catch (_) {}
+    if (window.speechSynthesis?.speaking || _globalSpeakingRef.current) {
+      cancelCurrentSpeech();
+    }
 
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     const rec = new SpeechRecognition();
@@ -2921,10 +2952,12 @@ function HotelVoiceAgent({
 
     let finalTranscript = '';
     let latestInterim = '';
+    let maxConfidence = 0;
     const startedAt = Date.now();
     micSessionActiveRef.current = true;
 
     rec.onstart = () => {
+      audioGuardRef.current?.resetUtterance();
       setMicError('');
       setIsListening(true);
       setInterimText('Listening... Boliye');
@@ -2935,6 +2968,8 @@ function HotelVoiceAgent({
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const piece = event.results[i][0].transcript;
+        const conf = Number(event.results[i][0].confidence || 0);
+        if (conf > maxConfidence) maxConfidence = conf;
         if (event.results[i].isFinal) {
           finalTranscript += piece + ' ';
         } else {
@@ -2945,14 +2980,14 @@ function HotelVoiceAgent({
       const combined = (finalTranscript + interim).trim();
       setInterimText(devanagariToHinglish(combined));
 
-      // Auto-submit cleanly 2.4s after user finishes speaking (gives natural thinking pauses mid-sentence!)
+      // Auto-submit cleanly 2.1s after user finishes speaking (gives natural thinking pauses mid-sentence!)
       if (useContinuous && combined) {
         if (speechSilenceTimerRef.current) clearTimeout(speechSilenceTimerRef.current);
         speechSilenceTimerRef.current = setTimeout(() => {
           try {
             rec.stop();
           } catch (_) {}
-        }, 2400);
+        }, 2100);
       }
     };
     rec.onerror = (event) => {
@@ -3013,8 +3048,43 @@ function HotelVoiceAgent({
       setInterimText('');
       const spoken = (finalTranscript || latestInterim).trim();
       if (spoken) {
-        silentRetryCountRef.current = 0;
-        handleCommandRef.current?.(spoken, true);
+        const passesFocus =
+          !noiseFilterEnabledRef.current ||
+          !audioGuardRef.current?.isActive() ||
+          audioGuardRef.current.isDominantVoiceVerified(maxConfidence);
+
+        if (!passesFocus) {
+          // Distant surrounding chatter / background TV / lobby noise — ignore silently & keep listening!
+          audioGuardRef.current?.resetUtterance();
+          setIgnoredNoiseHint('🔇 Background noise ignored (Sirf aapki close voice sun raha hoon)');
+          if (ignoredNoiseTimerRef.current) clearTimeout(ignoredNoiseTimerRef.current);
+          ignoredNoiseTimerRef.current = setTimeout(() => setIgnoredNoiseHint(''), 1800);
+          if (
+            isOpenRef.current &&
+            autoListenRef.current &&
+            !manualMicPausedRef.current &&
+            !processingRef.current &&
+            !_globalSpeakingRef.current
+          ) {
+            openMicRestartTimerRef.current = setTimeout(() => {
+              if (
+                isOpenRef.current &&
+                autoListenRef.current &&
+                !manualMicPausedRef.current &&
+                !processingRef.current &&
+                !_globalSpeakingRef.current &&
+                !micSessionActiveRef.current &&
+                !isListeningRef.current
+              ) {
+                startListeningRef.current?.(false);
+              }
+            }, 220);
+          }
+        } else {
+          silentRetryCountRef.current = 0;
+          audioGuardRef.current?.resetUtterance();
+          handleCommandRef.current?.(spoken, true);
+        }
       } else if (
         isOpenRef.current &&
         autoListenRef.current &&
@@ -3088,9 +3158,57 @@ function HotelVoiceAgent({
     if (!isOpen) {
       silentRetryCountRef.current = 0;
       setMicError('');
+      setIgnoredNoiseHint('');
       stopListening(false);
     }
   }, [isOpen, stopListening]);
+
+  // Persist Dominant-Voice Focus Mode preference
+  useEffect(() => {
+    try {
+      localStorage.setItem('hotel_voice_focus_nx_v1', String(noiseFilterEnabled));
+    } catch (_) {}
+  }, [noiseFilterEnabled]);
+
+  // Real-time Web Audio Acoustic Guard while Voice Panel is open:
+  // 1) Hands-free BARGE-IN: stops AI speech immediately when user speaks mid-sentence & starts listening!
+  // 2) Dominant-Voice Noise Gate: measures 300–3400Hz close-mic vocal energy above ambient room floor.
+  useEffect(() => {
+    if (!isOpen || !speechSupported) {
+      audioGuardRef.current?.stop();
+      audioGuardRef.current = null;
+      setVoiceMeter({ level: 0, isDominant: false });
+      return undefined;
+    }
+
+    const guard = createVoiceAudioGuard({
+      isAiSpeaking: () => _globalSpeakingRef.current,
+      onMeter: (m) => setVoiceMeter(m),
+      onBargeIn: () => {
+        if (!isOpenRef.current) return;
+        // User spoke while NX AI was speaking → immediately stop TTS, listen, and execute their new command!
+        cancelCurrentSpeech();
+        manualMicPausedRef.current = false;
+        if (openMicRestartTimerRef.current) {
+          clearTimeout(openMicRestartTimerRef.current);
+          openMicRestartTimerRef.current = null;
+        }
+        if (!micSessionActiveRef.current && !isListeningRef.current) {
+          startListeningRef.current?.(false);
+          setInterimText('✋ Ruka hoon — boliye, sun raha hoon...');
+        }
+      }
+    });
+    audioGuardRef.current = guard;
+    guard.start();
+
+    return () => {
+      guard.stop();
+      if (audioGuardRef.current === guard) audioGuardRef.current = null;
+      if (ignoredNoiseTimerRef.current) clearTimeout(ignoredNoiseTimerRef.current);
+      setVoiceMeter({ level: 0, isDominant: false });
+    };
+  }, [isOpen, speechSupported]);
 
   startListeningRef.current = startListening;
 
@@ -3314,6 +3432,27 @@ function HotelVoiceAgent({
                     title='Always-on "Hello NX" wake-word activation'
                   >
                     {wakeWordEnabled ? 'Hello NX' : 'NX OFF'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNoiseFilterEnabled((v) => {
+                        const next = !v;
+                        toast({
+                          message: next
+                            ? '🎯 Voice Focus ON — Surrounding noise filter & sirf close/dominant voice active!'
+                            : 'Voice Focus OFF — Sabhi sound capture honge.',
+                          type: 'info'
+                        });
+                        return next;
+                      });
+                    }}
+                    className={`px-2 py-1 rounded-lg text-[10px] font-black cursor-pointer ${
+                      noiseFilterEnabled ? 'bg-violet-400 text-gray-950' : 'bg-gray-800 text-gray-400'
+                    }`}
+                    title="Dominant Voice Focus — Ignores surrounding background noise & focuses on closest speaker"
+                  >
+                    {noiseFilterEnabled ? 'Focus ON' : 'Focus OFF'}
                   </button>
                   <button
                     type="button"
@@ -3666,20 +3805,24 @@ function HotelVoiceAgent({
                   <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-[10.5px] font-black">
                     <span className="flex items-center gap-1.5">
                       <Volume2 size={12} className="animate-pulse text-emerald-600" />
-                      <span>AI Speaking...</span>
+                      <span>AI Speaking... (Bich me bol kar rok sakte hain)</span>
                     </span>
                     <button
                       type="button"
                       onClick={() => {
-                        try { window.speechSynthesis?.cancel(); } catch (_) {}
-                        _globalSpeakingRef.current = false;
-                        setIsSpeaking(false);
+                        cancelCurrentSpeech();
                         startListening();
                       }}
-                      className="px-2 py-0.5 rounded bg-white border border-emerald-300 text-[9.5px] font-black cursor-pointer"
+                      className="px-2 py-0.5 rounded bg-white border border-emerald-300 text-[9.5px] font-black cursor-pointer shrink-0"
                     >
-                      Interrupt & Speak
+                      Stop & Speak
                     </button>
+                  </div>
+                )}
+
+                {ignoredNoiseHint && (
+                  <div className="px-3 py-1 rounded-xl bg-gray-100 border border-gray-200 text-gray-600 text-[10px] font-bold flex items-center justify-between">
+                    <span>{ignoredNoiseHint}</span>
                   </div>
                 )}
 
@@ -3758,6 +3901,23 @@ function HotelVoiceAgent({
                   ))
                 )}
               </div>
+
+              {/* Live Dominant-Voice Focus Meter (shows close voice lock vs room noise) */}
+              {(isListening || isSpeaking) && noiseFilterEnabled && (
+                <div className="px-3 py-1 bg-gray-50 border-t border-gray-100 flex items-center gap-2">
+                  <span className="text-[9.5px] font-black uppercase tracking-wider text-gray-500 shrink-0">
+                    {voiceMeter.isDominant ? '🎯 Voice Locked' : isSpeaking ? '✋ Bolne par rukega' : '🔇 Noise Filter'}
+                  </span>
+                  <div className="flex-1 h-1.5 bg-gray-200 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-75 ${
+                        voiceMeter.isDominant ? 'bg-emerald-500' : 'bg-gray-400'
+                      }`}
+                      style={{ width: `${Math.max(4, voiceMeter.level)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
 
               {/* Mic Diagnostics / Error Banner (only when browser reports a mic issue) */}
               {micError && !isListening && (
