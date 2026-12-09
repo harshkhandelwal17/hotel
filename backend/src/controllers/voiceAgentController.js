@@ -1197,3 +1197,63 @@ exports.transcribeWithWhisper = async (req, res) => {
     return res.status(200).json({ success: false, fallbackToBrowser: true, reason: err.message });
   }
 };
+
+// Lightweight per-user sliding-window rate limiter for NX AI Agent (45 req/min)
+const _agentRateBuckets = new Map();
+function checkAgentRateLimit(uid) {
+  const now = Date.now();
+  const windowMs = 60 * 1000;
+  const arr = (_agentRateBuckets.get(uid) || []).filter((ts) => now - ts < windowMs);
+  if (arr.length >= 45) return false;
+  arr.push(now);
+  _agentRateBuckets.set(uid, arr);
+  return true;
+}
+
+// @desc    NX AI Hotel Operations Agent — Tool-Driven, Context-Aware Multi-Step Orchestrator
+// @route   POST /api/voice-agent/agent
+// @access  Private (Protected + Per-Hotel aiVoiceEnabled Gate)
+exports.runAgentQuery = async (req, res, next) => {
+  try {
+    const uid = String(req.user?.id || req.user?._id || '');
+    if (!checkAgentRateLimit(uid)) {
+      return res.status(429).json({
+        success: false,
+        message: 'Bahut zyada requests ho gayi hain — kripya 1 minute baad try karein.'
+      });
+    }
+
+    const { transcript = '', hostel = 'all' } = req.body || {};
+    const clean = String(transcript || '').trim();
+    if (!clean) {
+      return res.status(400).json({ success: false, message: 'Transcript is required' });
+    }
+
+    const { runHotelAgent } = require('../services/aiAgent/agentOrchestrator');
+    const result = await runHotelAgent({
+      transcript: clean,
+      user: req.user,
+      hostelScope: hostel || 'all'
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: result
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+// @desc    Discover authorized NX AI backend tool catalog for current user's role
+// @route   GET /api/voice-agent/tools
+// @access  Private
+exports.getAgentTools = async (req, res) => {
+  const { getToolCatalogForRole } = require('../services/aiAgent/toolRegistry');
+  const tools = getToolCatalogForRole(req.user?.role || 'receptionist');
+  return res.status(200).json({
+    success: true,
+    count: tools.length,
+    data: tools
+  });
+};

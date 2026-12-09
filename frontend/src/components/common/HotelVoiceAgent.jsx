@@ -17,6 +17,7 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { parseHotelVoiceCommand, devanagariToHinglish } from '../../utils/voiceCommandParser';
+import { dispatchVoiceFrontendAction } from '../../utils/voiceActionDispatcher';
 import { apiCache } from '../../utils/apiCache';
 import { useToast } from '../ui/Toast';
 
@@ -857,6 +858,48 @@ function HotelVoiceAgent({
         }
 
         const { rooms, activeStays, reservations } = await loadLiveContext();
+
+        // 0A0. NX AI SERVER-SIDE TOOL-DRIVEN AGENT ORCHESTRATOR
+        // Handles context-aware multi-turn follow-ups ("isme cash kitna?", "aur kal ka?", "dono ka difference"),
+        // multi-step financial summaries, property comparisons, foreign guests/FRRO, room details, pending dues,
+        // and validated frontend navigation+filters — while skipping active local multi-turn form flows (Check-In etc.)
+        const inActiveLocalWriteFlow = Boolean(
+          pendingActionRef.current ||
+          ['CHECK_IN', 'CHECK_OUT', 'EXTEND_STAY', 'COLLECT_PAYMENT', 'QUERY_GUEST_DISAMBIGUATE'].includes(agentMemoryRef.current?.lastIntent)
+        );
+        if (!inActiveLocalWriteFlow) {
+          try {
+            const agRes = await axios.post(
+              `${API}/api/voice-agent/agent`,
+              {
+                transcript: clean,
+                hostel: globalProperty && globalProperty !== 'all' ? globalProperty : 'all'
+              },
+              { timeout: 6000 }
+            );
+            const ag = agRes.data?.data;
+            if (ag?.handled) {
+              pushMsg('agent', ag.replyText, { card: ag.card || null });
+              if (ag.frontendAction) {
+                dispatchVoiceFrontendAction(ag.frontendAction, {
+                  navigate,
+                  userRole: user?.role || '',
+                  modalHandlers: {
+                    police_report: onOpenPoliceReport,
+                    shortcuts: onOpenShortcuts,
+                    language: onOpenLanguageSettings,
+                    change_password: onOpenChangePassword,
+                    command_palette: onOpenCommandPalette
+                  }
+                });
+              }
+              speakAndListen(ag.replySpoken || ag.replyText, ag.replySpoken || ag.replyText, true);
+              return;
+            }
+          } catch (_) {
+            // Gracefully fall through to deterministic local NLU if server agent is unavailable
+          }
+        }
 
         // 0A1. SMART HYBRID SEMANTIC ENGINE (Fast <1ms local + Ollama AI for any unseen permutation):
         // Step 1: In-house NLP + self-learning brain handles clear hotel workflows & queries in <1ms.
@@ -3304,6 +3347,21 @@ function HotelVoiceAgent({
                     >
                       {m.text}
                     </div>
+                    {m.card && Array.isArray(m.card.rows) && m.card.rows.length > 0 && (
+                      <div className="mt-1.5 w-[94%] bg-white border border-gray-200 rounded-2xl p-2.5 shadow-xs space-y-1">
+                        {m.card.title && (
+                          <div className="text-[10px] font-black uppercase tracking-wider text-gray-500 border-b border-gray-100 pb-1">
+                            {m.card.title}
+                          </div>
+                        )}
+                        {m.card.rows.map((row, rIdx) => (
+                          <div key={rIdx} className="flex items-center justify-between gap-2 text-[11px] py-0.5 border-b border-gray-50 last:border-0">
+                            <span className="font-semibold text-gray-700 truncate">{row.label}</span>
+                            <span className="font-mono font-black text-gray-950 shrink-0">{row.value}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     {m.slots && m.slots.length > 0 && (
                       <div className="mt-1.5 flex flex-wrap gap-1 max-w-[95%]">
                         {m.slots.map((sl, sIdx) => (

@@ -16,7 +16,9 @@ const {
   recordVoiceAudit,
   getVoiceAuditLogs,
   interpretVoiceWithAI,
-  transcribeWithWhisper
+  transcribeWithWhisper,
+  runAgentQuery,
+  getAgentTools
 } = require('../controllers/voiceAgentController');
 
 const requireAiVoiceEnabled = async (req, res, next) => {
@@ -53,6 +55,8 @@ const requireAiVoiceEnabled = async (req, res, next) => {
 
 router.use(protect);
 router.use(requireAiVoiceEnabled);
+router.post('/agent', runAgentQuery);
+router.get('/tools', getAgentTools);
 router.post('/interpret', interpretVoiceWithAI);
 router.post('/transcribe', transcribeWithWhisper);
 router.get('/capabilities', getVoiceCapabilities);

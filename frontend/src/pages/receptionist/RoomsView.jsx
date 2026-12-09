@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { useOutletContext, Link, useNavigate } from 'react-router-dom';
+import { useOutletContext, Link, useNavigate, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import {
   Users,
@@ -40,7 +40,20 @@ const RoomsView = () => {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const searchInputRef = useRef(null);
-  const [filter, setFilter] = useState('all'); // 'all' | 'available' | 'occupied' | 'dirty' | 'maintenance'
+  const [searchParams] = useSearchParams();
+  const [filter, setFilter] = useState(() => {
+    const s = (searchParams.get('status') || '').toLowerCase();
+    if (s === 'vacant' || s === 'available') return 'available';
+    if (['occupied', 'dirty', 'maintenance'].includes(s)) return s;
+    return 'all';
+  }); // 'all' | 'available' | 'occupied' | 'dirty' | 'maintenance'
+
+  useEffect(() => {
+    const s = (searchParams.get('status') || '').toLowerCase();
+    if (!s) return;
+    if (s === 'vacant' || s === 'available') setFilter('available');
+    else if (['occupied', 'dirty', 'maintenance', 'all'].includes(s)) setFilter(s);
+  }, [searchParams]);
 
   useEffect(() => {
     const handleKeyDown = (e) => {

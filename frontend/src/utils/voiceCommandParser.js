@@ -1384,7 +1384,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   }
 
   // 2C. INTENT: ROOM MAINTENANCE / ACTIVATE / HOUSEKEEPING
-  if (effectiveRoomNumber && /\bmaintenance\b/i.test(lower)) {
+  if (effectiveRoomNumber && (/\bmaintenance\b/i.test(lower) || /\b(?:active\s*(?:kar|kardo|karna)|chalu\s*(?:kar|kardo))\b|एक्टिव\s*कर/i.test(original))) {
     const isResolve = /\b(?:hata|resolve|end|fix|fixed|theek|thik|ho\s*gaya|active|chalu|ready|complete)\b/i.test(original)
       || /(?:हटा|ठीक|हो\s*गया|चालू|एक्टिव|पूरा)/.test(original);
     return {
@@ -1605,7 +1605,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   if (/\bexpenses\b/i.test(lower) && totalAmount === null && paidAmount === null && !/\b(?:kholo|open|dikhao|show|jao)\b/i.test(original)) {
     return { intent: 'QUERY_EXPENSES', raw: original, norm, entities: {} };
   }
-  if (/\brestaurant\b/i.test(lower) && !/\b(?:kholo|open|jao)\b/i.test(original) && (/\b(?:sale|sales|bill|order|orders|kitna|kitni|kitne|kamai|collection|batao|status)\b/i.test(original) || /(?:सेल|कितनी|कितने|कमाई|बिल|ऑर्डर|बताओ)/.test(original))) {
+  if (/\brestaurant\b/i.test(lower) && !/\b(?:kholo|open|jao|history)\b/i.test(`${lower} ${original}`) && (/\b(?:sale|sales|bill|order|orders|kitna|kitni|kitne|kamai|collection|batao|status)\b/i.test(original) || /(?:सेल|कितनी|कितने|कमाई|बिल|ऑर्डर|बताओ)/.test(original))) {
     return { intent: 'QUERY_RESTAURANT', raw: original, norm, entities: {} };
   }
   if (/\blaundry\b/i.test(lower) && !/\b(?:kholo|open|jao)\b/i.test(original)) {
@@ -1684,7 +1684,8 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
 
   if (
     (/\b(?:room\s*rate|tariff|kiraya|price\s*list|rooms?\s*kitne\s*ka)\b/i.test(original) || /(?:रूम\s*(?:रेट|किराया)|कितने\s*का\s*है)/.test(original)) &&
-    !roomNumber && !occupants && !mobileNumber
+    !roomNumber && !occupants && !mobileNumber &&
+    !/\b(?:change|badlo|update|edit|set)\b|बदलो/i.test(original)
   ) {
     return { intent: 'QUERY_VACANT', raw: original, norm, entities: {} };
   }
@@ -1702,7 +1703,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   if (
     agentMemory?.lastIntent !== 'CHECK_IN' &&
     !isCheckInLike &&
-    !/\b(?:directory|page|tab)\b/i.test(`${lower} ${original}`) &&
+    !/\b(?:directory|page|tab|payment\s*history|booking\s*history|food\s*history|order\s*history|restaurant\s*history)\b/i.test(`${lower} ${original}`) &&
     (detailNameM ||
       (/\b(?:guest\s*record|guest\s*history|customer\s*detail|purana\s*guest|pehle\s*aaya)\b/i.test(original) || /(?:गेस्ट\s*(?:रिकॉर्ड|हिस्ट्री)|पुराना\s*गेस्ट|पहले\s*आया)/.test(original)) ||
       (/\bguest\b/i.test(original) && (guestName || mobileNumber) && occupants === null && !/\bcheckin\b/i.test(lower)))
@@ -1740,7 +1741,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   if (/\b(?:shortcuts?|keyboard\s*shortcuts?)\b/i.test(original) || /शॉर्टकट/.test(original)) {
     return { intent: 'OPEN_MODAL', raw: original, norm, entities: { modal: 'shortcuts', label: 'Keyboard Shortcuts' } };
   }
-  if (/\b(?:language\s*settings?|change\s*language|bhasha\s*(?:change|badlo|settings?)|hindi\s*(?:me|mein)\s*karo|english\s*(?:me|mein)\s*karo)\b/i.test(original) || /(?:भाषा\s*(?:बदलो|सेटिंग)|हिंदी\s*में\s*करो|इंग्लिश\s*में\s*करो)/.test(original)) {
+  if (/\b(?:language\s*(?:settings?|change|badlo)|change\s*language|bhasha\s*(?:change|badlo|settings?)|hindi\s*(?:me|mein)\s*karo|english\s*(?:me|mein)\s*karo)\b/i.test(original) || /(?:भाषा\s*(?:बदलो|सेटिंग)|हिंदी\s*में\s*करो|इंग्लिश\s*में\s*करो)/.test(original)) {
     return { intent: 'OPEN_MODAL', raw: original, norm, entities: { modal: 'language', label: 'Language Settings' } };
   }
   if (/\b(?:change\s*password|password\s*(?:change|badlo|update|reset))\b/i.test(original) || /(?:पासवर्ड\s*(?:बदलो|चेंज))/.test(original)) {
@@ -1766,7 +1767,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   if (/\b(?:running\s*kot|kot\s*list|tables?\s*floor|table\s*view|table\s*status|restaurant\s*tables?|all\s*tables?)\b/i.test(combinedText) || /(?:रनिंग\s*केओटी|टेबल\s*स्टेटस)/.test(original)) {
     return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/pos?tab=tables', label: 'Restaurant Tables & Running KOTs' } };
   }
-  if (/\b(?:restaurant\s*history|food\s*history|pos\s*history|food\s*bills?|restaurant\s*bills?|purane\s*food\s*orders?)\b/i.test(combinedText) || /(?:रेस्टोरेंट\s*हिस्ट्री|फूड\s*बिल)/.test(original)) {
+  if (/\b(?:restaurant\s*history|food\s*(?:order\s*)?history|pos\s*history|food\s*bills?|restaurant\s*bills?|purane\s*food\s*orders?)\b/i.test(combinedText) || /(?:रेस्टोरेंट\s*हिस्ट्री|फूड\s*बिल)/.test(original)) {
     return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/pos?tab=history', label: 'Restaurant Order History' } };
   }
 
