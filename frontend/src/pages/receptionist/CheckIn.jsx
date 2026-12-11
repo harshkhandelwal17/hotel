@@ -901,47 +901,60 @@ const CheckIn = () => {
     if (!hostelId) return;
 
     let isMounted = true;
-    const checkWaStatus = async () => {
+    const checkWaStatus = async (force = false) => {
+      if (!force && typeof document !== 'undefined' && document.hidden) return;
       try {
         const res = await axios.get(`${API}/api/whatsapp/status?hostelId=${encodeURIComponent(hostelId)}&_t=${Date.now()}`);
         if (isMounted && res.data?.success) {
-          setWaSyncEnabled(!!res.data.data.whatsappSyncEnabled);
-          if (res.data.data.aiOcrEnabled !== undefined) {
-            setAiOcrEnabled(!!res.data.data.aiOcrEnabled);
+          const d = res.data.data;
+          setWaSyncEnabled((prev) => (prev === !!d.whatsappSyncEnabled ? prev : !!d.whatsappSyncEnabled));
+          if (d.aiOcrEnabled !== undefined) {
+            setAiOcrEnabled((prev) => (prev === !!d.aiOcrEnabled ? prev : !!d.aiOcrEnabled));
           }
-          if (res.data.data.digitalAadhaarEnabled !== undefined) {
-            setDigitalAadhaarEnabled(!!res.data.data.digitalAadhaarEnabled);
+          if (d.digitalAadhaarEnabled !== undefined) {
+            setDigitalAadhaarEnabled((prev) => (prev === !!d.digitalAadhaarEnabled ? prev : !!d.digitalAadhaarEnabled));
           }
-          if (res.data.data.hostelName) {
-            setPropertyData({
-              name: res.data.data.hostelName,
-              address: res.data.data.hostelAddress,
-              contactNumber: res.data.data.hostelContact,
-              email: res.data.data.hostelEmail
+          if (d.hostelName) {
+            setPropertyData((prev) => {
+              if (
+                prev &&
+                prev.name === d.hostelName &&
+                prev.address === d.hostelAddress &&
+                prev.contactNumber === d.hostelContact &&
+                prev.email === d.hostelEmail
+              ) {
+                return prev;
+              }
+              return {
+                name: d.hostelName,
+                address: d.hostelAddress,
+                contactNumber: d.hostelContact,
+                email: d.hostelEmail
+              };
             });
           }
-          setWaStatus(res.data.data.status);
-          setWaPhone(res.data.data.phone || '');
-          apiCache.set(`wa_status_${hostelId}`, { status: res.data.data.status, phone: res.data.data.phone || '' });
-          setWaPairing(!!res.data.data.pairing);
-          if (res.data.data.status === 'connected' || res.data.data.pairing) {
-            setWaQr(null);
-          } else if (res.data.data.qr) {
-            setWaQr(res.data.data.qr);
-          } else if (res.data.data.status === 'disconnected') {
-            setWaQr(null);
+          setWaStatus((prev) => (prev === d.status ? prev : d.status));
+          setWaPhone((prev) => (prev === (d.phone || '') ? prev : (d.phone || '')));
+          apiCache.set(`wa_status_${hostelId}`, { status: d.status, phone: d.phone || '' });
+          setWaPairing((prev) => (prev === !!d.pairing ? prev : !!d.pairing));
+          if (d.status === 'connected' || d.pairing) {
+            setWaQr((prev) => (prev === null ? prev : null));
+          } else if (d.qr) {
+            setWaQr((prev) => (prev === d.qr ? prev : d.qr));
+          } else if (d.status === 'disconnected') {
+            setWaQr((prev) => (prev === null ? prev : null));
           }
         }
       } catch (_) {}
     };
 
-    checkWaStatus();
+    checkWaStatus(true);
     let pollTimer;
     if (waModalOpen || waStatus === 'connecting' || waPairing) {
-      pollTimer = setInterval(checkWaStatus, 2000);
+      pollTimer = setInterval(() => checkWaStatus(false), 3000);
     } else {
       // Lightweight background health check (25s) avoids hammering MongoDB and VPS
-      pollTimer = setInterval(checkWaStatus, 25000);
+      pollTimer = setInterval(() => checkWaStatus(false), 25000);
     }
     return () => {
       isMounted = false;

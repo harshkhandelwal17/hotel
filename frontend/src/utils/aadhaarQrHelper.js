@@ -801,8 +801,8 @@ export async function scanAadhaarQrFromImage(imageSource, options = {}) {
     if (!rawQr && ctx) {
       // Yield to browser paint before heavy canvas operations so UI NEVER freezes on image upload
       const yieldFrame = () => new Promise((resolve) => setTimeout(resolve, 12));
-      const scanStartedAt = Date.now();
-      const MAX_SCAN_BUDGET_MS = side === 'front' ? 900 : 4200;
+      let scanStartedAt = Date.now();
+      const MAX_SCAN_BUDGET_MS = side === 'front' ? 1600 : 4200;
 
       // Optimal canvas bounds for dense Version 25-40 Aadhaar QR modules (1500px keeps sharp dots at 2x speed)
       const MAX_SIDE = 1500;
@@ -882,6 +882,10 @@ export async function scanAadhaarQrFromImage(imageSource, options = {}) {
         rawQr = await tryNativeBarcodeDetector(canvas);
         if (rawQr) break;
         rawQr = await decodeZxingWasm(canvas, side !== 'front' && (!isSubCrop || rIdx <= 2));
+        if (rIdx === 0) {
+          // Reset timer after first pass so cold WASM initialization doesn't truncate crop #2 on front cutout Aadhaar cards
+          scanStartedAt = Date.now();
+        }
         if (rawQr) break;
         if (side !== 'front') {
           await yieldFrame();

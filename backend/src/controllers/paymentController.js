@@ -151,7 +151,8 @@ exports.getPayments = async (req, res, next) => {
         populate: { path: 'room', select: 'roomNumber roomType' }
       })
       .sort('-paymentDate')
-      .limit(3000);
+      .limit(1500)
+      .lean();
 
     res.status(200).json({ success: true, count: payments.length, data: payments });
   } catch (error) {

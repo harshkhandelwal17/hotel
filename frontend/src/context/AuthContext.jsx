@@ -5,6 +5,9 @@ import { apiCache } from '../utils/apiCache';
 export const AuthContext = createContext();
 export const useAuth = () => useContext(AuthContext);
 
+// Prevent hung network sockets on flaky hotel Wi-Fi from locking UI spinners forever
+axios.defaults.timeout = 20000;
+
 // Set Bearer header synchronously on module load if token exists so child useEffects never race without auth
 const initialStoredToken = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
 if (initialStoredToken) {
