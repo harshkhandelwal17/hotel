@@ -299,4 +299,9 @@ const hostelSchema = new mongoose.Schema({
   }]
 }, { timestamps: true });
 
+hostelSchema.index({ owner: 1 });
+hostelSchema.index({ onboardedBy: 1 });
+hostelSchema.index({ assignedSalesAgent: 1 });
+hostelSchema.index({ whatsappSyncEnabled: 1 });
+
 module.exports = mongoose.model('Hostel', hostelSchema);

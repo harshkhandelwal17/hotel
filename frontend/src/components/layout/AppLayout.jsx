@@ -99,17 +99,26 @@ const AppLayout = ({ children }) => {
 
   const [notifPropertyFilter, setNotifPropertyFilter] = useState('all');
 
-  const fetchCheckInNotifications = async () => {
+  const lastNotifFetchRef = useRef(0);
+  const lastNotifSigRef = useRef('');
+  const fetchCheckInNotifications = async (force = false) => {
     if (!user) return;
+    if (!force && typeof document !== 'undefined' && document.hidden) return;
+    const now = Date.now();
+    if (!force && now - lastNotifFetchRef.current < 15000) return;
+    lastNotifFetchRef.current = now;
     try {
       const res = await axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/notifications?limit=40');
       if (res.data?.success) {
         const list = res.data.data || [];
-        setCheckInNotifications(list);
-        setUnreadCheckInsCount(res.data.unreadCount || 0);
-
-        // Update PWA native app badge on mobile home screen
-        updatePwaAppBadge(res.data.unreadCount || 0);
+        const unread = res.data.unreadCount || 0;
+        const sig = `${unread}|${list.map((n) => `${n._id}:${n.isRead}`).join(',')}`;
+        if (sig !== lastNotifSigRef.current) {
+          lastNotifSigRef.current = sig;
+          setCheckInNotifications(list);
+          setUnreadCheckInsCount(unread);
+          updatePwaAppBadge(unread);
+        }
 
         // Detect new unread check-in or checkout notification for mobile alert
         const latestUnread = list.find(n => !n.isRead && (n.type === 'checkin' || n.type === 'checkout'));
@@ -164,9 +173,9 @@ const AppLayout = ({ children }) => {
 
   useEffect(() => {
     if (!user) return;
-    fetchCheckInNotifications();
-    const interval = setInterval(fetchCheckInNotifications, 18000);
-    const onFocus = () => fetchCheckInNotifications();
+    fetchCheckInNotifications(true);
+    const interval = setInterval(() => fetchCheckInNotifications(false), 25000);
+    const onFocus = () => fetchCheckInNotifications(false);
     window.addEventListener('focus', onFocus);
     return () => {
       clearInterval(interval);
@@ -353,18 +362,17 @@ const AppLayout = ({ children }) => {
 
   const [isAlertMuted, setIsAlertMuted] = useState(soundAlert.getMuteState());
 
+  const lastCheckoutAlertSigRef = useRef('');
   useEffect(() => {
     const isReceptionist = user?.role === 'receptionist';
 
-    const checkCheckouts = async () => {
+    const checkCheckouts = async (force = false) => {
       if (!user || user.role === 'superadmin') return;
+      if (!force && typeof document !== 'undefined' && document.hidden) return;
       try {
         let propQuery = globalProperty !== 'all' ? `&hostel=${globalProperty}` : '';
-        const res = await axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + `/api/stays?status=Active${propQuery}`);
-        const stays = res.data.data;
-        if (Array.isArray(stays)) {
-          apiCache.set(`stays_active_${globalProperty}`, stays);
-        }
+        const res = await axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + `/api/stays?status=Active&lite=true${propQuery}`);
+        const stays = res.data.data || [];
         const now = new Date();
         const upcoming = [];
 
@@ -429,7 +437,11 @@ const AppLayout = ({ children }) => {
           }
         });
         
-        setNotifications(upcoming);
+        const sig = upcoming.map((u) => `${u.id}:${u.type}:${u.text}`).join('|');
+        if (sig !== lastCheckoutAlertSigRef.current) {
+          lastCheckoutAlertSigRef.current = sig;
+          setNotifications(upcoming);
+        }
 
         // Play the concierge desk bell only for receptionist (double chime for overdue, single chime for 10m upcoming)
         if (isReceptionist) {
@@ -444,10 +456,10 @@ const AppLayout = ({ children }) => {
       }
     };
 
-    checkCheckouts();
-    const interval = setInterval(checkCheckouts, 30000); // Check every 30 seconds for precise time window
-    
-    const handlePropChange = () => checkCheckouts();
+    checkCheckouts(true);
+    const interval = setInterval(() => checkCheckouts(false), 30000); // Check every 30 seconds for precise time window
+
+    const handlePropChange = () => checkCheckouts(true);
     window.addEventListener('propertyChanged', handlePropChange);
     
     return () => {

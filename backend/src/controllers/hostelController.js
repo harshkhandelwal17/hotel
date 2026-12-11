@@ -117,10 +117,14 @@ exports.getHostels = async (req, res, next) => {
     } else {
       query = Hostel.find({ _id: req.user.assignedHostel });
     }
+    if (req.query.includeHistory !== 'true') {
+      query = query.select('-subscriptionHistory');
+    }
     const hostels = await query
       .populate('owner', 'name email phone')
       .populate('assignedSalesAgent', 'name email phone')
-      .populate('onboardedBy', 'name email phone');
+      .populate('onboardedBy', 'name email phone')
+      .lean();
     res.status(200).json({ success: true, data: hostels });
   } catch (error) {
     next(error);

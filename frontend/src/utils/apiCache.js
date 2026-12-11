@@ -41,7 +41,13 @@ export const apiCache = {
     window.dispatchEvent(new CustomEvent('hotelDataInvalidated', { detail: { prefix } }));
   },
 
-  clear: () => {
+  clear: (prefix = '') => {
+    if (prefix) {
+      for (const k of cache.keys()) {
+        if (k.includes(prefix)) cache.delete(k);
+      }
+      return;
+    }
     cache.clear();
     window.dispatchEvent(new CustomEvent('hotelDataInvalidated', { detail: { prefix: '' } }));
   }
@@ -52,8 +58,13 @@ export const notifyDataUpdated = (type = 'stays') => {
   apiCache.invalidate(type);
 };
 
-// Smart hover prefetching: warms up browser memory before the user even clicks!
+const _lastPrefetchMap = new Map();
+// Smart hover prefetching: warms up browser memory before the user even clicks (throttled per route)
 export const prefetchRoute = (path, globalProperty = 'all') => {
+  const throttleKey = `${path}_${globalProperty}`;
+  const now = Date.now();
+  if (now - (_lastPrefetchMap.get(throttleKey) || 0) < 12000) return;
+  _lastPrefetchMap.set(throttleKey, now);
   const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
   const propQuery = globalProperty !== 'all' ? `?hostel=${globalProperty}` : '';
   const ampQuery = globalProperty !== 'all' ? `&hostel=${globalProperty}` : '';

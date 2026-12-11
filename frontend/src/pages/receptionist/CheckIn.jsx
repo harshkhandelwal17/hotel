@@ -140,6 +140,7 @@ const CheckIn = () => {
   const [waPreviewImage, setWaPreviewImage] = useState(null);
   const [syncingWaMedia, setSyncingWaMedia] = useState(false);
   const [waFilterTab, setWaFilterTab] = useState('all');
+  const [waVisibleLimit, setWaVisibleLimit] = useState(24);
   const [waPairing, setWaPairing] = useState(false);
   const [waConnectTab, setWaConnectTab] = useState('code'); // 'code' (phone pairing) or 'qr' (QR scan)
   const [waPairingPhone, setWaPairingPhone] = useState('');
@@ -645,17 +646,35 @@ const CheckIn = () => {
 
 
   useEffect(() => {
-    sessionStorage.setItem(
-      'checkin_stayInfo',
-      JSON.stringify(stayInfo)
-    );
+    try {
+      sessionStorage.setItem('checkin_stayInfo', JSON.stringify(stayInfo));
+    } catch (_) {}
   }, [stayInfo]);
 
   useEffect(() => {
-    sessionStorage.setItem(
-      'checkin_guests',
-      JSON.stringify(guests)
-    );
+    const timer = setTimeout(() => {
+      try {
+        // Strip heavy local DataURLs & base64 photos so typing never blocks main thread or overflows sessionStorage
+        const lightGuests = guests.map((g) => {
+          const {
+            localFrontDataUrl,
+            localBackDataUrl,
+            photoBase64,
+            aadhaarData,
+            ...rest
+          } = g || {};
+          const lightAadhaar = aadhaarData && typeof aadhaarData === 'object'
+            ? (() => {
+                const { photoBase64: _pb, ...adRest } = aadhaarData;
+                return adRest;
+              })()
+            : aadhaarData;
+          return { ...rest, ...(lightAadhaar ? { aadhaarData: lightAadhaar } : {}) };
+        });
+        sessionStorage.setItem('checkin_guests', JSON.stringify(lightGuests));
+      } catch (_) {}
+    }, 450);
+    return () => clearTimeout(timer);
   }, [guests]);
 
   // =========================================================
@@ -1002,25 +1021,31 @@ const CheckIn = () => {
     }
 
     let isMounted = true;
+    let lastMediaSig = '';
     const fetchWaMedia = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
-        const res = await axios.get(`${API}/api/whatsapp/recent-media?hostelId=${encodeURIComponent(hostelId)}&_t=${Date.now()}`);
+        const res = await axios.get(`${API}/api/whatsapp/recent-media?hostelId=${encodeURIComponent(hostelId)}&limit=80&_t=${Date.now()}`);
         if (isMounted && res.data?.success) {
           const rawMedia = res.data.data || [];
           const sorted = [...rawMedia].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-          setWaRecentMedia(sorted);
+          const sig = sorted.map((m) => `${m._id}:${m.status}`).join('|');
+          if (sig !== lastMediaSig) {
+            lastMediaSig = sig;
+            setWaRecentMedia(sorted);
+          }
           if (res.data.whatsappStatus) {
-            setWaStatus(res.data.whatsappStatus);
+            setWaStatus((prev) => (prev === res.data.whatsappStatus ? prev : res.data.whatsappStatus));
           }
           if (res.data.phone) {
-            setWaPhone(res.data.phone);
+            setWaPhone((prev) => (prev === res.data.phone ? prev : res.data.phone));
           }
         }
       } catch (_) {}
     };
 
     fetchWaMedia();
-    const pollInterval = (waModalOpen || waStatus === 'connecting') ? 2500 : 5000;
+    const pollInterval = (waModalOpen || waStatus === 'connecting') ? 3500 : 8000;
     const interval = setInterval(fetchWaMedia, pollInterval);
     return () => {
       isMounted = false;
@@ -1108,15 +1133,37 @@ const CheckIn = () => {
         res.data.data.length > 0
       ) {
         const baseGuest = res.data.data[0];
-        
-        // 1. Immediately populate guest card on screen with zero lag (instant response)
+
+        // Guard: Never overwrite official Aadhaar QR verified details or fill hotel's own name from a stale test guest record!
+        const hotelNameNorm = String(currentHostel?.name || propertyData?.name || '').trim().toLowerCase();
+        const dbNameNorm = String(baseGuest?.fullName || '').trim().toLowerCase();
+        const looksLikeHotelProfile = Boolean(hotelNameNorm && dbNameNorm && dbNameNorm === hotelNameNorm);
+
         setGuests((prev) => {
           const updated = [...prev];
-          updated[index] = {
-            ...updated[index],
-            ...baseGuest,
-            isSearching: false
-          };
+          const cur = updated[index] || {};
+          if (looksLikeHotelProfile && cur.isAadhaarVerified) {
+            updated[index] = { ...cur, isSearching: false };
+            return updated;
+          }
+          if (cur.isAadhaarVerified) {
+            // Preserve verified UIDAI Aadhaar name, ID, gender, DOB, and address
+            updated[index] = {
+              ...cur,
+              _id: baseGuest._id,
+              companyName: cur.companyName || baseGuest.companyName || '',
+              gstin: cur.gstin || baseGuest.gstin || '',
+              ledgerBalance: baseGuest.ledgerBalance || 0,
+              isSearching: false
+            };
+          } else {
+            updated[index] = {
+              ...cur,
+              ...baseGuest,
+              fullName: looksLikeHotelProfile ? (cur.fullName || '') : (baseGuest.fullName || cur.fullName || ''),
+              isSearching: false
+            };
+          }
           return updated;
         });
 
@@ -1744,12 +1791,27 @@ const CheckIn = () => {
         axios.put(`${API}/api/whatsapp/mark-used/${mediaId}`).catch(() => {});
         setWaRecentMedia(prev => prev.map(m => m._id === mediaId ? { ...m, status: 'used' } : m));
 
-        // Auto-fill guest mobile from WhatsApp sender number & trigger returning-guest lookup!
+        // Auto-fill guest mobile ONLY if photo was sent by an external guest phone (NEVER hotel/reception's own phone!)
         const mediaObj = waRecentMedia.find(m => m._id === mediaId);
         const rawSender = (mediaObj?.senderPhone || '').replace(/\D/g, '');
         const isLidSender = rawSender.length > 13 || rawSender.startsWith('155');
         const clean10 = !isLidSender && rawSender.length >= 10 ? rawSender.slice(-10) : '';
-        if (clean10 && !(guestsRef.current[index]?.mobileNumber || '').trim()) {
+        const ownPhones10 = new Set(
+          [
+            waPhone,
+            propertyData?.contactNumber,
+            activeHostel?.contactNumber,
+            activeHostel?.owner?.phone,
+            selectedRoomDetails?.hostel?.contactNumber,
+            user?.phone
+          ]
+            .map((p) => String(p || '').replace(/\D/g, '').slice(-10))
+            .filter((p) => p.length === 10)
+        );
+        const isReceptionOrSelf =
+          mediaObj?.senderName === 'Reception Phone' ||
+          (clean10 && ownPhones10.has(clean10));
+        if (clean10 && !isReceptionOrSelf && !(guestsRef.current[index]?.mobileNumber || '').trim()) {
           setGuests(prev => {
             const updated = [...prev];
             if (updated[index] && !updated[index].mobileNumber) {
@@ -3972,6 +4034,9 @@ const CheckIn = () => {
                     <div className="sm:col-span-5 relative">
                       <input
                         type="text"
+                        name="nx_broker_name"
+                        autoComplete="new-password"
+                        data-lpignore="true"
                         placeholder="Broker / Auto Name"
                         value={stayInfo.commissionTo}
                         onFocus={() => setShowBrokerSuggestions(true)}
@@ -4313,7 +4378,8 @@ const CheckIn = () => {
                           Check for Photos
                         </button>
                       </div>
-                    ) : waRecentMedia.filter((m) => {
+                    ) : (() => {
+                      const filteredWa = waRecentMedia.filter((m) => {
                         if (waFilterTab === 'new' && m.status === 'used') return false;
                         if (waFilterTab === 'used' && m.status !== 'used') return false;
                         if (!waSearchTerm.trim()) return true;
@@ -4322,140 +4388,148 @@ const CheckIn = () => {
                           (m.senderPhone && m.senderPhone.includes(term)) ||
                           (m.senderName && m.senderName.toLowerCase().includes(term))
                         );
-                      }).length === 0 ? (
-                      <div className="bg-gray-50 rounded-2xl p-4 text-center text-xs font-bold text-gray-500">
-                        No photos match this filter
-                      </div>
-                    ) : (
-                      waRecentMedia
-                        .filter((m) => {
-                          if (waFilterTab === 'new' && m.status === 'used') return false;
-                          if (waFilterTab === 'used' && m.status !== 'used') return false;
-                          if (!waSearchTerm.trim()) return true;
-                          const term = waSearchTerm.toLowerCase();
-                          return (
-                            (m.senderPhone && m.senderPhone.includes(term)) ||
-                            (m.senderName && m.senderName.toLowerCase().includes(term))
-                          );
-                        })
-                        .map((media) => {
-                          const mediaUrl = media.imageUrl && media.imageUrl.startsWith('http')
-                            ? media.imageUrl
-                            : `${API}${media.imageUrl}`;
-                          const isUsed = media.status === 'used';
-                          const isRecent = (Date.now() - new Date(media.createdAt).getTime()) < 15 * 60 * 1000;
-                          const isLid = media.senderPhone && (media.senderPhone.startsWith('155') || media.senderPhone.length > 13);
-                          const displaySenderName = media.senderName || (isLid ? 'WhatsApp Contact' : `+${media.senderPhone}`);
-                          const displayPhone = isLid ? 'Via WhatsApp' : `+${media.senderPhone}`;
+                      });
+                      if (filteredWa.length === 0) {
+                        return (
+                          <div className="bg-gray-50 rounded-2xl p-4 text-center text-xs font-bold text-gray-500">
+                            No photos match this filter
+                          </div>
+                        );
+                      }
+                      const visibleWa = filteredWa.slice(0, waVisibleLimit);
+                      return (
+                        <>
+                          {visibleWa.map((media) => {
+                            const mediaUrl = media.imageUrl && media.imageUrl.startsWith('http')
+                              ? media.imageUrl
+                              : `${API}${media.imageUrl}`;
+                            const isUsed = media.status === 'used';
+                            const isRecent = (Date.now() - new Date(media.createdAt).getTime()) < 15 * 60 * 1000;
+                            const isLid = media.senderPhone && (media.senderPhone.startsWith('155') || media.senderPhone.length > 13);
+                            const displaySenderName = media.senderName || (isLid ? 'WhatsApp Contact' : `+${media.senderPhone}`);
+                            const displayPhone = isLid ? 'Via WhatsApp' : `+${media.senderPhone}`;
 
-                          return (
-                            <div
-                              key={media._id}
-                              className={`bg-white rounded-2xl border p-3 shadow-xs transition-all hover:shadow-md ${
-                                isUsed ? 'border-gray-200 bg-gray-50/40 opacity-85' : 'border-gray-200 hover:border-black'
-                              }`}
-                            >
-                              {/* SENDER INFO */}
-                              <div className="flex items-center justify-between gap-2 mb-2">
-                                <div className="min-w-0">
-                                  <p className="text-xs font-black text-gray-900 truncate">
-                                    {displaySenderName}
-                                  </p>
-                                  <p className="text-[10px] text-gray-500 font-bold truncate">
-                                    {displayPhone}
-                                  </p>
-                                </div>
-                                <div className="text-right shrink-0 flex items-center gap-1.5">
-                                  {isRecent && !isUsed && (
-                                    <span className="px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[8px] font-black uppercase tracking-wider animate-pulse">
-                                      NEW
-                                    </span>
-                                  )}
-                                  {isUsed && (
-                                    <span className="inline-flex items-center gap-0.5 bg-gray-100 text-gray-700 text-[9px] font-black px-1.5 py-0.5 rounded-full uppercase">
-                                      <CheckCircle2 size={10} className="text-emerald-600" /> Attached
-                                    </span>
-                                  )}
-                                  <span className="text-[10px] font-bold text-gray-400 block font-mono">
-                                    {getWaRelativeTime(media.createdAt)}
-                                  </span>
-                                </div>
-                              </div>
-
-                              {/* IMAGE PREVIEW */}
+                            return (
                               <div
-                                onClick={() => setWaPreviewImage(mediaUrl)}
-                                className="relative aspect-[16/10] rounded-xl overflow-hidden bg-gray-100 mb-2.5 cursor-pointer group border border-gray-200/80 flex items-center justify-center"
-                                title="Click to zoom preview"
+                                key={media._id}
+                                className={`bg-white rounded-2xl border p-3 shadow-xs transition-all hover:shadow-md ${
+                                  isUsed ? 'border-gray-200 bg-gray-50/40 opacity-85' : 'border-gray-200 hover:border-black'
+                                }`}
                               >
-                                <img
-                                  src={mediaUrl}
-                                  alt="WhatsApp ID"
-                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                                  onError={(e) => {
-                                    e.currentTarget.style.display = 'none';
-                                  }}
-                                />
-                                <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-[10px] font-black uppercase tracking-wider gap-1 backdrop-blur-[2px]">
-                                  <Search size={13} /> Zoom Photo
+                                {/* SENDER INFO */}
+                                <div className="flex items-center justify-between gap-2 mb-2">
+                                  <div className="min-w-0">
+                                    <p className="text-xs font-black text-gray-900 truncate">
+                                      {displaySenderName}
+                                    </p>
+                                    <p className="text-[10px] text-gray-500 font-bold truncate">
+                                      {displayPhone}
+                                    </p>
+                                  </div>
+                                  <div className="text-right shrink-0 flex items-center gap-1.5">
+                                    {isRecent && !isUsed && (
+                                      <span className="px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[8px] font-black uppercase tracking-wider animate-pulse">
+                                        NEW
+                                      </span>
+                                    )}
+                                    {isUsed && (
+                                      <span className="inline-flex items-center gap-0.5 bg-gray-100 text-gray-700 text-[9px] font-black px-1.5 py-0.5 rounded-full uppercase">
+                                        <CheckCircle2 size={10} className="text-emerald-600" /> Attached
+                                      </span>
+                                    )}
+                                    <span className="text-[10px] font-bold text-gray-400 block font-mono">
+                                      {getWaRelativeTime(media.createdAt)}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                {/* IMAGE PREVIEW */}
+                                <div
+                                  onClick={() => setWaPreviewImage(mediaUrl)}
+                                  className="relative aspect-[16/10] rounded-xl overflow-hidden bg-gray-100 mb-2.5 cursor-pointer group border border-gray-200/80 flex items-center justify-center"
+                                  title="Click to zoom preview"
+                                >
+                                  <img
+                                    src={mediaUrl}
+                                    alt="WhatsApp ID"
+                                    loading="lazy"
+                                    decoding="async"
+                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                    onError={(e) => {
+                                      e.currentTarget.style.display = 'none';
+                                    }}
+                                  />
+                                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-[10px] font-black uppercase tracking-wider gap-1 backdrop-blur-[2px]">
+                                    <Search size={13} /> Zoom Photo
+                                  </div>
+                                </div>
+
+                                {/* 1-CLICK ATTACH & OCR BUTTONS */}
+                                <div className="space-y-2 pt-2 border-t border-gray-100">
+                                  {guests.map((g, gIdx) => (
+                                    <div key={gIdx} className="space-y-1">
+                                      {guests.length > 1 && (
+                                        <div className="flex items-center justify-between text-[9px] font-black uppercase tracking-wider text-gray-500">
+                                          <span>Guest {gIdx + 1} {g.fullName ? `(${g.fullName.split(' ')[0]})` : ''}</span>
+                                          {gIdx === 0 && <span className="text-emerald-700">Primary</span>}
+                                        </div>
+                                      )}
+                                      <div className="grid grid-cols-2 gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleApplyWhatsAppPhoto(gIdx, mediaUrl, 'front', media._id)}
+                                          disabled={scanningOcr.index === gIdx && scanningOcr.side === 'front'}
+                                          className="py-1.5 px-2 bg-gray-900 hover:bg-black text-white text-[10px] font-black rounded-xl transition-all uppercase tracking-wider text-center active:scale-95 shadow-xs disabled:opacity-50 flex items-center justify-center gap-1"
+                                        >
+                                          {scanningOcr.index === gIdx && scanningOcr.side === 'front' ? (
+                                            <>
+                                              <RefreshCw size={10} className="animate-spin text-emerald-400" />
+                                              <span>Scanning...</span>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <FileText size={11} className="text-emerald-400" />
+                                              <span>+ Front ID</span>
+                                            </>
+                                          )}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleApplyWhatsAppPhoto(gIdx, mediaUrl, 'back', media._id)}
+                                          disabled={scanningOcr.index === gIdx && scanningOcr.side === 'back'}
+                                          className="py-1.5 px-2 bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black rounded-xl transition-all uppercase tracking-wider text-center active:scale-95 shadow-xs disabled:opacity-50 flex items-center justify-center gap-1"
+                                        >
+                                          {scanningOcr.index === gIdx && scanningOcr.side === 'back' ? (
+                                            <>
+                                              <RefreshCw size={10} className="animate-spin" />
+                                              <span>Scanning...</span>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <RotateCcw size={11} />
+                                              <span>+ Back ID</span>
+                                            </>
+                                          )}
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ))}
                                 </div>
                               </div>
-
-                              {/* 1-CLICK ATTACH & OCR BUTTONS */}
-                              <div className="space-y-2 pt-2 border-t border-gray-100">
-                                {guests.map((g, gIdx) => (
-                                  <div key={gIdx} className="space-y-1">
-                                    {guests.length > 1 && (
-                                      <div className="flex items-center justify-between text-[9px] font-black uppercase tracking-wider text-gray-500">
-                                        <span>Guest {gIdx + 1} {g.fullName ? `(${g.fullName.split(' ')[0]})` : ''}</span>
-                                        {gIdx === 0 && <span className="text-emerald-700">Primary</span>}
-                                      </div>
-                                    )}
-                                    <div className="grid grid-cols-2 gap-1.5">
-                                      <button
-                                        type="button"
-                                        onClick={() => handleApplyWhatsAppPhoto(gIdx, mediaUrl, 'front', media._id)}
-                                        disabled={scanningOcr.index === gIdx && scanningOcr.side === 'front'}
-                                        className="py-1.5 px-2 bg-gray-900 hover:bg-black text-white text-[10px] font-black rounded-xl transition-all uppercase tracking-wider text-center active:scale-95 shadow-xs disabled:opacity-50 flex items-center justify-center gap-1"
-                                      >
-                                        {scanningOcr.index === gIdx && scanningOcr.side === 'front' ? (
-                                          <>
-                                            <RefreshCw size={10} className="animate-spin text-emerald-400" />
-                                            <span>Scanning...</span>
-                                          </>
-                                        ) : (
-                                          <>
-                                            <FileText size={11} className="text-emerald-400" />
-                                            <span>+ Front ID</span>
-                                          </>
-                                        )}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleApplyWhatsAppPhoto(gIdx, mediaUrl, 'back', media._id)}
-                                        disabled={scanningOcr.index === gIdx && scanningOcr.side === 'back'}
-                                        className="py-1.5 px-2 bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black rounded-xl transition-all uppercase tracking-wider text-center active:scale-95 shadow-xs disabled:opacity-50 flex items-center justify-center gap-1"
-                                      >
-                                        {scanningOcr.index === gIdx && scanningOcr.side === 'back' ? (
-                                          <>
-                                            <RefreshCw size={10} className="animate-spin" />
-                                            <span>Scanning...</span>
-                                          </>
-                                        ) : (
-                                          <>
-                                            <RotateCcw size={11} />
-                                            <span>+ Back ID</span>
-                                          </>
-                                        )}
-                                      </button>
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          );
-                        })
-                    )}
+                            );
+                          })}
+                          {filteredWa.length > waVisibleLimit && (
+                            <button
+                              type="button"
+                              onClick={() => setWaVisibleLimit((n) => n + 24)}
+                              className="w-full py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-xs font-black cursor-pointer"
+                            >
+                              Load More Photos ({filteredWa.length - waVisibleLimit} remaining)
+                            </button>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
                 </div>
               </aside>
@@ -4658,6 +4732,9 @@ const CheckIn = () => {
 
                     <input
                       type="tel"
+                      name={`nx_guest_mobile_${index}`}
+                      autoComplete="new-password"
+                      data-lpignore="true"
                       required={index === 0 && !guest.isForeignGuest}
                       placeholder={
                         guest.isForeignGuest
@@ -4689,6 +4766,9 @@ const CheckIn = () => {
 
                     <input
                       type="text"
+                      name={`nx_guest_fullname_${index}`}
+                      autoComplete="new-password"
+                      data-lpignore="true"
                       required
                       placeholder="Guest full name"
                       value={

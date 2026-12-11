@@ -83,8 +83,7 @@ const RoomsView = () => {
       await axios.post(`${API}/api/rooms/seed-starter`, {
         hostelId: globalProperty !== 'all' ? globalProperty : undefined
       });
-      apiCache.clear(`rooms_${globalProperty}`);
-      window.dispatchEvent(new Event('hotelDataInvalidated'));
+      apiCache.invalidate('rooms');
       fetchData();
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to seed starter rooms');
@@ -104,7 +103,7 @@ const RoomsView = () => {
     // 2. Persist to MongoDB server so all staff/devices see it in real-time
     try {
       await axios.patch(`${API}/api/rooms/${roomId}/housekeeping`, { status });
-      apiCache.clear(`rooms_${globalProperty}`);
+      apiCache.delete(`rooms_${globalProperty}`);
     } catch (err) {
       console.error('Failed to update housekeeping on server', err);
     }

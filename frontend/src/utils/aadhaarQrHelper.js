@@ -799,9 +799,14 @@ export async function scanAadhaarQrFromImage(imageSource, options = {}) {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
     if (!rawQr && ctx) {
-      // Optimal canvas bounds for dense Version 25-40 Aadhaar QR modules
-      const MAX_SIDE = 1900;
-      const MIN_CROP_TARGET = 920;
+      // Yield to browser paint before heavy canvas operations so UI NEVER freezes on image upload
+      const yieldFrame = () => new Promise((resolve) => setTimeout(resolve, 12));
+      const scanStartedAt = Date.now();
+      const MAX_SCAN_BUDGET_MS = side === 'front' ? 900 : 4200;
+
+      // Optimal canvas bounds for dense Version 25-40 Aadhaar QR modules (1500px keeps sharp dots at 2x speed)
+      const MAX_SIDE = 1500;
+      const MIN_CROP_TARGET = 860;
 
       const drawRegion = (region, scale = 1, angleDeg = 0, upscaleSmall = false) => {
         const sx = Math.round(region.x * originalW);
@@ -812,7 +817,7 @@ export async function scanAadhaarQrFromImage(imageSource, options = {}) {
         let dh = Math.round(sh * scale);
         const longest = Math.max(dw, dh);
         if (upscaleSmall && longest < MIN_CROP_TARGET) {
-          const upFactor = Math.min(3.2, MIN_CROP_TARGET / Math.max(1, longest));
+          const upFactor = Math.min(2.8, MIN_CROP_TARGET / Math.max(1, longest));
           dw = Math.round(dw * upFactor);
           dh = Math.round(dh * upFactor);
         } else if (longest > MAX_SIDE) {
@@ -842,47 +847,57 @@ export async function scanAadhaarQrFromImage(imageSource, options = {}) {
       const FULL = { x: 0, y: 0, w: 1, h: 1 };
       const isPortrait = originalH > originalW * 1.1;
 
-      // IMPORTANT: Real Indian cut-out/laminated Aadhaar cards VERY OFTEN have the QR on the FRONT right/bottom,
-      // and PVC/new cards have tiny dense QRs in a corner! Scan corner quadrants upscaled on BOTH sides.
-      const regions = isPortrait
+      // Front ID usually has NO QR (except cut-out / e-Aadhaar) — run ONLY quick full-frame + lower-right check so uploads never freeze UI!
+      const regions = side === 'front'
         ? [
             FULL,
-            { x: 0.05, y: 0.40, w: 0.90, h: 0.58 }, // Bottom half (portrait Aadhaar back/cut-out)
-            { x: 0.35, y: 0.45, w: 0.65, h: 0.55 }, // Bottom-right corner
-            { x: 0.00, y: 0.45, w: 0.65, h: 0.55 }, // Bottom-left corner (rotated portrait)
-            { x: 0.35, y: 0.00, w: 0.65, h: 0.55 }, // Top-right corner
-            { x: 0.12, y: 0.15, w: 0.76, h: 0.70 }  // Center
+            isPortrait ? { x: 0.25, y: 0.45, w: 0.75, h: 0.55 } : { x: 0.40, y: 0.22, w: 0.60, h: 0.78 }
           ]
-        : [
-            FULL,
-            { x: 0.42, y: 0.25, w: 0.58, h: 0.75 }, // Bottom-right / Right-lower (most Aadhaar QRs)
-            { x: 0.38, y: 0.00, w: 0.62, h: 0.92 }, // Right half
-            { x: 0.05, y: 0.38, w: 0.90, h: 0.62 }, // Bottom half
-            { x: 0.00, y: 0.00, w: 0.60, h: 0.75 }, // Top-left / Left-half (upside-down card)
-            { x: 0.42, y: 0.00, w: 0.58, h: 0.62 }, // Top-right
-            { x: 0.14, y: 0.12, w: 0.72, h: 0.76 }  // Center
-          ];
+        : (isPortrait
+          ? [
+              FULL,
+              { x: 0.05, y: 0.40, w: 0.90, h: 0.58 }, // Bottom half (portrait Aadhaar back/cut-out)
+              { x: 0.35, y: 0.45, w: 0.65, h: 0.55 }, // Bottom-right corner
+              { x: 0.00, y: 0.45, w: 0.65, h: 0.55 }, // Bottom-left corner (rotated portrait)
+              { x: 0.35, y: 0.00, w: 0.65, h: 0.55 }, // Top-right corner
+              { x: 0.12, y: 0.15, w: 0.76, h: 0.70 }  // Center
+            ]
+          : [
+              FULL,
+              { x: 0.42, y: 0.25, w: 0.58, h: 0.75 }, // Bottom-right / Right-lower (most Aadhaar QRs)
+              { x: 0.38, y: 0.00, w: 0.62, h: 0.92 }, // Right half
+              { x: 0.05, y: 0.38, w: 0.90, h: 0.62 }, // Bottom half
+              { x: 0.00, y: 0.00, w: 0.60, h: 0.75 }, // Top-left / Left-half (upside-down card)
+              { x: 0.42, y: 0.00, w: 0.58, h: 0.62 }, // Top-right
+              { x: 0.14, y: 0.12, w: 0.72, h: 0.76 }  // Center
+            ]);
 
-      // TIER 1: Full-image + tight upscaled corner crops via C++ zxing-wasm (auto-handles rotation + invert + dense QRs!)
+      // TIER 1: Full-image + tight upscaled corner crops via C++ zxing-wasm (yielding between crops!)
       for (let rIdx = 0; rIdx < regions.length; rIdx++) {
+        if (Date.now() - scanStartedAt > MAX_SCAN_BUDGET_MS) break;
+        await yieldFrame();
         const region = regions[rIdx];
         const isSubCrop = rIdx > 0;
         if (!drawRegion(region, 1, 0, isSubCrop)) continue;
         rawQr = await tryNativeBarcodeDetector(canvas);
         if (rawQr) break;
-        rawQr = await decodeZxingWasm(canvas, !isSubCrop || rIdx <= 3);
+        rawQr = await decodeZxingWasm(canvas, side !== 'front' && (!isSubCrop || rIdx <= 2));
         if (rawQr) break;
-        rawQr = decodeZxing(canvas, false) || decodeJsQR(canvas, false);
-        if (rawQr) break;
+        if (side !== 'front') {
+          await yieldFrame();
+          rawQr = decodeZxing(canvas, false) || decodeJsQR(canvas, false);
+          if (rawQr) break;
+        }
       }
 
-      // TIER 2: Explicitly try 90° & 270° rotated crops (if phone camera / jsQR / BarcodeDetector prefers upright crop)
-      if (!rawQr && side !== 'front') {
+      // TIER 2: Explicitly try 90° & 270° rotated crops on Back / Auto scan
+      if (!rawQr && side !== 'front' && Date.now() - scanStartedAt < MAX_SCAN_BUDGET_MS) {
         const rotationAngles = isPortrait ? [270, 90] : [90, 270];
         outerRot:
         for (const angle of rotationAngles) {
-          for (let rIdx = 0; rIdx < Math.min(3, regions.length); rIdx++) {
-            await new Promise(resolve => setTimeout(resolve, 0));
+          for (let rIdx = 0; rIdx < Math.min(2, regions.length); rIdx++) {
+            if (Date.now() - scanStartedAt > MAX_SCAN_BUDGET_MS) break outerRot;
+            await yieldFrame();
             if (!drawRegion(regions[rIdx], 1, angle, rIdx > 0)) continue;
             rawQr = (await tryNativeBarcodeDetector(canvas)) || decodeZxing(canvas, false) || decodeJsQR(canvas, false);
             if (rawQr) break outerRot;
@@ -890,28 +905,33 @@ export async function scanAadhaarQrFromImage(imageSource, options = {}) {
         }
       }
 
-      // TIER 3: Glare / Shadow / Compression Rescue (Unsharp Mask + Adaptive Threshold + zxing-wasm)
-      if (!rawQr) {
-        const enhanceRegions = regions.slice(0, side === 'front' ? 3 : 5);
+      // TIER 3: Glare / Shadow / Compression Rescue (only for Back / Auto IDs with budget guard)
+      if (!rawQr && side !== 'front' && Date.now() - scanStartedAt < MAX_SCAN_BUDGET_MS) {
+        const enhanceRegions = regions.slice(0, 3);
         for (let rIdx = 0; rIdx < enhanceRegions.length; rIdx++) {
-          await new Promise(resolve => setTimeout(resolve, 0));
-          if (!drawRegion(enhanceRegions[rIdx], 1.25, 0, true)) continue;
+          if (Date.now() - scanStartedAt > MAX_SCAN_BUDGET_MS) break;
+          await yieldFrame();
+          if (!drawRegion(enhanceRegions[rIdx], 1.15, 0, true)) continue;
           applyUnsharpAndNormalize(canvas);
           rawQr =
             (await tryNativeBarcodeDetector(canvas)) ||
             (await decodeZxingWasm(canvas, true)) ||
-            decodeZxing(canvas, false) ||
-            decodeJsQR(canvas, false);
+            decodeZxing(canvas, false);
           if (rawQr) break;
 
-          applyAdaptiveThreshold(canvas, 29, 6);
+          if (Date.now() - scanStartedAt > MAX_SCAN_BUDGET_MS) break;
+          await yieldFrame();
+          applyAdaptiveThreshold(canvas, 25, 6);
           rawQr =
             (await decodeZxingWasm(canvas, false)) ||
-            decodeZxing(canvas, false) ||
             decodeJsQR(canvas, false);
           if (rawQr) break;
         }
       }
+
+      // Release offscreen canvas backing buffer immediately
+      canvas.width = 0;
+      canvas.height = 0;
     }
 
     if (!rawQr) {

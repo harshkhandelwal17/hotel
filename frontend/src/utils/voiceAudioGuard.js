@@ -38,6 +38,8 @@ export function createVoiceAudioGuard({
   let freqBuf = null;
 
   const SAMPLE_INTERVAL_MS = 60;
+  let lastReportedPct = -1;
+  let lastReportedDominant = null;
 
   function computeVocalScore() {
     if (!analyser || !timeBuf || !freqBuf) return 0;
@@ -93,14 +95,18 @@ export function createVoiceAudioGuard({
       }
     }
 
-    if (onMeter && now - lastMeterAt >= 100) {
+    if (onMeter && now - lastMeterAt >= 150) {
       lastMeterAt = now;
-      const pct = Math.min(100, Math.round((score / Math.max(0.2, dominantThreshold * 2.4)) * 100));
-      onMeter({
-        level: aiSpeaking ? 0 : pct,
-        isDominant,
-        ambientFloor: Number(ambientFloor.toFixed(3))
-      });
+      const pct = aiSpeaking ? 0 : Math.min(100, Math.round((score / Math.max(0.2, dominantThreshold * 2.4)) * 100));
+      if (Math.abs(pct - lastReportedPct) >= 5 || isDominant !== lastReportedDominant) {
+        lastReportedPct = pct;
+        lastReportedDominant = isDominant;
+        onMeter({
+          level: pct,
+          isDominant,
+          ambientFloor: Number(ambientFloor.toFixed(3))
+        });
+      }
     }
   }
 

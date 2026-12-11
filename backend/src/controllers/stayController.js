@@ -417,16 +417,27 @@ exports.getStays = async (req, res, next) => {
       filter.status = req.query.status;
     }
 
+    // Ultra-fast lightweight mode for background checkout bell / status polling
+    if (req.query.lite === 'true') {
+      const liteStays = await Stay.find(filter)
+        .select('guest room hostel checkInDate expectedCheckOutDate status totalAmount paidAmount durationOption occupants')
+        .populate('guest', 'fullName mobileNumber')
+        .populate('room', 'roomNumber')
+        .sort('-expectedCheckOutDate')
+        .lean();
+      return res.status(200).json({ success: true, count: liteStays.length, data: liteStays });
+    }
+
     let stays = await Stay.find(filter)
       .populate('guest', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
       .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
       .populate('room', 'roomNumber price24h extraPerPerson24h')
-      .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix billTerms autoApplyGstOnCheckin')
+      .populate('hostel', 'name address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix billTerms autoApplyGstOnCheckin')
       .populate('createdBy', 'name role')
       .sort('-expectedCheckOutDate')
       .lean();
 
-    if (stays.some(s => s.groupId)) {
+    if ((!req.query.status || req.query.status === 'Active') && stays.some(s => s.groupId)) {
       const gIds = Array.from(new Set(stays.filter(s => s.groupId).map(s => s.groupId)));
       let rebalancedAny = false;
       for (const gId of gIds) {
@@ -441,7 +452,7 @@ exports.getStays = async (req, res, next) => {
           .populate('guest', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
           .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
           .populate('room', 'roomNumber price24h extraPerPerson24h')
-          .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix billTerms autoApplyGstOnCheckin')
+          .populate('hostel', 'name address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix billTerms autoApplyGstOnCheckin')
           .populate('createdBy', 'name role')
           .sort('-expectedCheckOutDate')
           .lean();

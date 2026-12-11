@@ -324,6 +324,7 @@ function HotelVoiceAgent({
   const wakeRecognitionRef = useRef(null);
   const wakeRestartTimerRef = useRef(null);
   const wakeDeniedRef = useRef(false);
+  const wakeFailCountRef = useRef(0);
   const manualMicPausedRef = useRef(false);
   const processingRef = useRef(false);
   processingRef.current = processing;
@@ -2865,7 +2866,7 @@ function HotelVoiceAgent({
         wakeRecognitionRef.current = null;
       }
     } catch (_) {}
-    setWakeStandbyActive(false);
+    setWakeStandbyActive((prev) => (prev ? false : prev));
   }, []);
 
   const stopListening = useCallback((isManual = true) => {
@@ -3240,15 +3241,22 @@ function HotelVoiceAgent({
 
   startListeningRef.current = startListening;
 
-  // Always-on "Hello NX" Wake-Word Standby Listener (completely paused while Voice Panel is open or main mic is active!)
+  // Always-on "Hello NX" Wake-Word Standby Listener (completely paused while Voice Panel is open, tab hidden, or mobile/Safari!)
   const startWakeListener = useCallback(() => {
+    const isMobileOrSafari =
+      typeof navigator !== 'undefined' &&
+      (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+        /^((?!chrome|android).)*safari/i.test(navigator.userAgent));
     if (
       !speechSupported ||
+      isMobileOrSafari ||
+      (typeof document !== 'undefined' && document.hidden) ||
       !wakeWordEnabledRef.current ||
       isOpenRef.current ||
       isListeningRef.current ||
       micSessionActiveRef.current ||
       wakeDeniedRef.current ||
+      wakeFailCountRef.current >= 3 ||
       !user ||
       user.role === 'superadmin' ||
       user.role === 'sales'
@@ -3265,12 +3273,15 @@ function HotelVoiceAgent({
     rec.maxAlternatives = 1;
 
     let triggered = false;
+    let receivedSpeech = false;
 
     rec.onstart = () => {
-      setWakeStandbyActive(true);
+      setWakeStandbyActive((prev) => (prev ? prev : true));
     };
 
     rec.onresult = (event) => {
+      receivedSpeech = true;
+      wakeFailCountRef.current = 0;
       if (triggered || isListeningRef.current || isOpenRef.current) return;
       let latest = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -3303,7 +3314,7 @@ function HotelVoiceAgent({
     };
 
     rec.onerror = (event) => {
-      setWakeStandbyActive(false);
+      setWakeStandbyActive((prev) => (prev ? false : prev));
       wakeRecognitionRef.current = null;
       if (
         event.error === 'not-allowed' ||
@@ -3314,17 +3325,36 @@ function HotelVoiceAgent({
         wakeDeniedRef.current = true;
         return;
       }
-      // Recover gently only when panel is closed and wake word is still enabled
-      if (wakeWordEnabledRef.current && !isOpenRef.current && !isListeningRef.current && !triggered) {
-        wakeRestartTimerRef.current = setTimeout(() => startWakeListener(), 1500);
+      wakeFailCountRef.current += 1;
+      // Exponential backoff and stop spinning after 3 consecutive empty/aborted failures (re-arms gently on next click)
+      if (
+        wakeWordEnabledRef.current &&
+        !isOpenRef.current &&
+        !isListeningRef.current &&
+        !triggered &&
+        wakeFailCountRef.current < 3 &&
+        !(typeof document !== 'undefined' && document.hidden)
+      ) {
+        const delay = 2000 * wakeFailCountRef.current;
+        wakeRestartTimerRef.current = setTimeout(() => startWakeListener(), delay);
       }
     };
 
     rec.onend = () => {
-      setWakeStandbyActive(false);
+      setWakeStandbyActive((prev) => (prev ? false : prev));
       wakeRecognitionRef.current = null;
-      if (wakeWordEnabledRef.current && !isOpenRef.current && !isListeningRef.current && !triggered && !wakeDeniedRef.current) {
-        wakeRestartTimerRef.current = setTimeout(() => startWakeListener(), 1200);
+      if (!receivedSpeech) wakeFailCountRef.current += 1;
+      if (
+        wakeWordEnabledRef.current &&
+        !isOpenRef.current &&
+        !isListeningRef.current &&
+        !triggered &&
+        !wakeDeniedRef.current &&
+        wakeFailCountRef.current < 3 &&
+        !(typeof document !== 'undefined' && document.hidden)
+      ) {
+        const delay = receivedSpeech ? 1500 : 2500 * Math.max(1, wakeFailCountRef.current);
+        wakeRestartTimerRef.current = setTimeout(() => startWakeListener(), delay);
       }
     };
 
@@ -3347,20 +3377,25 @@ function HotelVoiceAgent({
       return;
     }
 
-    // Start standby right away, and also arm on first user click/keydown if browser blocked autoplay before gesture
-    const timer = setTimeout(() => startWakeListener(), 600);
+    // Start standby right away, and also arm cleanly on user click/visibility return
+    const timer = setTimeout(() => startWakeListener(), 900);
     const armOnGesture = () => {
+      wakeFailCountRef.current = 0;
       if (wakeWordEnabledRef.current && !isOpenRef.current && !isListeningRef.current && !wakeRecognitionRef.current && !wakeDeniedRef.current) {
         startWakeListener();
       }
     };
+    const onVisibility = () => {
+      if (document.hidden) stopWakeListener();
+      else armOnGesture();
+    };
     window.addEventListener('pointerdown', armOnGesture, { passive: true });
-    window.addEventListener('keydown', armOnGesture, { passive: true });
+    document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
       clearTimeout(timer);
       window.removeEventListener('pointerdown', armOnGesture);
-      window.removeEventListener('keydown', armOnGesture);
+      document.removeEventListener('visibilitychange', onVisibility);
       stopWakeListener();
     };
   }, [wakeWordEnabled, isListening, isOpen, voiceLang, startWakeListener, stopWakeListener]);
