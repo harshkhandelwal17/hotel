@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useToast } from '../../components/ui/Toast';
 import { useAuth } from '../../context/AuthContext';
+import { apiCache } from '../../utils/apiCache';
 import { printDailyRegister, exportDailyRegisterToCSV } from '../../utils/dailyRegisterPrint';
 
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
@@ -89,15 +90,24 @@ export default function DailyRegister() {
       .catch(() => {});
   }, [user]);
 
-  // Fetch Daily Register
+  // Fetch Daily Register (instant SWR from cache, zero blank flash)
   const fetchRegister = async (date = currentDate, hostelId = activeHostelId) => {
     const cleanId = typeof hostelId === 'object' ? hostelId?._id : hostelId;
     if (!cleanId || cleanId === '[object Object]') return;
-    setLoading(true);
+    const cacheKey = `daily_register_${cleanId}_${date}`;
+    const cached = apiCache.get(cacheKey);
+    if (cached) {
+      setRegisterData(cached.data);
+      setSummary(cached.summary);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setIsAccessDenied(false);
     try {
       const res = await axios.get(`${API}/api/daily-register?hostel=${cleanId}&date=${date}`);
       if (res.data?.success) {
+        apiCache.set(cacheKey, { data: res.data.data, summary: res.data.summary });
         setRegisterData(res.data.data);
         setSummary(res.data.summary);
         setTempMantras({

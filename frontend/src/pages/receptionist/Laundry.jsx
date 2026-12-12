@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useContext } from 'react';
 import { createPortal } from 'react-dom';
 import axios from 'axios';
 import { useOutletContext } from 'react-router-dom';
+import { apiCache } from '../../utils/apiCache';
 import { format, isToday, isThisWeek, isThisMonth, isYesterday, parseISO, startOfDay, endOfDay, isWithinInterval } from 'date-fns';
 import { 
   Shirt, 
@@ -189,14 +190,23 @@ const Laundry = () => {
   }, [globalProperty, user]);
 
   const fetchOrders = async () => {
-    try {
+    const cacheKey = `laundry_${selectedHostel || 'all'}_${statusFilter}_${paymentFilter}`;
+    const cached = apiCache.get(cacheKey);
+    if (cached) {
+      setOrders(cached);
+      setLoading(false);
+    } else if (orders.length === 0) {
       setLoading(true);
+    }
+    try {
       let query = `?status=${statusFilter}&paymentStatus=${paymentFilter}`;
       if (selectedHostel && selectedHostel !== 'all') {
         query += `&hostel=${selectedHostel}`;
       }
       const res = await axios.get(`${API}/api/laundry${query}`);
-      setOrders(res.data.data || []);
+      const list = res.data.data || [];
+      apiCache.set(cacheKey, list);
+      setOrders(list);
       if (res.data.recentVendors) setRecentVendors(res.data.recentVendors);
       if (res.data.defaultVendor) setDefaultVendor(res.data.defaultVendor);
       if (res.data.defaultRates) setDefaultRates(res.data.defaultRates);

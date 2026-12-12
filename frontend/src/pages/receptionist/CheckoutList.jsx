@@ -105,7 +105,7 @@ const CheckoutList = () => {
           initialStayParamRef.current = null;
         }
       }
-    } else if (!cached) {
+    } else if (!cached && stays.length === 0) {
       setLoading(true);
     }
 
@@ -297,7 +297,7 @@ const CheckoutList = () => {
     });
   }, [groupedHistory, search]);
 
-  if (loading) return (
+  if (loading && stays.length === 0) return (
     <div className="space-y-6 animate-pulse">
       <div className="h-10 w-64 bg-gray-200 rounded-xl" />
       <div className="h-14 w-full bg-gray-200 rounded-2xl" />
@@ -754,8 +754,8 @@ const CheckoutList = () => {
       {managedStay && (
         <StayManageModal
           stay={managedStay}
-          onClose={() => { setManagedStay(null); fetchStays(); }}
-          onChanged={fetchStays}
+          onClose={() => { setManagedStay(null); fetchStays(false); }}
+          onChanged={() => fetchStays(false)}
           onCheckout={(freshStay) => { setManagedStay(null); setSelectedStay(freshStay); }}
         />
       )}

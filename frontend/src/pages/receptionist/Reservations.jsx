@@ -192,7 +192,7 @@ export default function Reservations() {
     if (cached) {
       setReservations(cached);
       setLoading(false);
-    } else {
+    } else if (reservations.length === 0) {
       setLoading(true);
     }
     try {

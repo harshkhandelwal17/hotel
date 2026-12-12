@@ -320,12 +320,23 @@ const StayManageModal = ({ stay: initialStay, onClose, onChanged, onCheckout }) 
 
   const flash = (msg) => { setSuccess(msg); setError(''); setTimeout(() => setSuccess(''), 3000); };
 
-  const run = async (fn, okMsg) => {
+  const run = async (fn, okMsg, optimisticPatch = null) => {
     setBusy(true); setError('');
     try {
-      await fn();
-      await reload();
-      apiCache.invalidate();
+      const res = await fn();
+      const updatedDoc = res?.data?.data?.stay || (res?.data?.data?.totalAmount !== undefined ? res.data.data : null);
+      if (updatedDoc && updatedDoc._id) {
+        setStay((prev) => ({ ...(prev || {}), ...updatedDoc }));
+      } else if (typeof optimisticPatch === 'function') {
+        setStay((prev) => (prev ? optimisticPatch(prev) : prev));
+      }
+      // Refresh full populated stay + payments quietly in background, and keep parent lists silky smooth!
+      reload().catch(() => {});
+      apiCache.invalidate('stays');
+      apiCache.invalidate('rooms');
+      apiCache.invalidate('dashboard');
+      apiCache.invalidate('payments');
+      apiCache.invalidate('reports');
       onChanged && onChanged();
       flash(okMsg);
       return true;
@@ -865,7 +876,7 @@ const StayManageModal = ({ stay: initialStay, onClose, onChanged, onCheckout }) 
                 )}
                 <div className="flex justify-between items-center p-4 border-t-2 border-gray-200 bg-white">
                   <span className="font-black text-gray-900">Total Bill</span>
-                  <span className="font-black text-lg text-gray-900">₹{stay.totalAmount.toLocaleString('en-IN')}</span>
+                  <span className="font-black text-lg text-gray-900">₹{(Number(stay?.totalAmount) || 0).toLocaleString('en-IN')}</span>
                 </div>
               </div>
 

@@ -156,7 +156,7 @@ const RoomsView = () => {
       }
       setMDialog(null);
       apiCache.invalidate('rooms');
-      fetchData(true);
+      fetchData(false);
     } catch (err) {
       setMError(err.response?.data?.message || 'Something went wrong');
     } finally { setMBusy(false); }
@@ -170,7 +170,7 @@ const RoomsView = () => {
       setActiveStays(cached.stays);
       if (cached.reservations) setUpcomingReservations(cached.reservations);
       setLoading(false);
-    } else {
+    } else if (rooms.length === 0) {
       setLoading(true);
     }
 
@@ -260,7 +260,7 @@ const RoomsView = () => {
     }
   };
 
-  if (loading) return (
+  if (loading && rooms.length === 0) return (
     <div className="space-y-4 animate-pulse">
       <div className="h-14 bg-gray-200 rounded-2xl w-full" />
       <div className="grid grid-cols-1 min-[440px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4">
@@ -833,11 +833,11 @@ const RoomsView = () => {
           stay={selectedStayForManage}
           onClose={() => setSelectedStayForManage(null)}
           onChanged={() => {
-            fetchData(true);
+            fetchData(false);
           }}
           onCheckout={() => {
             setSelectedStayForManage(null);
-            fetchData(true);
+            fetchData(false);
           }}
         />
       )}

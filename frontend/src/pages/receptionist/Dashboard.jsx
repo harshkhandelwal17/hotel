@@ -90,7 +90,7 @@ const ReceptionistDashboard = () => {
       setRecentStays(cached.stays);
       setActiveReservations(cached.reservations || []);
       setLoading(false);
-    } else if (!cached) {
+    } else if (!cached && !stats) {
       setLoading(true);
     }
 
@@ -242,7 +242,7 @@ const ReceptionistDashboard = () => {
     return null;
   }, [currentHostel]);
 
-  if (loading) {
+  if (loading && !stats) {
     return (
       <div className="space-y-6 sm:space-y-8 animate-in fade-in duration-300 w-full mx-auto pb-12">
         <div className="h-10 w-64 bg-gray-200 rounded-xl animate-pulse" />

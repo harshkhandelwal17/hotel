@@ -11,7 +11,7 @@ import LanguageSettingsModal from '../common/LanguageSettingsModal';
 import ChangePasswordModal from '../common/ChangePasswordModal';
 import soundAlert from '../../utils/soundAlert';
 import PoliceReportModal from '../../pages/admin/PoliceReportModal';
-import { apiCache, prefetchRoute } from '../../utils/apiCache';
+import { apiCache, prefetchRoute, warmCoreRoutes } from '../../utils/apiCache';
 import { useLanguage } from '../../context/LanguageContext';
 import { COMPANY_SUPPORT } from '../../config/support';
 import { getNotificationPermission, requestNotificationPermission, triggerDeviceNotification, playCheckInChime, playCheckOutChime, updatePwaAppBadge, startTitleFlashing, subscribeDeviceToPush } from '../../utils/pwaNotifications';
@@ -177,6 +177,7 @@ const AppLayout = ({ children }) => {
     const interval = setInterval(() => fetchCheckInNotifications(false), 25000);
     const onFocus = () => fetchCheckInNotifications(false);
     window.addEventListener('focus', onFocus);
+    warmCoreRoutes(user?.role);
     return () => {
       clearInterval(interval);
       window.removeEventListener('focus', onFocus);

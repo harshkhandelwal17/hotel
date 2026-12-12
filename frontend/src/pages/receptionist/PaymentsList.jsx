@@ -42,7 +42,7 @@ const PaymentsList = () => {
     if (cached && !forceSpinner) {
       setStays(cached);
       setLoading(false);
-    } else if (!cached) {
+    } else if (!cached && stays.length === 0) {
       setLoading(true);
     }
     try {
@@ -62,7 +62,7 @@ const PaymentsList = () => {
     if (cached && !forceSpinner) {
       setPaymentsHistory(cached);
       setLoadingHistory(false);
-    } else {
+    } else if (!cached && paymentsHistory.length === 0) {
       setLoadingHistory(true);
     }
     try {

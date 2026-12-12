@@ -104,7 +104,7 @@ const Reports = () => {
       if (cached.khataSummary) setKhataSummary(cached.khataSummary);
       if (cached.brokersSummary) setBrokersSummary(cached.brokersSummary);
       setLoading(false);
-    } else {
+    } else if (stays.length === 0 && payments.length === 0 && expenses.length === 0) {
       setLoading(true);
     }
 
@@ -1130,7 +1130,7 @@ const Reports = () => {
     }
   };
 
-  if (loading) {
+  if (loading && stays.length === 0 && payments.length === 0 && expenses.length === 0) {
     return (
       <div className="flex justify-center items-center h-64">
         <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-black"></div>
