@@ -230,9 +230,68 @@ function planAgentExecution(rawText, session, user) {
     };
   }
 
+  // 5B. PEAK MONTHLY / DAILY REVENUE & BOOKING ANALYTICS ("sabse jyada kis month earning hui aur kyo?", "is month sabse jyada booking ya earning kis din hui?")
+  if (
+    /\b(?:ky[ou]n?|why|reason|kaise)\s*(?:hui|hua|itni|zyada|jyada)?\b/i.test(text) &&
+    !/\b(?:month|mahin[ae]|din|day|date|tarikh|earning|income|collection|booking|revenue|kamai|property|hotel|room|guest)\b/i.test(low) &&
+    session.lastAnalytics
+  ) {
+    return {
+      intent: 'FOLLOWUP_PEAK_WHY',
+      tools: [],
+      meta: { cachedAnalytics: session.lastAnalytics }
+    };
+  }
+
+  const hasPeakWord =
+    /\b(?:sabse\s*(?:zyada|jyada|jyda|jada|kam|top|best|badiya|max|maximum)|sbsbe\s*jyd[ae]|highest|peak|busiest|maximum|best|top)\b|सबसे\s*(?:ज्यादा|कम)/i.test(text) ||
+    /\bkis\s*(?:month|mahin[ae]|din|day|date|tarikh)\b|किस\s*(?:महीने|दिन|तारीख)/i.test(text) ||
+    /\b(?:month[\s-]*wise|monthly\s*(?:comparison|breakdown|trend)|day[\s-]*wise|daily\s*trend)\b/i.test(low);
+  const hasMetricWord =
+    /\b(?:earn(?:ing|ings)?|earign|income|kamai|kamaai|kamaya|collection|revenue|booking|bookings|bokking|check[\s-]*ins?|business|paisa|paise)\b|कमाई|कलेक्शन|रेवेन्यू|बुकिंग|आमदनी/i.test(text);
+  const asksAboutPropertyOnly =
+    /\b(?:kis\s*(?:property|hotel|branch|hostel)|(?:top|best)\s*(?:property|hotel|branch)|compare\s*(?:properties|hotels|branches)|property[\s-]*wise)\b|किस\s*(?:प्रॉपर्टी|होटल)/i.test(text) ||
+    (/\b(?:property|properties|hotel|hotels|branch|branches|hostel|hostels)\b/i.test(low) &&
+      !/\bkis\s*(?:month|mahin[ae]|din|day|date|tarikh)\b|किस\s*(?:महीने|दिन|तारीख)/i.test(text));
+
+  if (hasPeakWord && hasMetricWord && !asksAboutPropertyOnly && !explicitRoom) {
+    const isDayBreakdown =
+      /\b(?:kis\s*(?:din|day|date|tarikh)|day[\s-]*wise|busiest\s*day|peak\s*day|kis\s*tarikh)\b|किस\s*(?:दिन|तारीख)/i.test(text) ||
+      (/\b(?:is\s*(?:month|mahin[ae])|this\s*month|last\s*(?:month|mahin[ae])|pichle\s*(?:month|mahin[ae]))\b/i.test(low) &&
+        /\b(?:din|day|date|tarikh)\b|दिन|तारीख/i.test(text));
+    const breakdownBy = isDayBreakdown ? 'day' : 'month';
+    const wantsBooking = /\b(?:booking|bookings|bokking|check[\s-]*ins?|rush|guest|guests)\b|बुकिंग/i.test(text);
+    const wantsEarning = /\b(?:earn(?:ing|ings)?|earign|income|kamai|kamaai|kamaya|collection|revenue|paisa|paise)\b|कमाई|कलेक्शन|रेवेन्यू/i.test(text);
+    const metricFocus = wantsBooking && wantsEarning ? 'both' : wantsBooking ? 'booking' : 'earning';
+
+    let analyticsRange;
+    if (breakdownBy === 'month') {
+      analyticsRange =
+        dateRange.explicit && /last_\d+_months|this_year/.test(dateRange.key)
+          ? dateRange
+          : resolveNaturalDateRange('last 12 months');
+    } else {
+      analyticsRange = dateRange.explicit
+        ? dateRange
+        : resolveNaturalDateRange('this month', { defaultKey: 'this_month' });
+    }
+
+    return {
+      intent: 'QUERY_PEAK_ANALYTICS',
+      tools: [
+        {
+          name: 'get_revenue_and_booking_analytics',
+          args: { breakdownBy, metricFocus, dateRange: analyticsRange }
+        }
+      ],
+      meta: { breakdownBy, metricFocus, dateRange: analyticsRange }
+    };
+  }
+
   // 6. MULTI-PROPERTY PERFORMANCE COMPARISON ("kis property / hotel ka sabse zyada collection?")
   if (
-    /\b(?:sabse\s*zyada|top\s*(?:property|hotel)|best\s*(?:property|hotel)|kis\s*(?:property|hotel)|compare\s*(?:properties|hotels)|property[\s-]*wise)\b|सबसे\s*ज्यादा|किस\s*(?:प्रॉपर्टी|होटल)/i.test(text)
+    (/\b(?:top\s*(?:property|hotel|branch)|best\s*(?:property|hotel|branch)|kis\s*(?:property|hotel|branch)|compare\s*(?:properties|hotels|branches)|property[\s-]*wise)\b|किस\s*(?:प्रॉपर्टी|होटल)/i.test(text) ||
+      (/\b(?:sabse\s*(?:zyada|jyada|jyda|jada)|sbsbe\s*jyd[ae])|सबसे\s*ज्यादा/i.test(text) && /\b(?:property|properties|hotel|hotels|branch|branches)\b/i.test(low)))
   ) {
     const compRange = dateRange.explicit ? dateRange : resolveNaturalDateRange('this_month', { defaultKey: 'this_month' });
     return {
@@ -271,14 +330,23 @@ function planAgentExecution(rawText, session, user) {
   }
 
   // 9. POLICE VERIFICATION REPORT (Open / Download CSV / Print) — Separate from Foreign Guests/FRRO!
-  if (/\b(?:police\s*(?:report|verification|register)|thana\s*report)\b|पुलिस\s*(?:रिपोर्ट|वेरिफिकेशन|रजिस्टर)/i.test(text)) {
-    const wantsDownload = /\b(?:download|csv|export|save|nikal|nikalo)\b|डाउनलोड/i.test(text);
-    const wantsPrint = /\b(?:print)\b|प्रिंट/i.test(text);
+  const isPoliceModalContextDownload =
+    session.lastRoute === 'modal:police_report' &&
+    /\b(?:download|dowlaod|downlod|downlaod|csv|export|print|nikal|nikalo)\b|डाउनलोड|प्रिंट/i.test(text) &&
+    !/\b(?:gst|financial|banquet|restaurant|invoice|bill|grc)\b/i.test(low);
+
+  if (
+    /\b(?:police\s*(?:(?:ka|ki|ke)\s*)?(?:report|verification|register|list)|thana\s*report|sarai\s*act)\b|पुलिस\s*(?:की\s*)?(?:रिपोर्ट|वेरिफिकेशन|रजिस्टर)/i.test(text) ||
+    isPoliceModalContextDownload
+  ) {
+    const wantsDownload = /\b(?:download|dowlaod|downlod|downlaod|csv|export|save|nikal|nikalo|excel|sheet)\b|डाउनलोड/i.test(text);
+    const wantsPrint = /\b(?:print|pdf)\b|प्रिंट/i.test(text);
     const autoAction = wantsDownload ? 'download_csv' : wantsPrint ? 'print' : '';
     let datePreset = '';
     if (dateRange.key === 'yesterday') datePreset = 'yesterday';
     else if (dateRange.key === 'last_7_days') datePreset = 'last7days';
     else if (dateRange.key === 'this_month') datePreset = 'thisMonth';
+    else if (/\b(?:all|sab|sabhi|pura|poora)\b/i.test(low)) datePreset = 'all';
     else if (dateRange.key === 'today') datePreset = 'today';
     return {
       intent: 'OPEN_POLICE_REPORT',
@@ -410,8 +478,8 @@ function planAgentExecution(rawText, session, user) {
     };
   }
 
-  // 18. COLLECTIONS / KAMAI / GALLA / CASH ENTRY QUERY (+ optional Payments page navigation!)
-  if (/\b(?:collection|collect|kamai|kamaya|pais[ae]\s*aay[ae]|galla|rokad|payment\s*aaya|cash\s*(?:mein|me|entry|collection|aaya|aur\s*online)|kitna\s*cash\s*aaya|upi\s*(?:mein|me|collection)|revenue)\b|कलेक्शन|कमाई|पैसे\s*आए|गल्ला|रोकड़/i.test(text)) {
+  // 18. COLLECTIONS / EARNINGS / KAMAI / GALLA / CASH ENTRY QUERY (+ optional Payments page navigation!)
+  if (/\b(?:collection|collect|earning|earnings|earign|income|kamai|kamaai|kamaya|pais[ae]\s*aay[ae]|galla|rokad|payment\s*aaya|cash\s*(?:mein|me|entry|collection|aaya|aur\s*online)|kitna\s*cash\s*aaya|upi\s*(?:mein|me|collection)|revenue|business)\b|कलेक्शन|कमाई|पैसे\s*आए|गल्ला|रोकड़|आमदनी|इनकम|रेवेन्यू/i.test(text)) {
     const wantsPaymentsPage = /\b(?:entry\s*dikhao|payments?\s*(?:dikhao|kholo|open)|list\s*dikhao)\b|एंट्री\s*दिखाओ/i.test(text);
     return {
       intent: 'QUERY_COLLECTION',
@@ -585,21 +653,24 @@ function buildGroundedResponse(plan, toolResults, session) {
   if ((plan.intent === 'QUERY_COLLECTION' || plan.intent === 'FOLLOWUP_PAYMENT_MODE') && primary) {
     const mode = primary.paymentMode;
     const val = mode ? primary.filteredAmount : primary.totalCollection;
+    const banqBit = primary.banquetCollection > 0 ? `, Banquet: ${formatInr(primary.banquetCollection)}` : '';
     const reply = mode
       ? `💰 ${primary.dateLabel} ka **${mode} collection ${formatInr(val)}** hai (Total: ${formatInr(primary.totalCollection)}).`
-      : `💰 ${primary.dateLabel} ka total collection **${formatInr(primary.totalCollection)}** hai — Cash: ${formatInr(primary.breakdown.Cash)}, UPI: ${formatInr(primary.breakdown.UPI)}, Card: ${formatInr(primary.breakdown.Card)}.`;
+      : `💰 ${primary.dateLabel} ki total earning / collection **${formatInr(primary.totalCollection)}** hai — Rooms: ${formatInr(primary.roomCollection)}, POS: ${formatInr(primary.restaurantCounterCollection)}${banqBit} (Cash: ${formatInr(primary.breakdown.Cash)}, UPI: ${formatInr(primary.breakdown.UPI)}, Card: ${formatInr(primary.breakdown.Card)}).`;
     return {
       handled: true,
       replyText: reply,
-      replySpoken: mode ? `${primary.dateLabel} ka ${mode} collection ${val} rupees hai.` : `${primary.dateLabel} ka total collection ${primary.totalCollection} rupees hai.`,
+      replySpoken: mode ? `${primary.dateLabel} ka ${mode} collection ${val} rupees hai.` : `${primary.dateLabel} ki total earning ${primary.totalCollection} rupees hai.`,
       card: {
-        title: `Collection • ${primary.dateLabel}`,
+        title: `Earning & Collection • ${primary.dateLabel}`,
         rows: [
           { label: 'Total Collection', value: formatInr(primary.totalCollection) },
+          { label: 'Rooms / Check-Ins', value: formatInr(primary.roomCollection) },
+          ...(primary.restaurantCounterCollection > 0 ? [{ label: 'POS Counter (incl.)', value: formatInr(primary.restaurantCounterCollection) }] : []),
+          ...(primary.banquetCollection > 0 ? [{ label: 'Banquet Events (incl.)', value: formatInr(primary.banquetCollection) }] : []),
           { label: 'Cash', value: formatInr(primary.breakdown.Cash) },
           { label: 'UPI / Online', value: formatInr(primary.breakdown.UPI) },
-          { label: 'Card', value: formatInr(primary.breakdown.Card) },
-          ...(primary.restaurantCounterCollection > 0 ? [{ label: 'POS Counter (incl.)', value: formatInr(primary.restaurantCounterCollection) }] : [])
+          { label: 'Card', value: formatInr(primary.breakdown.Card) }
         ]
       },
       frontendAction: uiAction,
@@ -608,6 +679,103 @@ function buildGroundedResponse(plan, toolResults, session) {
         lastDateRange: { key: primary.dateKey, label: primary.dateLabel, startIso: primary.startIso, endIso: primary.endIso },
         lastPaymentMode: mode || null,
         metricRecord: { metric: 'collection', dateKey: primary.dateKey, label: primary.dateLabel, paymentMode: mode || null, value: val }
+      }
+    };
+  }
+
+  // PEAK MONTHLY / DAILY REVENUE & BOOKING ANALYTICS (+ "WHY" EXPLANATION)
+  if (plan.intent === 'FOLLOWUP_PEAK_WHY' && plan.meta?.cachedAnalytics) {
+    const cached = plan.meta.cachedAnalytics;
+    const target = cached.peakEarningBucket || cached.peakBookingBucket;
+    if (target && Array.isArray(target.whyReasons) && target.whyReasons.length > 0) {
+      return {
+        handled: true,
+        replyText: `📈 **${target.label}** peak hone ki mukhya wajah:\n• ${target.whyReasons.join('\n• ')}`,
+        replySpoken: `${target.label} sabse best raha kyunki ${target.whyReasons.slice(0, 2).join(', ')}.`,
+        card: {
+          title: `Why ${target.label} Peaked`,
+          rows: target.whyReasons.map((r, i) => ({ label: `Reason ${i + 1}`, value: r }))
+        },
+        frontendAction: null
+      };
+    }
+  }
+
+  if (plan.intent === 'QUERY_PEAK_ANALYTICS' && primary) {
+    const isDay = primary.breakdownBy === 'day';
+    const pe = primary.peakEarningBucket;
+    const pb = primary.peakBookingBucket;
+
+    if (!pe && !pb) {
+      return {
+        handled: true,
+        replyText: `📊 **${primary.dateLabel}** me abhi tak koi recorded earning ya booking entry nahi mili hai.`,
+        replySpoken: `${primary.dateLabel} me abhi koi earning ya booking record nahi mila.`,
+        card: null,
+        frontendAction: null
+      };
+    }
+
+    const lines = [];
+    const cardRows = [];
+    let spoken = '';
+
+    if (isDay) {
+      if (pb) {
+        lines.push(`📅 **Sabse Zyada Bookings/Check-Ins (${primary.dateLabel}):** **${pb.label}** (${pb.key}) — **${pb.checkInsCount} check-ins** (${pb.guestsCount} guests${pb.reservationsCount > 0 ? `, ${pb.reservationsCount} reservations` : ''}), earning **${formatInr(pb.totalEarning)}**.`);
+        cardRows.push({ label: `Peak Bookings Day (${pb.key})`, value: `${pb.checkInsCount} stays • ${formatInr(pb.totalEarning)}` });
+      }
+      if (pe) {
+        lines.push(`💰 **Sabse Zyada Earning (${primary.dateLabel}):** **${pe.label}** (${pe.key}) — **${formatInr(pe.totalEarning)}** (Rooms ${formatInr(pe.roomCollection)}, POS ${formatInr(pe.foodCollection)}${pe.banquetCollection > 0 ? `, Banquet ${formatInr(pe.banquetCollection)}` : ''}; ${pe.checkInsCount} check-ins).`);
+        if (!pb || pb.key !== pe.key) {
+          cardRows.push({ label: `Peak Earning Day (${pe.key})`, value: `${formatInr(pe.totalEarning)} (${pe.checkInsCount} stays)` });
+        }
+        if (pe.whyReasons?.length) {
+          lines.push(`💡 **Wajah:** ${pe.whyReasons.slice(0, 2).join(' | ')}.`);
+        }
+      }
+      if (pb && pe && pb.key === pe.key) {
+        spoken = `${primary.dateLabel} me sabse zyada booking aur earning ${pe.label} ko hui: ${pb.checkInsCount} check-ins aur ${pe.totalEarning} rupees.`;
+      } else {
+        spoken = `${primary.dateLabel} me sabse zyada earning ${pe?.label || ''} ko ${pe?.totalEarning || 0} rupees hui${pb ? `, aur sabse zyada bookings ${pb.label} ko ${pb.checkInsCount} check-ins rahe` : ''}.`;
+      }
+      const listToShow = primary.metricFocus === 'booking' ? primary.topByBooking : primary.topByEarning;
+      for (const d of (listToShow || []).slice(0, 4)) {
+        cardRows.push({ label: `${d.label} (${d.checkInsCount} stays)`, value: formatInr(d.totalEarning) });
+      }
+    } else {
+      if (pe) {
+        const reasonBullets = (pe.whyReasons || []).map((r) => `• ${r}`).join('\n');
+        lines.push(`🏆 **Sabse Zyada Earning Month (${primary.dateLabel}):** **${pe.label}** — **${formatInr(pe.totalEarning)}**${pe.vsAveragePct > 0 ? ` (monthly average se +${pe.vsAveragePct}% zyada)` : ''}.`);
+        if (reasonBullets) {
+          lines.push(`💡 **Kyon hui sabse zyada earning:**\n${reasonBullets}`);
+        }
+        spoken = `Sabse zyada earning ${pe.label} me ${pe.totalEarning} rupees hui, jisme ${pe.checkInsCount} check-ins aaye aur rooms se ${pe.roomCollection} rupees mile.`;
+        for (const m of (primary.topByEarning || []).slice(0, 5)) {
+          cardRows.push({ label: `${m.label} (${m.checkInsCount} stays)`, value: formatInr(m.totalEarning) });
+        }
+      } else if (pb) {
+        lines.push(`🏆 **Sabse Zyada Bookings Month:** **${pb.label}** (${pb.checkInsCount} check-ins).`);
+        spoken = `Sabse zyada bookings ${pb.label} me ${pb.checkInsCount} rahi.`;
+        for (const m of (primary.topByBooking || []).slice(0, 5)) {
+          cardRows.push({ label: m.label, value: `${m.checkInsCount} stays` });
+        }
+      }
+    }
+
+    return {
+      handled: true,
+      replyText: lines.join('\n'),
+      replySpoken: spoken,
+      card: {
+        title: isDay ? `Peak Day Analytics • ${primary.dateLabel}` : `Monthly Performance • ${primary.dateLabel}`,
+        rows: cardRows.slice(0, 7)
+      },
+      frontendAction: null,
+      sessionPatch: {
+        lastAnalytics: primary,
+        lastMetric: 'collection',
+        lastDateRange: { key: primary.dateKey, label: primary.dateLabel }
       }
     };
   }
@@ -835,7 +1003,8 @@ function buildGroundedResponse(plan, toolResults, session) {
       replyText: reply,
       replySpoken: spoken,
       card: null,
-      frontendAction: uiAction
+      frontendAction: uiAction,
+      sessionPatch: { lastRoute: 'modal:police_report' }
     };
   }
 

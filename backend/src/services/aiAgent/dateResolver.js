@@ -119,17 +119,46 @@ function resolveNaturalDateRange(text = '', opts = {}) {
     return build('last_30_days', 'Last 30 Days', startP, today, true);
   }
 
-  // 4. Last month ("pichle mahine", "last month", "previous month")
-  if (/\b(?:last\s*month|previous\s*month|pichle\s*mahin[ae]|pichhle\s*mahin[ae]|gaye\s*mahin[ae])\b|पिछले\s*महीन/i.test(raw)) {
+  // 4. Last month ("pichle mahine", "pichle month", "last month", "last mahine", "previous month")
+  if (/\b(?:last\s*(?:month|mahin[ae])|previous\s*month|pichle\s*(?:mahin[ae]|month)|pichhle\s*(?:mahin[ae]|month)|gaye\s*mahin[ae]|beete\s*mahin[ae])\b|पिछले\s*(?:महीन|मंथ)/i.test(raw)) {
     const prevMonthDate = new Date(Date.UTC(today.year, today.month - 1, 1));
     const lastDayPrevMonth = new Date(Date.UTC(today.year, today.month, 0)).getUTCDate();
     const pm = { year: prevMonthDate.getUTCFullYear(), month: prevMonthDate.getUTCMonth() };
-    return build('last_month', 'Last Month', { ...pm, day: 1 }, { ...pm, day: lastDayPrevMonth }, true);
+    const monthLabel = new Date(Date.UTC(pm.year, pm.month, 1)).toLocaleString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+    return build('last_month', `Last Month (${monthLabel})`, { ...pm, day: 1 }, { ...pm, day: lastDayPrevMonth }, true);
   }
 
-  // 5. This month ("is mahine", "this month", "current month")
-  if (/\b(?:this\s*month|current\s*month|is\s*mahin[ae]|iss\s*mahin[ae]|mahine\s*ka)\b|इस\s*महीन/i.test(raw)) {
-    return build('this_month', 'This Month', { year: today.year, month: today.month, day: 1 }, today, true);
+  // 4B. Last N months ("pichle 6 mahine", "last 3 months", "last 12 months")
+  const lastNMonthsM = low.match(/(?:last|past|pichle|pichhle|पिछले)\s*(\d{1,2})\s*(?:months?|mahin[ae])/i);
+  if (lastNMonthsM) {
+    const n = Math.min(24, Math.max(1, Number(lastNMonthsM[1]) || 6));
+    const startMonth = new Date(Date.UTC(today.year, today.month - (n - 1), 1));
+    return build(
+      `last_${n}_months`,
+      `Last ${n} Months`,
+      { year: startMonth.getUTCFullYear(), month: startMonth.getUTCMonth(), day: 1 },
+      today,
+      true
+    );
+  }
+
+  // 5. This month ("is mahine", "is month", "this month", "current month")
+  if (/\b(?:this\s*month|current\s*month|is\s*(?:mahin[ae]|month)|iss\s*(?:mahin[ae]|month)|mahine\s*ka)\b|इस\s*(?:महीन|मंथ)/i.test(raw)) {
+    const monthLabel = new Date(Date.UTC(today.year, today.month, 1)).toLocaleString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+    return build('this_month', `This Month (${monthLabel})`, { year: today.year, month: today.month, day: 1 }, today, true);
+  }
+
+  // 5B. Specific named month ("november ki earning", "october month", "december 2025")
+  const singleMonthM = raw.match(new RegExp(`\\b(${monthNamesPattern})\\b(?:\\s*(20\\d{2}))?`, 'i'));
+  if (singleMonthM && !/\b(?:last|pichle|is|this)\s*(?:month|mahin[ae])\b/i.test(low)) {
+    const mIdx = MONTH_MAP[singleMonthM[1].toLowerCase()];
+    if (mIdx !== undefined) {
+      let yr = singleMonthM[2] ? Number(singleMonthM[2]) : today.year;
+      if (!singleMonthM[2] && mIdx > today.month) yr = today.year - 1;
+      const lastDay = new Date(Date.UTC(yr, mIdx + 1, 0)).getUTCDate();
+      const monthLabel = new Date(Date.UTC(yr, mIdx, 1)).toLocaleString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+      return build(`month_${yr}_${mIdx + 1}`, monthLabel, { year: yr, month: mIdx, day: 1 }, { year: yr, month: mIdx, day: lastDay }, true);
+    }
   }
 
   // 6. This year ("is saal", "this year")

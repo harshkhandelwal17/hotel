@@ -1647,12 +1647,12 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     };
   }
 
-  // 4B. DYNAMIC DATE-RANGE FINANCIAL ANALYTICS ("1 month me kitna earn kiya", "pichle 7 din ka kharcha", "kal ka collection")
+  // 4B. DYNAMIC DATE-RANGE FINANCIAL ANALYTICS ("1 month me kitna earn kiya", "pichle 7 din ka kharcha", "last month ki earning")
   const timeRange = extractTimeRange(norm, original);
   if (
     timeRange.explicit &&
     !roomNumber &&
-    (/\b(?:earn|collection|expenses|restaurant|hisab|drawer|sales?|cash|upi|card|revenue|profit)\b/i.test(lower) || /(?:कमाया|कमाई|खर्चा|सेल|कलेक्शन|प्रॉफिट|रेवेन्यू|कैश|यूपीआई)/.test(original))
+    (/\b(?:earn(?:ing|ings)?|earign|income|collection|expenses|restaurant|hisab|drawer|sales?|cash|upi|card|revenue|profit|kamai|kamaai)\b/i.test(lower) || /(?:कमाया|कमाई|खर्चा|सेल|कलेक्शन|प्रॉफिट|रेवेन्यू|कैश|यूपीआई|आमदनी)/.test(original))
   ) {
     const focus = /\bexpenses\b/i.test(lower)
       ? 'expenses'
@@ -1832,11 +1832,19 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   if (/\b(?:grc|registration\s*card|invoice|bill\s*print|receipt|print\s*bill)\b/i.test(original) || /(?:बिल\s*प्रिंट|रसीद|जीआरसी)/.test(original)) {
     return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/checkouts', label: 'Stays & Billing (GRC / Invoice)' } };
   }
-  if (/\b(?:police\s*report|police\s*verification|police\s*register|thana\s*report|c[\s-]*form|form[\s-]*c|frro)\b/i.test(original) || /(?:पुलिस\s*रिपोर्ट|पुलिस\s*वेरिफिकेशन|पुलिस\s*रजिस्टर|फॉर्म\s*सी)/.test(original)) {
-    const wantsDownload = /\b(?:download|csv|export|save|nikal|nikalo)\b|डाउनलोड/i.test(original);
-    const wantsPrint = /\b(?:print)\b|प्रिंट/i.test(original);
+  if (/\b(?:police\s*(?:(?:ka|ki|ke)\s*)?(?:report|verification|register|list)|thana\s*report|c[\s-]*form|form[\s-]*c|frro)\b/i.test(original) || /(?:पुलिस\s*(?:की\s*)?(?:रिपोर्ट|वेरिफिकेशन|रजिस्टर)|फॉर्म\s*सी)/.test(original)) {
+    const wantsDownload = /\b(?:download|dowlaod|downlod|downlaod|csv|export|save|nikal|nikalo|excel|sheet)\b|डाउनलोड/i.test(original);
+    const wantsPrint = /\b(?:print|pdf)\b|प्रिंट/i.test(original);
     const autoAction = wantsDownload ? 'download_csv' : wantsPrint ? 'print' : '';
-    const datePreset = /\b(?:kal|yesterday)\b|कल/i.test(original) ? 'yesterday' : /\b(?:7\s*din|week|hafta)\b/i.test(original) ? 'last7days' : 'today';
+    const datePreset = /\b(?:kal|yesterday)\b|कल/i.test(original)
+      ? 'yesterday'
+      : /\b(?:7\s*din|week|hafta)\b/i.test(original)
+        ? 'last7days'
+        : /\b(?:month|mahin[ae])\b/i.test(original)
+          ? 'thisMonth'
+          : /\b(?:all|sab|sabhi|pura|poora)\b/i.test(original)
+            ? 'all'
+            : 'today';
     return {
       intent: 'OPEN_MODAL',
       raw: original,

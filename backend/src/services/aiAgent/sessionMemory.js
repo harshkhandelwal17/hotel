@@ -49,6 +49,7 @@ function getSession(userId, role, propertyScope = 'all') {
       lastPaymentMode: null,   // 'Cash' | 'UPI' | 'Card' | 'Split' | 'Room Folio' | null
       lastMetric: null,        // 'collection' | 'expenses' | 'restaurant' | 'net_cash' | 'occupancy' | ...
       lastMetricsHistory: [],  // [{ metric, dateKey, label, paymentMode, value, breakdown, ts }] (last 4 for comparisons!)
+      lastAnalytics: null,     // Last peak month/day analytics summary for "kyon hui" follow-ups
       lastRoute: null,
       pendingConfirmation: null, // { token, actionType, params, summary, expiresAt }
       turns: [],               // [{ role, text, intent, ts }] max 8
@@ -66,6 +67,7 @@ function getSession(userId, role, propertyScope = 'all') {
     session.lastGuest = null;
     session.lastEmployee = null;
     session.lastMetricsHistory = [];
+    session.lastAnalytics = null;
     session.pendingConfirmation = null;
   }
 
@@ -86,6 +88,7 @@ function updateSession(userId, role, propertyScope, patch = {}) {
   if (patch.lastDateRange !== undefined) session.lastDateRange = patch.lastDateRange;
   if (patch.lastPaymentMode !== undefined) session.lastPaymentMode = patch.lastPaymentMode;
   if (patch.lastMetric !== undefined) session.lastMetric = patch.lastMetric;
+  if (patch.lastAnalytics !== undefined) session.lastAnalytics = patch.lastAnalytics;
   if (patch.lastRoute !== undefined) session.lastRoute = patch.lastRoute;
   if (patch.metricRecord) {
     session.lastMetricsHistory = [

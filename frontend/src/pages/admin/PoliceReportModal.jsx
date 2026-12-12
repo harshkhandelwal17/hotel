@@ -33,7 +33,11 @@ export default function PoliceReportModal({
   const [internalStays, setInternalStays] = useState([]);
   const [internalHostels, setInternalHostels] = useState([]);
   const [loadingInternal, setLoadingInternal] = useState(false);
+  const [internalLoadedOnce, setInternalLoadedOnce] = useState(false);
+  const [autoNotice, setAutoNotice] = useState(null);
   const lastAutoNonceRef = useRef(0);
+  const fallbackNonceRef = useRef(0);
+  const lastFilterSigRef = useRef('');
 
   useEffect(() => {
     if (isOpen && (!stays || stays.length === 0)) {
@@ -49,7 +53,10 @@ export default function PoliceReportModal({
         console.error('Failed to load stays for police report:', err);
       }).finally(() => {
         setLoadingInternal(false);
+        setInternalLoadedOnce(true);
       });
+    } else if (isOpen && stays && stays.length > 0) {
+      setInternalLoadedOnce(true);
     }
   }, [isOpen, stays]);
 
@@ -238,20 +245,51 @@ export default function PoliceReportModal({
     return [...policeRows, ...manualFiltered];
   }, [policeRows, manuallyAddedRows]);
 
-  // Synchronize Default Selection: when policeRows or manuallyAddedRows change
+  // Sync selected property with parent defaultHostel when opening, and reset transient auto-action flags on close
   useEffect(() => {
-    setSelectedRowKeys(prev => {
-      const next = new Set(prev);
-      // Ensure all current policeRows are selected by default if nothing was selected yet
+    if (isOpen) {
+      setSelectedHostel(defaultHostel || 'all');
+    } else {
+      setAutoNotice(null);
+      lastAutoNonceRef.current = 0;
+      fallbackNonceRef.current = 0;
+      lastFilterSigRef.current = '';
+    }
+  }, [isOpen, defaultHostel]);
+
+  // Synchronize Default Selection whenever modal opens, filter changes, or rows populate
+  const filterSig = `${datePreset}|${selectedHostel}|${filterBasis}|${statusFilter}`;
+  useEffect(() => {
+    if (!isOpen) return;
+    const filterChanged = lastFilterSigRef.current !== filterSig;
+    if (filterChanged) {
+      lastFilterSigRef.current = filterSig;
+      setSelectedRowKeys(
+        new Set([
+          ...policeRows.map((r) => r.uniqueId),
+          ...manuallyAddedRows.map((r) => r.uniqueId)
+        ])
+      );
+      return;
+    }
+    setSelectedRowKeys((prev) => {
       if (prev.size === 0) {
-        policeRows.forEach(r => next.add(r.uniqueId));
-      } else {
-        // Just make sure newly added manual rows are auto-selected
-        manuallyAddedRows.forEach(r => next.add(r.uniqueId));
+        return new Set([
+          ...policeRows.map((r) => r.uniqueId),
+          ...manuallyAddedRows.map((r) => r.uniqueId)
+        ]);
       }
-      return next;
+      const next = new Set(prev);
+      let changed = false;
+      manuallyAddedRows.forEach((r) => {
+        if (!next.has(r.uniqueId)) {
+          next.add(r.uniqueId);
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
     });
-  }, [policeRows, manuallyAddedRows]);
+  }, [isOpen, filterSig, policeRows, manuallyAddedRows]);
 
   // Final Report Rows that are SELECTED by the user for export/print
   const finalReportRows = useMemo(() => {
@@ -267,28 +305,74 @@ export default function PoliceReportModal({
     if (isOpen && datePresetOverride) {
       setDatePreset(datePresetOverride);
     }
-  }, [isOpen, datePresetOverride, autoActionNonce]);
+    if (isOpen && autoAction === 'download_csv' && autoActionNonce && lastAutoNonceRef.current !== autoActionNonce) {
+      setAutoNotice({ type: 'info', text: '⏳ Police Verification CSV download taiyar ho rahi hai...' });
+    }
+  }, [isOpen, datePresetOverride, autoAction, autoActionNonce]);
 
   // Auto-trigger CSV download or print when opened via NX AI ("police report download karo")
   useEffect(() => {
-    if (!isOpen || !autoAction || loadingInternal) return;
+    if (!isOpen || !autoAction || loadingInternal || !internalLoadedOnce) return;
     if (lastAutoNonceRef.current === autoActionNonce) return;
-    if (effectiveStays.length === 0 && stays.length === 0) return;
+    if (datePresetOverride && datePreset !== datePresetOverride && fallbackNonceRef.current !== autoActionNonce) return;
+
+    if (allCurrentRows.length === 0) {
+      // Smart fallback: if Today check-ins are 0, automatically switch to Currently In-Hotel or Recent records
+      if (fallbackNonceRef.current !== autoActionNonce && effectiveStays.length > 0) {
+        const propertyStays = selectedHostel === 'all'
+          ? effectiveStays
+          : effectiveStays.filter((st) => String(st.hostel?._id || st.hostel || '') === String(selectedHostel));
+        if (propertyStays.length > 0) {
+          fallbackNonceRef.current = autoActionNonce;
+          const hasActiveStay = propertyStays.some((st) => st.status !== 'Checked Out');
+          if (hasActiveStay && filterBasis !== 'stayActive') {
+            setFilterBasis('stayActive');
+            setAutoNotice({ type: 'info', text: 'ℹ️ Aaj ke naye check-ins 0 the — abhi hotel me ruke hue active guests export ho rahe hain...' });
+            return;
+          }
+          if (datePreset !== 'all') {
+            setDatePreset('all');
+            setAutoNotice({ type: 'info', text: 'ℹ️ Aaj ke check-ins 0 the — All Records export ho rahe hain...' });
+            return;
+          }
+        }
+      }
+      lastAutoNonceRef.current = autoActionNonce;
+      setAutoNotice({ type: 'warn', text: '⚠️ Is hotel/filter me koi guest record nahi mila (download ke liye kam se kam 1 guest entry zaroori hai).' });
+      return;
+    }
 
     if (finalReportRows.length === 0) {
-      // Wait briefly for selectedRowKeys sync if allCurrentRows just populated
-      if (allCurrentRows.length > 0) return;
-      lastAutoNonceRef.current = autoActionNonce;
+      // Ensure rows become selected cleanly
+      setSelectedRowKeys(new Set(allCurrentRows.map((r) => r.uniqueId)));
       return;
     }
 
     lastAutoNonceRef.current = autoActionNonce;
     const t = setTimeout(() => {
-      if (autoAction === 'download_csv') handleDownloadCSV();
-      else if (autoAction === 'print') handlePrint();
-    }, 180);
+      if (autoAction === 'download_csv') {
+        handleDownloadCSV();
+        setAutoNotice({ type: 'success', text: `✅ Police Report CSV (${finalReportRows.length} guests) download ho gayi!` });
+      } else if (autoAction === 'print') {
+        handlePrint();
+        setAutoNotice({ type: 'success', text: `🖨️ Police Report (${finalReportRows.length} guests) Print Preview khol diya!` });
+      }
+    }, 150);
     return () => clearTimeout(t);
-  }, [isOpen, autoAction, autoActionNonce, loadingInternal, effectiveStays.length, stays.length, allCurrentRows.length, finalReportRows.length]);
+  }, [
+    isOpen,
+    autoAction,
+    autoActionNonce,
+    datePreset,
+    datePresetOverride,
+    filterBasis,
+    selectedHostel,
+    loadingInternal,
+    internalLoadedOnce,
+    effectiveStays,
+    allCurrentRows,
+    finalReportRows.length
+  ]);
 
   // Selection toggle handlers
   const isAllSelected = allCurrentRows.length > 0 && allCurrentRows.every(r => selectedRowKeys.has(r.uniqueId));
@@ -482,13 +566,18 @@ export default function PoliceReportModal({
 
     const csvContent = '\uFEFF' + [headers.join(','), ...csvData].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const blobUrl = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
+    link.href = blobUrl;
     const fileName = `Police_Report_${datePreset}_${finalReportRows.length}_Guests_${format(new Date(), 'dd_MMM_yyyy_HHmm')}.csv`;
     link.setAttribute('download', fileName);
+    link.style.display = 'none';
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => {
+      try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+    }, 4000);
   };
 
   // Official Print Format (Sarai Act Register) of SELECTED rows
@@ -647,7 +736,19 @@ export default function PoliceReportModal({
 
         {/* Scrollable Modal Body */}
         <div className="flex-1 overflow-y-auto min-h-0 p-4 sm:p-5 space-y-3.5 custom-scrollbar">
-          
+
+          {autoNotice && (
+            <div className={`px-3 py-2 rounded-xl text-xs font-bold border ${
+              autoNotice.type === 'success'
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : autoNotice.type === 'warn'
+                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                  : 'bg-sky-50 text-sky-800 border-sky-200'
+            }`}>
+              {autoNotice.text}
+            </div>
+          )}
+
           {/* Preset Buttons */}
           <div>
             <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400 mb-1.5">

@@ -29,7 +29,7 @@ const StaffAttendance = require('../../models/StaffAttendance');
 const StaffPayroll = require('../../models/StaffPayroll');
 const User = require('../../models/User');
 const { getHostelFilter, userId } = require('../../utils/hostelAccess');
-const { resolveNaturalDateRange, toIstDateParts } = require('./dateResolver');
+const { resolveNaturalDateRange, toIstDateParts, formatIstIsoDate } = require('./dateResolver');
 
 function maskSensitiveId(raw) {
   const s = String(raw || '').trim();
@@ -180,7 +180,7 @@ const TOOLS = {
     schema: { dateText: 'string', paymentMode: 'Cash|UPI|Card|Khata|all' },
     async execute(args, ctx) {
       const range = args.dateRange || resolveNaturalDateRange(args.dateText || 'today');
-      const [payments, posOrders] = await Promise.all([
+      const [payments, posOrders, banquetBookings] = await Promise.all([
         Payment.find({ ...ctx.scope.filter, paymentDate: { $gte: range.start, $lte: range.end } })
           .select('amount paymentMethod paymentDate')
           .lean(),
@@ -190,6 +190,13 @@ const TOOLS = {
           createdAt: { $gte: range.start, $lte: range.end }
         })
           .select('totalAmount paymentMethod paymentBreakdown')
+          .lean(),
+        BanquetBooking.find({
+          ...ctx.scope.filter,
+          status: { $ne: 'Cancelled' },
+          'payments.paidAt': { $gte: range.start, $lte: range.end }
+        })
+          .select('payments')
           .lean()
       ]);
 
@@ -225,7 +232,26 @@ const TOOLS = {
         else breakdown.Other += amt;
       }
 
-      const totalCollection = roomCollection + restaurantCounterCollection;
+      let banquetCollection = 0;
+      for (const bq of banquetBookings) {
+        for (const p of bq.payments || []) {
+          const paidDt = p.paidAt ? new Date(p.paidAt) : null;
+          if (!paidDt || paidDt < range.start || paidDt > range.end) continue;
+          const amt = Number(p.amount) || 0;
+          banquetCollection += amt;
+          const m = (p.paymentMethod || 'Cash').toLowerCase();
+          if (m === 'mixed' && p.splitBreakdown) {
+            breakdown.Cash += Number(p.splitBreakdown.cash) || 0;
+            breakdown.UPI += Number(p.splitBreakdown.upi) || 0;
+            breakdown.Card += Number(p.splitBreakdown.card) || 0;
+          } else if (m === 'cash') breakdown.Cash += amt;
+          else if (m === 'upi') breakdown.UPI += amt;
+          else if (m === 'card') breakdown.Card += amt;
+          else breakdown.Other += amt;
+        }
+      }
+
+      const totalCollection = roomCollection + restaurantCounterCollection + banquetCollection;
       const modeFilter = args.paymentMode && args.paymentMode !== 'all' ? args.paymentMode : null;
       const filteredAmount = modeFilter ? (breakdown[modeFilter] || 0) : totalCollection;
 
@@ -239,6 +265,7 @@ const TOOLS = {
         filteredAmount,
         roomCollection,
         restaurantCounterCollection,
+        banquetCollection,
         breakdown,
         paymentsCount: payments.length,
         posPaidCount: posOrders.length
@@ -317,6 +344,7 @@ const TOOLS = {
         dateLabel: range.label,
         roomCollection: payData.roomCollection,
         restaurantCounterCollection: payData.restaurantCounterCollection,
+        banquetCollection: payData.banquetCollection || 0,
         totalCollection: payData.totalCollection,
         cashIn: payData.breakdown.Cash,
         upiIn: payData.breakdown.UPI,
@@ -373,6 +401,295 @@ const TOOLS = {
         dateLabel: range.label,
         properties: results,
         topProperty: results[0] || null
+      };
+    }
+  },
+
+  // 5B. MONTHLY & DAILY REVENUE / BOOKING PEAK ANALYTICS (with "Why" drivers!)
+  get_revenue_and_booking_analytics: {
+    name: 'get_revenue_and_booking_analytics',
+    domain: 'finance',
+    description: 'Analyze month-wise or day-wise hotel earnings (Room + Restaurant POS + Banquet), check-ins/bookings, expenses, and explain why the peak month or peak day performed best.',
+    riskLevel: 'read',
+    requiresConfirmation: false,
+    allowedRoles: ['superadmin', 'admin', 'receptionist'],
+    requiredFeatureFlag: null,
+    schema: {
+      breakdownBy: 'month|day',
+      metricFocus: 'earning|booking|both',
+      dateText: 'string (optional, e.g. last 12 months, this month, last month)'
+    },
+    async execute(args, ctx) {
+      const breakdownBy = args.breakdownBy === 'day' ? 'day' : 'month';
+      const metricFocus = ['earning', 'booking', 'both'].includes(args.metricFocus) ? args.metricFocus : 'both';
+
+      let range;
+      if (args.dateRange && args.dateRange.start && args.dateRange.end) {
+        range = args.dateRange;
+      } else if (breakdownBy === 'month') {
+        range = resolveNaturalDateRange(args.dateText || 'last 12 months', { defaultKey: 'this_year' });
+        if (!range.explicit || range.key === 'today') {
+          range = resolveNaturalDateRange('last 12 months');
+        }
+      } else {
+        range = resolveNaturalDateRange(args.dateText || 'this month', { defaultKey: 'this_month' });
+        if (!range.explicit || range.key === 'today') {
+          range = resolveNaturalDateRange('this month', { defaultKey: 'this_month' });
+        }
+      }
+
+      const [payments, posOrders, banquetBookings, stays, reservations, expenses] = await Promise.all([
+        Payment.find({ ...ctx.scope.filter, paymentDate: { $gte: range.start, $lte: range.end } })
+          .select('amount paymentMethod paymentDate')
+          .lean(),
+        RestaurantOrder.find({
+          ...ctx.scope.filter,
+          paymentStatus: 'Paid',
+          createdAt: { $gte: range.start, $lte: range.end }
+        })
+          .select('totalAmount paymentMethod paymentBreakdown createdAt')
+          .lean(),
+        BanquetBooking.find({
+          ...ctx.scope.filter,
+          status: { $ne: 'Cancelled' },
+          $or: [
+            { 'payments.paidAt': { $gte: range.start, $lte: range.end } },
+            { createdAt: { $gte: range.start, $lte: range.end } }
+          ]
+        })
+          .select('payments eventTitle eventDate grandTotal createdAt')
+          .lean(),
+        Stay.find({
+          ...ctx.scope.filter,
+          status: { $ne: 'Cancelled' },
+          checkInDate: { $gte: range.start, $lte: range.end }
+        })
+          .select('checkInDate occupants totalAmount paidAmount bookingSource')
+          .lean(),
+        Reservation.find({
+          ...ctx.scope.filter,
+          status: { $ne: 'Cancelled' },
+          createdAt: { $gte: range.start, $lte: range.end }
+        })
+          .select('createdAt checkInDate advanceAmount')
+          .lean(),
+        Expense.find({ ...ctx.scope.filter, expenseDate: { $gte: range.start, $lte: range.end } })
+          .select('amount expenseDate')
+          .lean()
+      ]);
+
+      const toBucketInfo = (dt) => {
+        const parts = toIstDateParts(new Date(dt));
+        if (breakdownBy === 'month') {
+          const m = String(parts.month + 1).padStart(2, '0');
+          const key = `${parts.year}-${m}`;
+          const label = new Date(Date.UTC(parts.year, parts.month, 1)).toLocaleString('en-IN', {
+            month: 'short',
+            year: 'numeric',
+            timeZone: 'UTC'
+          });
+          return { key, label };
+        }
+        const key = formatIstIsoDate(parts);
+        const label = new Date(Date.UTC(parts.year, parts.month, parts.day)).toLocaleString('en-IN', {
+          day: 'numeric',
+          month: 'short',
+          weekday: 'short',
+          timeZone: 'UTC'
+        });
+        return { key, label };
+      };
+
+      const bucketMap = new Map();
+      const getBucket = (dt) => {
+        const { key, label } = toBucketInfo(dt);
+        if (!bucketMap.has(key)) {
+          bucketMap.set(key, {
+            key,
+            label,
+            totalEarning: 0,
+            roomCollection: 0,
+            foodCollection: 0,
+            banquetCollection: 0,
+            cash: 0,
+            upi: 0,
+            card: 0,
+            expenses: 0,
+            checkInsCount: 0,
+            reservationsCount: 0,
+            guestsCount: 0,
+            banquetEventsCount: 0,
+            dayTotalsInsideMonth: {}
+          });
+        }
+        return bucketMap.get(key);
+      };
+
+      const trackMonthInnerDay = (b, dt, amt, isStay = false) => {
+        if (breakdownBy !== 'month') return;
+        const dKey = formatIstIsoDate(toIstDateParts(new Date(dt)));
+        if (!b.dayTotalsInsideMonth[dKey]) b.dayTotalsInsideMonth[dKey] = { earning: 0, checkIns: 0 };
+        b.dayTotalsInsideMonth[dKey].earning += amt;
+        if (isStay) b.dayTotalsInsideMonth[dKey].checkIns += 1;
+      };
+
+      for (const p of payments) {
+        if (!p.paymentDate) continue;
+        const b = getBucket(p.paymentDate);
+        const amt = Number(p.amount) || 0;
+        b.roomCollection += amt;
+        b.totalEarning += amt;
+        const m = (p.paymentMethod || 'Cash').toLowerCase();
+        if (m === 'cash') b.cash += amt;
+        else if (m === 'upi') b.upi += amt;
+        else if (m === 'card') b.card += amt;
+        trackMonthInnerDay(b, p.paymentDate, amt);
+      }
+
+      for (const o of posOrders) {
+        if (!o.createdAt) continue;
+        const b = getBucket(o.createdAt);
+        const amt = Number(o.totalAmount) || 0;
+        b.foodCollection += amt;
+        b.totalEarning += amt;
+        const m = (o.paymentMethod || 'Cash').toLowerCase();
+        if (m === 'split' && Array.isArray(o.paymentBreakdown) && o.paymentBreakdown.length > 0) {
+          for (const br of o.paymentBreakdown) {
+            const bm = (br.method || '').toLowerCase();
+            const ba = Number(br.amount) || 0;
+            if (bm === 'cash') b.cash += ba;
+            else if (bm === 'upi') b.upi += ba;
+            else if (bm === 'card') b.card += ba;
+          }
+        } else if (m === 'cash') b.cash += amt;
+        else if (m === 'upi') b.upi += amt;
+        else if (m === 'card') b.card += amt;
+        trackMonthInnerDay(b, o.createdAt, amt);
+      }
+
+      for (const bq of banquetBookings) {
+        if (bq.createdAt && new Date(bq.createdAt) >= range.start && new Date(bq.createdAt) <= range.end) {
+          const bCreated = getBucket(bq.createdAt);
+          bCreated.banquetEventsCount += 1;
+        }
+        for (const p of bq.payments || []) {
+          const paidDt = p.paidAt ? new Date(p.paidAt) : null;
+          if (!paidDt || paidDt < range.start || paidDt > range.end) continue;
+          const b = getBucket(paidDt);
+          const amt = Number(p.amount) || 0;
+          b.banquetCollection += amt;
+          b.totalEarning += amt;
+          const m = (p.paymentMethod || 'Cash').toLowerCase();
+          if (m === 'mixed' && p.splitBreakdown) {
+            b.cash += Number(p.splitBreakdown.cash) || 0;
+            b.upi += Number(p.splitBreakdown.upi) || 0;
+            b.card += Number(p.splitBreakdown.card) || 0;
+          } else if (m === 'cash') b.cash += amt;
+          else if (m === 'upi') b.upi += amt;
+          else if (m === 'card') b.card += amt;
+          trackMonthInnerDay(b, paidDt, amt);
+        }
+      }
+
+      for (const s of stays) {
+        if (!s.checkInDate) continue;
+        const b = getBucket(s.checkInDate);
+        b.checkInsCount += 1;
+        b.guestsCount += Number(s.occupants) || 1;
+        trackMonthInnerDay(b, s.checkInDate, 0, true);
+      }
+
+      for (const r of reservations) {
+        const dt = r.createdAt || r.checkInDate;
+        if (!dt) continue;
+        const b = getBucket(dt);
+        b.reservationsCount += 1;
+      }
+
+      for (const e of expenses) {
+        if (!e.expenseDate) continue;
+        const b = getBucket(e.expenseDate);
+        b.expenses += Number(e.amount) || 0;
+      }
+
+      const allBuckets = Array.from(bucketMap.values()).map((b) => ({
+        ...b,
+        netSurplus: b.totalEarning - b.expenses,
+        totalActivityBookings: b.checkInsCount + b.reservationsCount
+      }));
+
+      const totalEarning = allBuckets.reduce((s, b) => s + b.totalEarning, 0);
+      const roomCollection = allBuckets.reduce((s, b) => s + b.roomCollection, 0);
+      const foodCollection = allBuckets.reduce((s, b) => s + b.foodCollection, 0);
+      const banquetCollection = allBuckets.reduce((s, b) => s + b.banquetCollection, 0);
+      const totalExpenses = allBuckets.reduce((s, b) => s + b.expenses, 0);
+      const totalCheckIns = allBuckets.reduce((s, b) => s + b.checkInsCount, 0);
+      const totalReservations = allBuckets.reduce((s, b) => s + b.reservationsCount, 0);
+
+      const nonZeroEarningBuckets = allBuckets.filter((b) => b.totalEarning > 0);
+      const avgEarning = nonZeroEarningBuckets.length > 0 ? totalEarning / nonZeroEarningBuckets.length : 0;
+      const nonZeroBookingBuckets = allBuckets.filter((b) => b.checkInsCount > 0 || b.reservationsCount > 0);
+      const avgCheckIns = nonZeroBookingBuckets.length > 0 ? totalCheckIns / nonZeroBookingBuckets.length : 0;
+
+      const byEarning = [...allBuckets].sort((a, b) => b.totalEarning - a.totalEarning);
+      const byBooking = [...allBuckets].sort((a, b) => (b.checkInsCount - a.checkInsCount) || (b.reservationsCount - a.reservationsCount) || (b.totalEarning - a.totalEarning));
+
+      const enrichPeakDrivers = (b) => {
+        if (!b) return null;
+        const reasons = [];
+        if (b.totalEarning > 0) {
+          const roomPct = Math.round((b.roomCollection / b.totalEarning) * 100);
+          const foodPct = Math.round((b.foodCollection / b.totalEarning) * 100);
+          const banqPct = Math.round((b.banquetCollection / b.totalEarning) * 100);
+          reasons.push(`Rooms se ${formatInr(b.roomCollection)} (${roomPct}%), Restaurant POS se ${formatInr(b.foodCollection)} (${foodPct}%)${b.banquetCollection > 0 ? `, aur Banquet se ${formatInr(b.banquetCollection)} (${banqPct}%)` : ''} aaya`);
+        }
+        if (b.checkInsCount > 0) {
+          const avgDiff = avgCheckIns > 0 ? Math.round(((b.checkInsCount - avgCheckIns) / avgCheckIns) * 100) : 0;
+          reasons.push(`Total ${b.checkInsCount} check-ins (${b.guestsCount} guests)${avgDiff > 10 ? ` — average se ${avgDiff}% zyada rush raha` : ''}`);
+        }
+        if (b.reservationsCount > 0) {
+          reasons.push(`${b.reservationsCount} advance bookings bhi is period me record hui`);
+        }
+        if (b.upi > 0 || b.cash > 0) {
+          const topMode = b.upi >= b.cash && b.upi >= b.card ? `UPI (${formatInr(b.upi)})` : (b.cash >= b.card ? `Cash (${formatInr(b.cash)})` : `Card (${formatInr(b.card)})`);
+          reasons.push(`Sabse zyada collection ${topMode} mode se aaya`);
+        }
+        const innerEntries = Object.entries(b.dayTotalsInsideMonth || {}).sort((x, y) => y[1].earning - x[1].earning);
+        let bestDayInside = null;
+        if (innerEntries.length > 0 && innerEntries[0][1].earning > 0) {
+          bestDayInside = { date: innerEntries[0][0], earning: innerEntries[0][1].earning, checkIns: innerEntries[0][1].checkIns };
+          reasons.push(`Peak din ${bestDayInside.date} tha (${formatInr(bestDayInside.earning)}, ${bestDayInside.checkIns} check-ins)`);
+        }
+        const vsAvgPct = avgEarning > 0 ? Math.round(((b.totalEarning - avgEarning) / avgEarning) * 100) : 0;
+        const cleanCopy = { ...b };
+        delete cleanCopy.dayTotalsInsideMonth;
+        return { ...cleanCopy, vsAveragePct: vsAvgPct, bestDayInside, whyReasons: reasons };
+      };
+
+      const peakEarningBucket = byEarning[0]?.totalEarning > 0 ? enrichPeakDrivers(byEarning[0]) : null;
+      const peakBookingBucket = byBooking[0] && (byBooking[0].checkInsCount > 0 || byBooking[0].reservationsCount > 0)
+        ? enrichPeakDrivers(byBooking[0])
+        : null;
+
+      return {
+        breakdownBy,
+        metricFocus,
+        dateKey: range.key,
+        dateLabel: range.label,
+        bucketCount: allBuckets.length,
+        totalEarning,
+        roomCollection,
+        foodCollection,
+        banquetCollection,
+        totalExpenses,
+        netSurplus: totalEarning - totalExpenses,
+        totalCheckIns,
+        totalReservations,
+        avgEarningPerBucket: Math.round(avgEarning),
+        peakEarningBucket,
+        peakBookingBucket,
+        topByEarning: byEarning.slice(0, 6).map(({ dayTotalsInsideMonth, ...rest }) => rest),
+        topByBooking: byBooking.slice(0, 6).map(({ dayTotalsInsideMonth, ...rest }) => rest)
       };
     }
   },
@@ -1031,14 +1348,14 @@ const TOOLS = {
     requiredFeatureFlag: 'banquetEnabled',
     schema: { dateText: 'optional date string (today, tomorrow, this month)', status: 'All|Confirmed|Enquiry|In Progress|Completed' },
     async execute(args, ctx) {
-      const todayStr = toIstDateParts(new Date()).dateStr;
+      const todayStr = formatIstIsoDate(toIstDateParts(new Date()));
       const range = args.dateText ? resolveNaturalDateRange(args.dateText) : null;
       const bookingFilter = { ...ctx.scope.filter, status: { $ne: 'Cancelled' } };
       if (args.status && args.status !== 'All') {
         bookingFilter.status = args.status;
       }
       if (range && range.explicit) {
-        bookingFilter.eventDate = { $gte: range.startStr, $lte: range.endStr };
+        bookingFilter.eventDate = { $gte: range.startIso, $lte: range.endIso };
       }
       const [halls, bookings] = await Promise.all([
         BanquetHall.find({ ...ctx.scope.filter, status: 'Active' }).select('name hallType baseRentFullDay baseRentHalfDay').lean(),
