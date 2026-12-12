@@ -45,19 +45,19 @@ export const warmCoreRoutes = (role = '') => {
   if (typeof window === 'undefined' || role === 'superadmin' || role === 'sales') return;
   const corePaths =
     role === 'admin'
-      ? ['/dashboard', '/checkouts', '/rooms', '/checkin', '/payments', '/admin/reports', '/reservations', '/pos']
-      : ['/dashboard', '/checkouts', '/rooms', '/checkin', '/payments', '/reservations', '/pos'];
+      ? ['/checkin', '/dashboard', '/checkouts', '/rooms', '/payments', '/admin/reports', '/reservations', '/pos']
+      : ['/checkin', '/dashboard', '/checkouts', '/rooms', '/payments', '/reservations', '/pos'];
 
   const runWarm = () => {
     corePaths.forEach((p, idx) => {
-      setTimeout(() => preloadRouteChunk(p), idx * 140);
+      setTimeout(() => preloadRouteChunk(p), idx * 60);
     });
   };
 
   if (typeof window.requestIdleCallback === 'function') {
-    window.requestIdleCallback(runWarm, { timeout: 2000 });
+    window.requestIdleCallback(runWarm, { timeout: 800 });
   } else {
-    setTimeout(runWarm, 900);
+    setTimeout(runWarm, 300);
   }
 };
 

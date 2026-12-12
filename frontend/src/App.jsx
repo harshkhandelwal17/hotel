@@ -7,28 +7,30 @@ import ProtectedRoute from './routes/ProtectedRoute';
 const Router = typeof window !== 'undefined' && window.location.protocol === 'file:' ? HashRouter : BrowserRouter;
 
 // Pages - Lazy Loaded for Extreme Performance
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
 import AppLayout from './components/layout/AppLayout';
+import RouteErrorBoundary from './components/common/RouteErrorBoundary';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 
-const Login = lazy(() => import('./pages/auth/Login'));
-const ReceptionistDashboard = lazy(() => import('./pages/receptionist/Dashboard'));
-const CheckIn = lazy(() => import('./pages/receptionist/CheckIn'));
-const CheckoutList = lazy(() => import('./pages/receptionist/CheckoutList'));
-const RoomsView = lazy(() => import('./pages/receptionist/RoomsView'));
-const Reservations = lazy(() => import('./pages/receptionist/Reservations'));
-const GuestProfile = lazy(() => import('./pages/receptionist/GuestProfile'));
-const ManageHostels = lazy(() => import('./pages/admin/ManageHostels'));
-const ManageRooms = lazy(() => import('./pages/admin/ManageRooms'));
-const Reports = lazy(() => import('./pages/admin/Reports'));
-const ManageStaff = lazy(() => import('./pages/admin/ManageStaff'));
-const PaymentsList = lazy(() => import('./pages/receptionist/PaymentsList'));
-const GuestDirectory = lazy(() => import('./pages/receptionist/GuestDirectory'));
-const Laundry = lazy(() => import('./pages/receptionist/Laundry'));
-const DailyRegister = lazy(() => import('./pages/receptionist/DailyRegister'));
-const RestaurantPos = lazy(() => import('./pages/receptionist/RestaurantPos'));
-const OtaSyncPage = lazy(() => import('./pages/admin/OtaSyncPage'));
-const SuperAdminDashboard = lazy(() => import('./pages/admin/SuperAdminDashboard'));
-const SalesDashboard = lazy(() => import('./pages/sales/SalesDashboard'));
+const Login = lazyWithRetry(() => import('./pages/auth/Login'));
+const ReceptionistDashboard = lazyWithRetry(() => import('./pages/receptionist/Dashboard'));
+const CheckIn = lazyWithRetry(() => import('./pages/receptionist/CheckIn'));
+const CheckoutList = lazyWithRetry(() => import('./pages/receptionist/CheckoutList'));
+const RoomsView = lazyWithRetry(() => import('./pages/receptionist/RoomsView'));
+const Reservations = lazyWithRetry(() => import('./pages/receptionist/Reservations'));
+const GuestProfile = lazyWithRetry(() => import('./pages/receptionist/GuestProfile'));
+const ManageHostels = lazyWithRetry(() => import('./pages/admin/ManageHostels'));
+const ManageRooms = lazyWithRetry(() => import('./pages/admin/ManageRooms'));
+const Reports = lazyWithRetry(() => import('./pages/admin/Reports'));
+const ManageStaff = lazyWithRetry(() => import('./pages/admin/ManageStaff'));
+const PaymentsList = lazyWithRetry(() => import('./pages/receptionist/PaymentsList'));
+const GuestDirectory = lazyWithRetry(() => import('./pages/receptionist/GuestDirectory'));
+const Laundry = lazyWithRetry(() => import('./pages/receptionist/Laundry'));
+const DailyRegister = lazyWithRetry(() => import('./pages/receptionist/DailyRegister'));
+const RestaurantPos = lazyWithRetry(() => import('./pages/receptionist/RestaurantPos'));
+const OtaSyncPage = lazyWithRetry(() => import('./pages/admin/OtaSyncPage'));
+const SuperAdminDashboard = lazyWithRetry(() => import('./pages/admin/SuperAdminDashboard'));
+const SalesDashboard = lazyWithRetry(() => import('./pages/sales/SalesDashboard'));
 
 import { ToastProvider } from './components/ui/Toast';
 import { LanguageProvider } from './context/LanguageContext';
@@ -55,7 +57,8 @@ function App() {
       <LanguageProvider>
         <ToastProvider>
         <Router>
-        <Suspense fallback={<div className="flex items-center justify-center h-screen w-screen"><div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div></div>}>
+        <RouteErrorBoundary>
+        <Suspense fallback={<div className="flex items-center justify-center h-screen w-screen bg-[#F9FAFB]"><div className="animate-spin rounded-full h-10 w-10 border-b-2 border-black"></div></div>}>
           <Routes>
           <Route path="/login" element={<Login />} />
 
@@ -105,6 +108,7 @@ function App() {
           <Route path="*" element={<RootRedirect />} />
         </Routes>
         </Suspense>
+        </RouteErrorBoundary>
       </Router>
       </ToastProvider>
       </LanguageProvider>

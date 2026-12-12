@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { AuthContext } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
-import { apiCache } from '../../utils/apiCache';
+import { apiCache, prefetchRoute } from '../../utils/apiCache';
 import { getStayWhatsAppUrl } from '../../utils/whatsapp';
 import { COMPANY_SUPPORT } from '../../config/support';
 
@@ -121,7 +121,12 @@ const ReceptionistDashboard = () => {
     }
   }, [globalProperty]);
 
-  useEffect(() => { fetchDashboardData(); }, [fetchDashboardData]);
+  useEffect(() => {
+    fetchDashboardData().then(() => {
+      // Silently warm Check-In JS chunk + rooms cache right after Dashboard finishes loading
+      setTimeout(() => prefetchRoute('/checkin', globalProperty), 200);
+    });
+  }, [fetchDashboardData, globalProperty]);
   useEffect(() => {
     const h = () => fetchDashboardData(false);
     window.addEventListener('propertyChanged', h);
@@ -298,7 +303,9 @@ const ReceptionistDashboard = () => {
           </button>
 
           <Link 
-            to="/checkin" 
+            to="/checkin"
+            onMouseEnter={() => prefetchRoute('/checkin', globalProperty)}
+            onTouchStart={() => prefetchRoute('/checkin', globalProperty)}
             className="px-4 py-2 bg-black hover:bg-gray-800 text-white rounded-xl font-black uppercase tracking-wider text-xs shadow-sm transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer"
           >
             <PlusCircle size={14} />
@@ -602,6 +609,8 @@ const ReceptionistDashboard = () => {
                   </div>
                   <Link
                     to={`/checkin?reservationId=${rv._id}`}
+                    onMouseEnter={() => prefetchRoute('/checkin', globalProperty)}
+                    onTouchStart={() => prefetchRoute('/checkin', globalProperty)}
                     className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[11px] font-black uppercase tracking-wider shrink-0 transition-all active:scale-95 flex items-center gap-1"
                   >
                     <span>Check-In</span>
@@ -879,7 +888,9 @@ const ReceptionistDashboard = () => {
             </p>
             {!guestSearch && (
               <Link 
-                to="/checkin" 
+                to="/checkin"
+                onMouseEnter={() => prefetchRoute('/checkin', globalProperty)}
+                onTouchStart={() => prefetchRoute('/checkin', globalProperty)}
                 className="mt-4 inline-flex items-center gap-2 bg-black text-white px-5 py-2.5 rounded-xl font-black uppercase tracking-wider text-xs shadow-sm hover:bg-gray-800 transition-all active:scale-95"
               >
                 <PlusCircle size={15} />

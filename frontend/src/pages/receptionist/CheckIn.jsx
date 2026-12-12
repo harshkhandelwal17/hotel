@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef, useContext, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useContext, useMemo, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate, useLocation, useOutletContext } from 'react-router-dom';
 import axios from 'axios';
@@ -41,19 +41,28 @@ import {
 
 import { format, isPast } from 'date-fns';
 import { useToast } from '../../components/ui/Toast';
-import { compressImage } from '../../utils/imageCompression';
-import { scanAadhaarQrFromImage, validateAadhaarNumber } from '../../utils/aadhaarQrHelper';
-import { autoEnhanceIdDocument, loadImage, canvasToFile, rotateCanvas } from '../../utils/documentEnhancer';
-import DocumentCropModal from '../../components/common/DocumentCropModal';
-import LiveIdScannerModal from '../../components/common/LiveIdScannerModal';
+import { validateAadhaarNumber } from '../../utils/aadhaarValidator';
 import { apiCache } from '../../utils/apiCache';
-import GuestRegistrationCardModal from '../../components/reception/GuestRegistrationCardModal';
-import BrokersDirectoryModal from '../../components/common/BrokersDirectoryModal';
 import { getFullImageUrl } from '../../utils/imageUrl';
-import { GST_STATE_CODES } from '../../utils/invoice';
+import { GST_STATE_CODES } from '../../utils/gstConstants';
 import DynamicUpiQr from '../../components/DynamicUpiQr';
 import PaymentMethodSelector, { validateSplitPayment, buildSplitPayments } from '../../components/common/PaymentMethodSelector';
 import { useLanguage } from '../../context/LanguageContext';
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
+
+const DocumentCropModal = lazyWithRetry(() => import('../../components/common/DocumentCropModal'));
+const LiveIdScannerModal = lazyWithRetry(() => import('../../components/common/LiveIdScannerModal'));
+const GuestRegistrationCardModal = lazyWithRetry(() => import('../../components/reception/GuestRegistrationCardModal'));
+const BrokersDirectoryModal = lazyWithRetry(() => import('../../components/common/BrokersDirectoryModal'));
+
+const scanAadhaarQrLazy = async (input, opts) => {
+  const mod = await import('../../utils/aadhaarQrHelper');
+  return mod.scanAadhaarQrFromImage(input, opts);
+};
+const compressImageLazy = async (file) => {
+  const mod = await import('../../utils/imageCompression');
+  return mod.compressImage(file);
+};
 
 const API =
   import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
@@ -86,12 +95,29 @@ const CheckIn = () => {
     }
   };
 
-  const [step, setStep] = useState(() =>
-    loadState('checkin_step', 1)
-  );
+  const [step, setStep] = useState(() => {
+    const s = Number(loadState('checkin_step', 1));
+    return s >= 1 && s <= 3 ? s : 1;
+  });
 
-  const [rooms, setRooms] = useState([]);
-  const [loadingRooms, setLoadingRooms] = useState(true);
+  const [rooms, setRooms] = useState(() => {
+    try {
+      const prop = localStorage.getItem('adminGlobalProperty') || 'all';
+      const cached = apiCache.get(`rooms_${prop}`);
+      if (Array.isArray(cached)) {
+        return cached.filter((room) => room.status === 'Active' && !room.isOccupied);
+      }
+    } catch (_) {}
+    return [];
+  });
+  const [loadingRooms, setLoadingRooms] = useState(() => {
+    try {
+      const prop = localStorage.getItem('adminGlobalProperty') || 'all';
+      return !Array.isArray(apiCache.get(`rooms_${prop}`));
+    } catch (_) {
+      return true;
+    }
+  });
   const [loading, setLoading] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [scanningOcr, setScanningOcr] = useState({ index: null, side: null });
@@ -221,7 +247,7 @@ const CheckIn = () => {
       actualCheckOutDate: ''
     };
     const saved = loadState('checkin_stayInfo', defaultStay);
-    if (saved) {
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
       const days = Number(saved.durationDays) || 0;
       const hours = Number(saved.durationHours) || 0;
       const finalDays = (days === 0 && hours === 0) ? 1 : days;
@@ -246,8 +272,8 @@ const CheckIn = () => {
   // GUESTS
   // =========================================================
 
-  const [guests, setGuests] = useState(() =>
-    loadState('checkin_guests', [
+  const [guests, setGuests] = useState(() => {
+    const defaultGuests = [
       {
         fullName: '',
         mobileNumber: '',
@@ -263,8 +289,10 @@ const CheckIn = () => {
         _id: null,
         isSearching: false
       }
-    ])
-  );
+    ];
+    const saved = loadState('checkin_guests', defaultGuests);
+    return Array.isArray(saved) && saved.length > 0 ? saved : defaultGuests;
+  });
 
   // =========================================================
   // GUEST PREFILL (FROM GUEST PROFILE OR DIRECT LINK)
@@ -702,19 +730,28 @@ const CheckIn = () => {
             ? `&hostel=${globalProperty}`
             : '';
 
-        const [res, resvRes] = await Promise.all([
-          axios.get(`${API}/api/rooms${propQuery}`),
-          axios.get(`${API}/api/reservations?status=Active${ampQuery}`).catch(() => ({ data: { data: [] } }))
-        ]);
+        const roomsPromise = apiCache.fetchDedup(`rooms_${globalProperty}`, () =>
+          axios.get(`${API}/api/rooms${propQuery}`).then((r) => {
+            const list = r.data.data || [];
+            apiCache.set(cacheKey, list);
+            return list;
+          })
+        );
+        const resvPromise = axios
+          .get(`${API}/api/reservations?status=Active${ampQuery}`)
+          .then((resvRes) => {
+            setActiveReservations(resvRes.data?.data || []);
+          })
+          .catch(() => {});
 
-        const allRooms = res.data.data || [];
-        apiCache.set(cacheKey, allRooms);
+        const allRooms = await roomsPromise;
         setRooms(
           allRooms.filter(
             (room) => room.status === 'Active' && !room.isOccupied
           )
         );
-        setActiveReservations(resvRes.data?.data || []);
+        setLoadingRooms(false);
+        await resvPromise;
       } catch (err) {
         console.error('Failed to load rooms:', err);
 
@@ -1411,7 +1448,7 @@ const CheckIn = () => {
       });
     } else if (side === 'back') {
       setScanningQr({ index, side: 'back' });
-      qrScanPromise = scanAadhaarQrFromImage(file, { side: 'back' })
+      qrScanPromise = scanAadhaarQrLazy(file, { side: 'back' })
         .catch((err) => {
           console.log('[CheckIn] Local QR scan notice:', err?.message);
           return null;
@@ -1431,7 +1468,7 @@ const CheckIn = () => {
     } else {
       // Front side: Do not block receptionist with "Scanning QR..." since Aadhaar QR is on back.
       // Perform a silent background check in case it's a full-sheet e-Aadhaar.
-      qrScanPromise = scanAadhaarQrFromImage(file, { side: 'front' })
+      qrScanPromise = scanAadhaarQrLazy(file, { side: 'front' })
         .then((qrRes) => {
           if (qrRes && qrRes.success && qrRes.data) {
             applyAadhaarQrData(index, qrRes.data);
@@ -1467,7 +1504,7 @@ const CheckIn = () => {
       // ⚡ High-speed non-blocking client compression:
       // Resizes heavy 12-48MP smartphone photos down to crisp ~180KB JPEG in <40ms
       // (10x faster upload, zero main-thread CPU freeze!)
-      const compressedFile = await compressImage(file);
+      const compressedFile = await compressImageLazy(file);
       const formData = new FormData();
       formData.append('image', compressedFile);
 
@@ -1532,7 +1569,7 @@ const CheckIn = () => {
         : (curGuest.localBackDataUrl || getFullImageUrl(imageSrc));
 
       const originalFile = originalIdFilesRef.current[`${guestIdx}-${sideName}`];
-      let res = await scanAadhaarQrFromImage(originalFile || preferredLocalSrc, { side: sideName });
+      let res = await scanAadhaarQrLazy(originalFile || preferredLocalSrc, { side: sideName });
       let foundOnOtherSide = false;
 
       // If not found on this side, check if the other side of the ID has an image uploaded!
@@ -1543,7 +1580,7 @@ const CheckIn = () => {
           : (curGuest.localFrontDataUrl || curGuest.idProofImage);
         if (otherSideSrc) {
           const otherKey = `${guestIdx}-${otherSideName}`;
-          const otherRes = await scanAadhaarQrFromImage(originalIdFilesRef.current[otherKey] || getFullImageUrl(otherSideSrc), { side: otherSideName });
+          const otherRes = await scanAadhaarQrLazy(originalIdFilesRef.current[otherKey] || getFullImageUrl(otherSideSrc), { side: otherSideName });
           if (otherRes && otherRes.success) {
             res = otherRes;
             foundOnOtherSide = true;
@@ -1666,12 +1703,12 @@ const CheckIn = () => {
 
     try {
       setUploadingImage(true);
-      const compressedFile = await compressImage(croppedFile);
+      const compressedFile = await compressImageLazy(croppedFile);
       const formData = new FormData();
       formData.append('image', compressedFile);
 
       // Start QR scan concurrently on the cropped image
-      const qrScanPromise = scanAadhaarQrFromImage(croppedFile, { side }).catch(() => null);
+      const qrScanPromise = scanAadhaarQrLazy(croppedFile, { side }).catch(() => null);
 
       const res = await axios.post(`${API}/api/upload`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' }
@@ -1727,6 +1764,7 @@ const CheckIn = () => {
 
     try {
       setUploadingImage(true);
+      const { loadImage, rotateCanvas, canvasToFile } = await import('../../utils/documentEnhancer');
       const img = await loadImage(getFullImageUrl(imageSrc));
       const baseCanvas = document.createElement('canvas');
       baseCanvas.width = img.naturalWidth || img.width;
@@ -1759,7 +1797,7 @@ const CheckIn = () => {
 
       // If ID details are not yet verified, attempt scanning rotated image!
       if (!curGuest.isAadhaarVerified) {
-        const qrRes = await scanAadhaarQrFromImage(res.file, { side }).catch(() => null);
+        const qrRes = await scanAadhaarQrLazy(res.file, { side }).catch(() => null);
         if (qrRes && qrRes.success && qrRes.data) {
           applyAadhaarQrData(guestIdx, qrRes.data);
           toast({
@@ -1842,7 +1880,7 @@ const CheckIn = () => {
       let qrProcessed = false;
       setScanningQr({ index, side });
       try {
-        const qrRes = await scanAadhaarQrFromImage(resolvedUrl, { side });
+        const qrRes = await scanAadhaarQrLazy(resolvedUrl, { side });
         if (qrRes && qrRes.success && qrRes.data) {
           applyAadhaarQrData(index, qrRes.data);
           qrProcessed = true;
@@ -6265,71 +6303,87 @@ const CheckIn = () => {
       {/* =====================================================
           GUEST REGISTRATION CARD (GRC) MODAL FOR PRINT & SIGN
       ===================================================== */}
-      <GuestRegistrationCardModal
-        isOpen={grcModalOpen}
-        onClose={() => {
-          setGrcModalOpen(false);
-          if (createdStayData) {
-            navigate('/dashboard');
-          }
-        }}
-        stayData={createdStayData || {
-          room: stayInfo.room,
-          durationDays: stayInfo.durationDays,
-          durationHours: stayInfo.durationHours,
-          occupants: stayInfo.occupants,
-          totalAmount: stayInfo.totalAmount,
-          paidAmount: stayInfo.paidAmount,
-          paymentMethod: stayInfo.paymentMethod
-        }}
-        roomData={selectedRoomDetails}
-        guests={guests}
-        hotelData={{
-          ...(propertyData || {}),
-          digitalAadhaarEnabled: Boolean(digitalAadhaarEnabled || activeHostel?.digitalAadhaarEnabled || selectedRoomDetails?.hostel?.digitalAadhaarEnabled),
-          name: propertyData?.name || selectedRoomDetails?.hostel?.name || activeHostel?.name,
-          address: propertyData?.address || selectedRoomDetails?.hostel?.address || activeHostel?.address,
-          contactNumber: propertyData?.contactNumber || selectedRoomDetails?.hostel?.contactNumber || activeHostel?.contactNumber,
-          email: propertyData?.email || selectedRoomDetails?.hostel?.email || activeHostel?.email
-        }}
-        onProceedToDashboard={createdStayData ? () => navigate('/dashboard') : null}
-      />
+      {grcModalOpen && (
+        <Suspense fallback={null}>
+          <GuestRegistrationCardModal
+            isOpen={grcModalOpen}
+            onClose={() => {
+              setGrcModalOpen(false);
+              if (createdStayData) {
+                navigate('/dashboard');
+              }
+            }}
+            stayData={createdStayData || {
+              room: stayInfo.room,
+              durationDays: stayInfo.durationDays,
+              durationHours: stayInfo.durationHours,
+              occupants: stayInfo.occupants,
+              totalAmount: stayInfo.totalAmount,
+              paidAmount: stayInfo.paidAmount,
+              paymentMethod: stayInfo.paymentMethod
+            }}
+            roomData={selectedRoomDetails}
+            guests={guests}
+            hotelData={{
+              ...(propertyData || {}),
+              digitalAadhaarEnabled: Boolean(digitalAadhaarEnabled || activeHostel?.digitalAadhaarEnabled || selectedRoomDetails?.hostel?.digitalAadhaarEnabled),
+              name: propertyData?.name || selectedRoomDetails?.hostel?.name || activeHostel?.name,
+              address: propertyData?.address || selectedRoomDetails?.hostel?.address || activeHostel?.address,
+              contactNumber: propertyData?.contactNumber || selectedRoomDetails?.hostel?.contactNumber || activeHostel?.contactNumber,
+              email: propertyData?.email || selectedRoomDetails?.hostel?.email || activeHostel?.email
+            }}
+            onProceedToDashboard={createdStayData ? () => navigate('/dashboard') : null}
+          />
+        </Suspense>
+      )}
 
       {/* BROKERS & AUTO DRIVERS DIRECTORY MODAL */}
-      <BrokersDirectoryModal
-        isOpen={showBrokersModal}
-        onClose={() => setShowBrokersModal(false)}
-        defaultHostel={hostelId || (globalProperty && globalProperty !== 'all' ? globalProperty : 'all')}
-        hostels={hostels || []}
-        onSelectBroker={(b) => {
-          setStayInfo(p => ({
-            ...p,
-            commissionTo: b.name,
-            commissionPhone: b.phone || p.commissionPhone
-          }));
-        }}
-      />
+      {showBrokersModal && (
+        <Suspense fallback={null}>
+          <BrokersDirectoryModal
+            isOpen={showBrokersModal}
+            onClose={() => setShowBrokersModal(false)}
+            defaultHostel={hostelId || (globalProperty && globalProperty !== 'all' ? globalProperty : 'all')}
+            hostels={hostels || []}
+            onSelectBroker={(b) => {
+              setStayInfo(p => ({
+                ...p,
+                commissionTo: b.name,
+                commissionPhone: b.phone || p.commissionPhone
+              }));
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* ✂️ DOCUMENT AUTO-CROP & MAGIC ENHANCER MODAL */}
-      <DocumentCropModal
-        isOpen={cropModalData.isOpen}
-        onClose={() => setCropModalData(d => ({ ...d, isOpen: false }))}
-        imageSrc={cropModalData.imageSrc}
-        title={`Clean & Enhance ${cropModalData.side === 'front' ? 'Front' : 'Back'} ID Card`}
-        onApply={handleApplyCropResult}
-      />
+      {cropModalData.isOpen && (
+        <Suspense fallback={null}>
+          <DocumentCropModal
+            isOpen={cropModalData.isOpen}
+            onClose={() => setCropModalData(d => ({ ...d, isOpen: false }))}
+            imageSrc={cropModalData.imageSrc}
+            title={`Clean & Enhance ${cropModalData.side === 'front' ? 'Front' : 'Back'} ID Card`}
+            onApply={handleApplyCropResult}
+          />
+        </Suspense>
+      )}
 
       {/* 🎥 IN-HOUSE LIVE CAMERA AUTO-QR & ID SCANNER */}
-      <LiveIdScannerModal
-        isOpen={liveScannerState.isOpen}
-        side={liveScannerState.side}
-        onClose={() => setLiveScannerState(s => ({ ...s, isOpen: false }))}
-        onCaptured={(file, scanMeta) => {
-          const { index, side } = liveScannerState;
-          setLiveScannerState(s => ({ ...s, isOpen: false }));
-          handleImageUpload(index, file, side, scanMeta?.qrData || null);
-        }}
-      />
+      {liveScannerState.isOpen && (
+        <Suspense fallback={null}>
+          <LiveIdScannerModal
+            isOpen={liveScannerState.isOpen}
+            side={liveScannerState.side}
+            onClose={() => setLiveScannerState(s => ({ ...s, isOpen: false }))}
+            onCaptured={(file, scanMeta) => {
+              const { index, side } = liveScannerState;
+              setLiveScannerState(s => ({ ...s, isOpen: false }));
+              handleImageUpload(index, file, side, scanMeta?.qrData || null);
+            }}
+          />
+        </Suspense>
+      )}
 
     </div>
   );

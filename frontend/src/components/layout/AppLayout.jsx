@@ -1,7 +1,8 @@
-import React, { useContext, useState, useEffect, useRef } from 'react';
+import React, { useContext, useState, useEffect, useRef, Suspense } from 'react';
 import axios from 'axios';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
+import RouteErrorBoundary from '../common/RouteErrorBoundary';
 import { Home, Users, Bed, LogOut, Bell, PlusCircle, Building, CreditCard, BarChart3, Hexagon, ShieldCheck, Menu, X, ShieldAlert, LayoutGrid, CalendarCheck, Volume2, VolumeX, Phone, BellRing, ChevronDown, Shirt, Keyboard, Search, Globe, CheckCheck, CheckCircle2, Smartphone, Sparkles, MessageSquare, Trash2, KeyRound, BookOpen, UtensilsCrossed, Layers } from 'lucide-react';
 import GlobalSearch from '../common/GlobalSearch';
 import CommandPalette from '../common/CommandPalette';
@@ -1545,7 +1546,16 @@ const AppLayout = ({ children }) => {
             </div>
           </div>
         )}
-        {children || <Outlet context={{ globalProperty, setGlobalProperty, isCurrentPropertyExpired, activeHostel, hostels }} />}
+        <RouteErrorBoundary resetKey={`${location.pathname}${location.search}`}>
+          <Suspense fallback={
+            <div className="py-16 flex flex-col items-center justify-center gap-3">
+              <div className="animate-spin rounded-full h-9 w-9 border-2 border-gray-200 border-t-black"></div>
+              <p className="text-xs font-bold text-gray-400 tracking-wide uppercase">Loading...</p>
+            </div>
+          }>
+            {children || <Outlet context={{ globalProperty, setGlobalProperty, isCurrentPropertyExpired, activeHostel, hostels }} />}
+          </Suspense>
+        </RouteErrorBoundary>
       </main>
 
       {/* Mobile Navigation Overlay */}
