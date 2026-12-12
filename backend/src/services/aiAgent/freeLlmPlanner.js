@@ -15,7 +15,7 @@
  * - Strictly grounded summaries: NEVER invents numbers, guest names, or balances.
  */
 
-const { getToolCatalogForRole } = require('./toolRegistry');
+const { selectRelevantToolsForQuery } = require('./toolRegistry');
 
 function detectFreeProvider() {
   if (process.env.GROQ_API_KEY && process.env.GROQ_API_KEY.trim()) {
@@ -172,7 +172,7 @@ async function callProviderJson(cfg, systemPrompt, messages) {
             contents,
             generationConfig: genConfig
           }),
-          signal: AbortSignal.timeout(9500)
+          signal: AbortSignal.timeout(7000)
         });
         if (!res.ok) throw new Error(`Gemini ${model} HTTP ${res.status}`);
         const data = await res.json();
@@ -196,7 +196,7 @@ async function callProviderJson(cfg, systemPrompt, messages) {
           response_format: { type: 'json_object' },
           messages: [{ role: 'system', content: systemPrompt }, ...messages]
         }),
-        signal: AbortSignal.timeout(10000)
+        signal: AbortSignal.timeout(7500)
       });
       if (!res.ok) throw new Error(`${cfg.provider} ${model} HTTP ${res.status}`);
       const data = await res.json();
@@ -235,7 +235,7 @@ async function planWithFreeLlm({ transcript, role, session }) {
   const cfg = detectFreeProvider();
   if (!cfg) return null;
 
-  const catalog = getToolCatalogForRole(role);
+  const catalog = selectRelevantToolsForQuery(role, transcript);
   const allowedNames = new Set(catalog.map((t) => t.name));
   const systemPrompt = buildSystemPrompt(role, catalog);
   const messages = buildConversationMessages(transcript, session);

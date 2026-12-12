@@ -49,6 +49,18 @@ if (process.env.NODE_ENV === 'development') {
   app.use(morgan('dev'));
 }
 
+// Lightweight Slow-API Profiler: warns when any endpoint exceeds 600ms
+app.use((req, res, next) => {
+  const startNs = process.hrtime.bigint();
+  res.on('finish', () => {
+    const ms = Number(process.hrtime.bigint() - startNs) / 1e6;
+    if (ms >= 600) {
+      console.warn(`[SLOW API] ${req.method} ${req.originalUrl} -> ${res.statusCode} (${Math.round(ms)}ms)`);
+    }
+  });
+  next();
+});
+
 // Basic route
 app.get('/api/health', (req, res) => {
   res.status(200).json({ success: true, message: 'API is running...' });

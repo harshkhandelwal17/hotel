@@ -584,29 +584,45 @@ function HotelVoiceAgent({
     const propQuery = globalProperty && globalProperty !== 'all' ? `?hostel=${globalProperty}` : '';
     const ampQuery = globalProperty && globalProperty !== 'all' ? `&hostel=${globalProperty}` : '';
 
-    const cachedRooms = apiCache.get(`rooms_${globalProperty}`);
-    const cachedStays = apiCache.get(`stays_active_${globalProperty}`);
+    const roomsKey = `rooms_${globalProperty}`;
+    const staysKey = `stays_active_${globalProperty}`;
+    const resvKey = `reservations_active_${globalProperty}`;
+
+    const freshRooms = !apiCache.isStale(roomsKey, 30000) ? apiCache.get(roomsKey) : null;
+    const freshStays = !apiCache.isStale(staysKey, 30000) ? apiCache.get(staysKey) : null;
+    const freshResv = !apiCache.isStale(resvKey, 30000) ? apiCache.get(resvKey) : null;
+
+    if (freshRooms && freshStays && freshResv) {
+      return { rooms: freshRooms, activeStays: freshStays, reservations: freshResv };
+    }
 
     try {
       const [roomsRes, staysRes, resvRes] = await Promise.all([
-        cachedRooms
-          ? Promise.resolve({ data: { data: cachedRooms } })
-          : axios.get(`${API}/api/rooms${propQuery}`).catch(() => ({ data: { data: [] } })),
-        cachedStays
-          ? Promise.resolve({ data: { data: cachedStays } })
-          : axios.get(`${API}/api/stays?status=Active${ampQuery}`).catch(() => ({ data: { data: [] } })),
-        axios.get(`${API}/api/reservations?status=Active${ampQuery}`).catch(() => ({ data: { data: [] } }))
+        freshRooms
+          ? Promise.resolve({ data: { data: freshRooms } })
+          : apiCache.fetchDedup(roomsKey, () => axios.get(`${API}/api/rooms${propQuery}`)).catch(() => ({ data: { data: apiCache.get(roomsKey) || [] } })),
+        freshStays
+          ? Promise.resolve({ data: { data: freshStays } })
+          : apiCache.fetchDedup(staysKey, () => axios.get(`${API}/api/stays?status=Active${ampQuery}`)).catch(() => ({ data: { data: apiCache.get(staysKey) || [] } })),
+        freshResv
+          ? Promise.resolve({ data: { data: freshResv } })
+          : apiCache.fetchDedup(resvKey, () => axios.get(`${API}/api/reservations?status=Active${ampQuery}`)).catch(() => ({ data: { data: apiCache.get(resvKey) || [] } }))
       ]);
 
       const rooms = roomsRes.data?.data || [];
       const activeStays = staysRes.data?.data || [];
       const reservations = resvRes.data?.data || [];
-      if (!cachedRooms && rooms.length > 0) apiCache.set(`rooms_${globalProperty}`, rooms);
-      if (!cachedStays && activeStays.length > 0) apiCache.set(`stays_active_${globalProperty}`, activeStays);
+      if (!freshRooms && rooms.length > 0) apiCache.set(roomsKey, rooms);
+      if (!freshStays) apiCache.set(staysKey, activeStays);
+      if (!freshResv) apiCache.set(resvKey, reservations);
 
       return { rooms, activeStays, reservations };
     } catch {
-      return { rooms: cachedRooms || [], activeStays: cachedStays || [], reservations: [] };
+      return {
+        rooms: freshRooms || apiCache.get(roomsKey) || [],
+        activeStays: freshStays || apiCache.get(staysKey) || [],
+        reservations: freshResv || apiCache.get(resvKey) || []
+      };
     }
   }, [globalProperty]);
 
@@ -957,13 +973,7 @@ function HotelVoiceAgent({
           return;
         }
 
-        const { rooms, activeStays, reservations } = await loadLiveContext();
-        if (myCmdSeq !== commandSeqRef.current) return;
-
-        // 0A0. NX AI SERVER-SIDE TOOL-DRIVEN AGENT ORCHESTRATOR
-        // Handles context-aware multi-turn follow-ups ("isme cash kitna?", "aur kal ka?", "dono ka difference"),
-        // multi-step financial summaries, property comparisons, foreign guests/FRRO, room details, pending dues,
-        // and validated frontend navigation+filters — while skipping active local multi-turn form flows (Check-In etc.)
+        // 0A0. NX AI SERVER-SIDE TOOL-DRIVEN AGENT ORCHESTRATOR (Runs FIRST without waiting on rooms/stays/reservations fetches!)
         const inActiveLocalWriteFlow = Boolean(
           pendingActionRef.current ||
           ['CHECK_IN', 'CHECK_OUT', 'EXTEND_STAY', 'COLLECT_PAYMENT', 'QUERY_GUEST_DISAMBIGUATE'].includes(agentMemoryRef.current?.lastIntent)
@@ -1013,6 +1023,10 @@ function HotelVoiceAgent({
             // Gracefully fall through to deterministic local NLU if server agent is unavailable
           }
         }
+
+        // Load rooms/stays/reservations ONLY when local NLU or multi-turn operational write flow handles this command
+        const { rooms, activeStays, reservations } = await loadLiveContext();
+        if (myCmdSeq !== commandSeqRef.current) return;
 
         // 0A1. SMART HYBRID SEMANTIC ENGINE (Fast <1ms local + Gemini/Groq LLM action extraction):
         let parsed = parseHotelVoiceCommand(clean, {

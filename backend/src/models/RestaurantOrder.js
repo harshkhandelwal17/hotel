@@ -177,6 +177,7 @@ const restaurantOrderSchema = new mongoose.Schema({
 
 restaurantOrderSchema.index({ hostel: 1, createdAt: -1 });
 restaurantOrderSchema.index({ hostel: 1, paymentStatus: 1 });
+restaurantOrderSchema.index({ hostel: 1, paymentStatus: 1, createdAt: -1 });
 
 restaurantOrderSchema.pre('save', function () {
   if (!this.orderNumber) {

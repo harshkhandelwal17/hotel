@@ -453,6 +453,8 @@ exports.getStays = async (req, res, next) => {
 
     if (req.query.status === 'Checked Out') {
       stayQuery = stayQuery.limit(500);
+    } else if (!req.query.limit || Number(req.query.limit) > 0) {
+      stayQuery = stayQuery.limit(Math.min(2000, Math.max(100, Number(req.query.limit) || 1000)));
     }
 
     let stays = await stayQuery.lean();

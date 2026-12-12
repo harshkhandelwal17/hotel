@@ -5,14 +5,16 @@ import { AuthContext } from '../../context/AuthContext';
 import RouteErrorBoundary from '../common/RouteErrorBoundary';
 import { Home, Users, Bed, LogOut, Bell, PlusCircle, Building, CreditCard, BarChart3, Hexagon, ShieldCheck, Menu, X, ShieldAlert, LayoutGrid, CalendarCheck, Volume2, VolumeX, Phone, BellRing, ChevronDown, Shirt, Keyboard, Search, Globe, CheckCheck, CheckCircle2, Smartphone, Sparkles, MessageSquare, Trash2, KeyRound, BookOpen, UtensilsCrossed, Layers } from 'lucide-react';
 import GlobalSearch from '../common/GlobalSearch';
-import CommandPalette from '../common/CommandPalette';
-import HotelVoiceAgent from '../common/HotelVoiceAgent';
-import ShortcutsModal from '../common/ShortcutsModal';
-import LanguageSettingsModal from '../common/LanguageSettingsModal';
-import ChangePasswordModal from '../common/ChangePasswordModal';
 import soundAlert from '../../utils/soundAlert';
-import PoliceReportModal from '../../pages/admin/PoliceReportModal';
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
 import { apiCache, prefetchRoute, warmCoreRoutes } from '../../utils/apiCache';
+
+const CommandPalette = lazyWithRetry(() => import('../common/CommandPalette'));
+const HotelVoiceAgent = lazyWithRetry(() => import('../common/HotelVoiceAgent'));
+const ShortcutsModal = lazyWithRetry(() => import('../common/ShortcutsModal'));
+const LanguageSettingsModal = lazyWithRetry(() => import('../common/LanguageSettingsModal'));
+const ChangePasswordModal = lazyWithRetry(() => import('../common/ChangePasswordModal'));
+const PoliceReportModal = lazyWithRetry(() => import('../../pages/admin/PoliceReportModal'));
 import { useLanguage } from '../../context/LanguageContext';
 import { COMPANY_SUPPORT } from '../../config/support';
 import { getNotificationPermission, requestNotificationPermission, triggerDeviceNotification, playCheckInChime, playCheckOutChime, updatePwaAppBadge, startTitleFlashing, subscribeDeviceToPush } from '../../utils/pwaNotifications';
@@ -1844,77 +1846,89 @@ const AppLayout = ({ children }) => {
         </nav>
       )}
 
-      {/* Official Police Verification Report Modal */}
-      <PoliceReportModal
-        isOpen={showPoliceModal}
-        onClose={() => {
-          setShowPoliceModal(false);
-          setPoliceModalOptions(null);
-        }}
-        defaultHostel={globalProperty}
-        autoAction={policeModalOptions?.autoAction || ''}
-        autoActionNonce={policeModalOptions?.nonce || 0}
-        datePresetOverride={policeModalOptions?.datePreset || ''}
-      />
+      <Suspense fallback={null}>
+        {/* Official Police Verification Report Modal */}
+        {showPoliceModal && (
+          <PoliceReportModal
+            isOpen={showPoliceModal}
+            onClose={() => {
+              setShowPoliceModal(false);
+              setPoliceModalOptions(null);
+            }}
+            defaultHostel={globalProperty}
+            autoAction={policeModalOptions?.autoAction || ''}
+            autoActionNonce={policeModalOptions?.nonce || 0}
+            datePresetOverride={policeModalOptions?.datePreset || ''}
+          />
+        )}
 
-      {/* Global Command Palette (⌘K / Ctrl+K) */}
-      <CommandPalette
-        isOpen={showCommandPalette}
-        onClose={() => setShowCommandPalette(false)}
-        onOpenPoliceReport={() => setShowPoliceModal(true)}
-        onOpenShortcuts={() => setShowShortcutsModal(true)}
-        user={user}
-        globalProperty={globalProperty}
-      />
+        {/* Global Command Palette (⌘K / Ctrl+K) */}
+        {showCommandPalette && (
+          <CommandPalette
+            isOpen={showCommandPalette}
+            onClose={() => setShowCommandPalette(false)}
+            onOpenPoliceReport={() => setShowPoliceModal(true)}
+            onOpenShortcuts={() => setShowShortcutsModal(true)}
+            user={user}
+            globalProperty={globalProperty}
+          />
+        )}
 
-      {/* Keyboard Shortcuts Cheatsheet Modal (?) */}
-      <ShortcutsModal
-        isOpen={showShortcutsModal}
-        onClose={() => setShowShortcutsModal(false)}
-      />
+        {/* Keyboard Shortcuts Cheatsheet Modal (?) */}
+        {showShortcutsModal && (
+          <ShortcutsModal
+            isOpen={showShortcutsModal}
+            onClose={() => setShowShortcutsModal(false)}
+          />
+        )}
 
-      {/* Language Settings Modal */}
-      <LanguageSettingsModal
-        isOpen={showLangModal}
-        onClose={() => setShowLangModal(false)}
-      />
+        {/* Language Settings Modal */}
+        {showLangModal && (
+          <LanguageSettingsModal
+            isOpen={showLangModal}
+            onClose={() => setShowLangModal(false)}
+          />
+        )}
 
-      {/* Change Password Modal */}
-      <ChangePasswordModal
-        isOpen={showChangePasswordModal}
-        onClose={() => setShowChangePasswordModal(false)}
-        user={user}
-      />
+        {/* Change Password Modal */}
+        {showChangePasswordModal && (
+          <ChangePasswordModal
+            isOpen={showChangePasswordModal}
+            onClose={() => setShowChangePasswordModal(false)}
+            user={user}
+          />
+        )}
 
-      {/* Smart Hotel Voice Assistant Agent (SuperAdmin per-hotel feature toggle) */}
-      {isAiVoiceEnabledForUser && (
-        <HotelVoiceAgent
-          globalProperty={globalProperty}
-          user={user}
-          onOpenPoliceReport={(opts) => {
-            setPoliceModalOptions(opts ? { ...opts, nonce: Date.now() } : null);
-            setShowPoliceModal(true);
-          }}
-          onOpenShortcuts={() => setShowShortcutsModal(true)}
-          onOpenLanguageSettings={() => setShowLangModal(true)}
-          onOpenChangePassword={() => setShowChangePasswordModal(true)}
-          onOpenCommandPalette={() => setShowCommandPalette(true)}
-          onCloseAllModals={() => {
-            const hadAny =
-              showPoliceModal ||
-              showShortcutsModal ||
-              showLangModal ||
-              showChangePasswordModal ||
-              showCommandPalette;
-            setShowPoliceModal(false);
-            setShowShortcutsModal(false);
-            setShowLangModal(false);
-            setShowChangePasswordModal(false);
-            setShowCommandPalette(false);
-            return hadAny;
-          }}
-        />
-      )}
+        {/* Smart Hotel Voice Assistant Agent (SuperAdmin per-hotel feature toggle) */}
+        {isAiVoiceEnabledForUser && (
+          <HotelVoiceAgent
+            globalProperty={globalProperty}
+            user={user}
+            onOpenPoliceReport={(opts) => {
+              setPoliceModalOptions(opts ? { ...opts, nonce: Date.now() } : null);
+              setShowPoliceModal(true);
+            }}
+            onOpenShortcuts={() => setShowShortcutsModal(true)}
+            onOpenLanguageSettings={() => setShowLangModal(true)}
+            onOpenChangePassword={() => setShowChangePasswordModal(true)}
+            onOpenCommandPalette={() => setShowCommandPalette(true)}
+            onCloseAllModals={() => {
+              const hadAny =
+                showPoliceModal ||
+                showShortcutsModal ||
+                showLangModal ||
+                showChangePasswordModal ||
+                showCommandPalette;
+              setShowPoliceModal(false);
+              setShowShortcutsModal(false);
+              setShowLangModal(false);
+              setShowChangePasswordModal(false);
+              setShowCommandPalette(false);
+              return hadAny;
+            }}
+          />
+        )}
+      </Suspense>
       
     </div>
   );

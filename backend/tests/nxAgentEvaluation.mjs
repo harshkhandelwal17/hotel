@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url);
 const { resolveNaturalDateRange } = require('../src/services/aiAgent/dateResolver');
 const { getSession, updateSession, createPendingConfirmation, consumePendingConfirmation, checkIdempotency, saveIdempotency, clearSession } = require('../src/services/aiAgent/sessionMemory');
 const { planAgentExecution } = require('../src/services/aiAgent/agentOrchestrator');
-const { maskSensitiveId, getToolCatalogForRole, TOOLS } = require('../src/services/aiAgent/toolRegistry');
+const { maskSensitiveId, getToolCatalogForRole, selectRelevantToolsForQuery, TOOLS } = require('../src/services/aiAgent/toolRegistry');
 const { parseHotelVoiceCommand } = await import('../../frontend/src/utils/voiceCommandParser.js');
 const { dispatchVoiceFrontendAction } = await import('../../frontend/src/utils/voiceActionDispatcher.js');
 
@@ -405,6 +405,8 @@ assertCase('EarningsAnalytics', 'Peak day in this month (booking + earning) -> Q
 assertCase('EarningsAnalytics', 'Peak day in last month -> QUERY_PEAK_ANALYTICS breakdownBy=day last_month', (() => { const p = planAgentExecution('Last month sabse jyada earning kis din hui', emptySession(), adminUser); return p.intent === 'QUERY_PEAK_ANALYTICS' && p.meta?.breakdownBy === 'day' && p.meta?.dateRange?.key === 'last_month'; })());
 assertCase('EarningsAnalytics', 'Property comparison still triggers only on property/hotel', (() => { const p = planAgentExecution('Kis property ka sabse jyada collection hai?', emptySession(), adminUser); return p.intent === 'COMPARE_PROPERTIES'; })());
 assertCase('RBAC', 'Admin CAN access get_revenue_and_booking_analytics', admTools.includes('get_revenue_and_booking_analytics'));
+assertCase('ToolPrune', 'Pruned catalog for restaurant query is strictly smaller & preserves UI/restaurant', (() => { const pr = selectRelevantToolsForQuery('admin', 'Restaurant top dish batao'); return pr.length < admTools.length && pr.some((t) => t.name === 'get_restaurant_sales') && pr.some((t) => t.name === 'navigate_and_filter'); })());
+assertCase('ToolPrune', 'Pruned catalog preserves RBAC restrictions for receptionist', (() => { const pr = selectRelevantToolsForQuery('receptionist', 'Aaj ki earning aur property batao'); return !pr.some((t) => t.name === 'compare_property_performance'); })());
 assertCase('POSHijackFix', 'Restaurant customer bill order NOT hijacked by QUERY_RESTAURANT_SALES', planAgentExecution('Restaurant me customer ko 2 chai chahiye bill bana do', emptySession(), adminUser).intent === 'FALLBACK_LOCAL');
 assertCase('POSHijackFix', 'Restaurant sale query still triggers QUERY_RESTAURANT_SALES', planAgentExecution('Kal restaurant ki sale kitni hui', emptySession(), adminUser).intent === 'QUERY_RESTAURANT_SALES');
 assertCase('LocalCRUD', 'POS customer bill order parses to POS_ORDER', (() => { const r = parseHotelVoiceCommand('Restaurant me customer ko 2 chai chahiye bill bana do', { rooms: sampleRooms, activeStays: sampleStays }); return r.intent === 'POS_ORDER' && r.entities?.wantsBillPrint === true; })());
