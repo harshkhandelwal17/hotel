@@ -69,6 +69,7 @@ const RoomsView = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
   const [selectedFloor, setSelectedFloor] = useState('all');
+  const [selectedRoomType, setSelectedRoomType] = useState('all');
   const [selectedStayForManage, setSelectedStayForManage] = useState(null);
   const { globalProperty } = useOutletContext() || { globalProperty: 'all' };
   const { isHindi, t } = useLanguage();
@@ -215,8 +216,9 @@ const RoomsView = () => {
     return { label: 'Available', stay: null };
   };
 
-  // Distinct floors for floor tabs
+  // Distinct floors & room types for filter tabs
   const uniqueFloors = Array.from(new Set(rooms.map(r => String(r.floor || '1')))).sort((a,b) => a.localeCompare(b, undefined, { numeric: true }));
+  const uniqueRoomTypes = Array.from(new Set(rooms.map(r => String(r.roomType || 'Standard Double'))));
 
   const filtered = rooms.filter(room => {
     const status = getRoomStatus(room);
@@ -226,6 +228,7 @@ const RoomsView = () => {
 
     const matchSearch = !search ||
       roomNo.toLowerCase().includes(search.toLowerCase()) ||
+      (room.roomType || '').toLowerCase().includes(search.toLowerCase()) ||
       guestName.toLowerCase().includes(search.toLowerCase()) ||
       guestPhone.includes(search);
 
@@ -237,8 +240,9 @@ const RoomsView = () => {
     }
 
     const matchFloor = selectedFloor === 'all' || String(room.floor || '1') === selectedFloor;
+    const matchType = selectedRoomType === 'all' || String(room.roomType || 'Standard Double') === selectedRoomType;
 
-    return matchSearch && matchFilter && matchFloor;
+    return matchSearch && matchFilter && matchFloor && matchType;
   });
 
   const availCount = rooms.filter(r => getRoomStatus(r).label === 'Available').length;
@@ -434,6 +438,38 @@ const RoomsView = () => {
                 }`}
               >
                 {isHindi ? `मंजिल ${floor}` : `Floor ${floor}`}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Room Type Filter Chips */}
+        {uniqueRoomTypes.length > 0 && (
+          <div className="flex items-center gap-1 overflow-x-auto pb-1 lg:pb-0 custom-scrollbar shrink-0">
+            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider px-1 hidden sm:inline">
+              {isHindi ? 'प्रकार:' : 'Type:'}
+            </span>
+            <button
+              onClick={() => setSelectedRoomType('all')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+                selectedRoomType === 'all'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
+              }`}
+            >
+              {isHindi ? 'सभी टाइप' : 'All Types'}
+            </button>
+            {uniqueRoomTypes.map(rt => (
+              <button
+                key={rt}
+                onClick={() => setSelectedRoomType(rt)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+                  selectedRoomType === rt
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
+                }`}
+              >
+                {rt}
               </button>
             ))}
           </div>

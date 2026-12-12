@@ -140,6 +140,7 @@ const CheckIn = () => {
   const originalIdFilesRef = useRef({});
   const [roomSearchQuery, setRoomSearchQuery] = useState('');
   const [selectedFloorFilter, setSelectedFloorFilter] = useState('All');
+  const [selectedRoomTypeFilter, setSelectedRoomTypeFilter] = useState('All');
   const [frequentCoGuests, setFrequentCoGuests] = useState([]);
 
   // WhatsApp Sync State
@@ -610,12 +611,26 @@ const CheckIn = () => {
     return () => window.removeEventListener('voiceCheckInFill', onVoiceFill);
   }, []);
 
+  const computeRoomDefaultTariff = (roomDoc, stayState) => {
+    if (!roomDoc) return 0;
+    const days = Number(stayState?.durationDays) || 0;
+    const hours = Number(stayState?.durationHours) || 0;
+    if (days === 0 && hours > 0 && hours <= 12 && Number(roomDoc.price12h) > 0) {
+      return Number(roomDoc.price12h);
+    }
+    const billDays = Math.max(1, days);
+    return (Number(roomDoc.price24h) || 0) * billDays;
+  };
+
   const applyAutoTariff = (prevState, rawBaseAmount, forceUpdate = false) => {
     const cleanBase = Math.max(0, Number(rawBaseAmount) || 0);
     if (!forceUpdate && (prevState.priceManuallyEdited || linkedReservation)) {
       return prevState;
     }
     if (cleanBase <= 0) {
+      if (!prevState.priceManuallyEdited && !linkedReservation) {
+        return { ...prevState, basePrice: '', totalAmount: '' };
+      }
       return prevState;
     }
     if (prevState.gstType === 'exclusive') {
@@ -796,6 +811,21 @@ const CheckIn = () => {
     return Object.entries(floorMap).map(([floor, count]) => ({ floor, count }));
   }, [rooms]);
 
+  const availableRoomTypes = useMemo(() => {
+    const typeMap = {};
+    rooms
+      .filter((r) => !r.isOccupied)
+      .filter((r) => {
+        if (selectedFloorFilter === 'All') return true;
+        return (r.floor || '1').toString().trim() === selectedFloorFilter;
+      })
+      .forEach((r) => {
+        const rt = (r.roomType || 'Standard Double').trim();
+        typeMap[rt] = (typeMap[rt] || 0) + 1;
+      });
+    return Object.entries(typeMap).map(([roomType, count]) => ({ roomType, count }));
+  }, [rooms, selectedFloorFilter]);
+
   const filteredRooms = useMemo(() => {
     return rooms
       .filter((r) => !r.isOccupied)
@@ -804,12 +834,20 @@ const CheckIn = () => {
           const fl = (r.floor || '1').toString().trim();
           if (fl !== selectedFloorFilter) return false;
         }
+        if (selectedRoomTypeFilter !== 'All') {
+          const rt = (r.roomType || 'Standard Double').trim();
+          if (rt !== selectedRoomTypeFilter) return false;
+        }
         if (roomSearchQuery.trim()) {
-          return r.roomNumber.toLowerCase().includes(roomSearchQuery.trim().toLowerCase());
+          const q = roomSearchQuery.trim().toLowerCase();
+          return (
+            r.roomNumber.toLowerCase().includes(q) ||
+            (r.roomType || '').toLowerCase().includes(q)
+          );
         }
         return true;
       });
-  }, [rooms, selectedFloorFilter, roomSearchQuery]);
+  }, [rooms, selectedFloorFilter, selectedRoomTypeFilter, roomSearchQuery]);
 
   const expectedOutPreviewFormatted = useMemo(() => {
     if (stayInfo.isAlreadyCheckedOut && stayInfo.actualCheckOutDate) {
@@ -3111,13 +3149,17 @@ const CheckIn = () => {
                           min="0"
                           placeholder="0"
                           value={stayInfo.durationHours}
-                          onChange={(e) =>
-                            setStayInfo((p) => ({
-                              ...p,
-                              durationHours: e.target.value === '' ? '' : Math.max(0, e.target.value),
-                              isMorningCheckout: false
-                            }))
-                          }
+                          onChange={(e) => {
+                            const hVal = e.target.value === '' ? '' : Math.max(0, e.target.value);
+                            setStayInfo((p) => {
+                              const updated = { ...p, durationHours: hVal, isMorningCheckout: false };
+                              if (!isGroupMode && p.room) {
+                                const rDoc = rooms.find((r) => r._id === p.room);
+                                return applyAutoTariff(updated, computeRoomDefaultTariff(rDoc, updated));
+                              }
+                              return updated;
+                            });
+                          }}
                           className="w-full bg-white border border-gray-200 rounded-lg pl-3 pr-10 py-2 font-black text-lg outline-none focus:border-black transition-colors"
                         />
                         <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-black text-gray-400 uppercase tracking-widest pointer-events-none">
@@ -3423,17 +3465,13 @@ const CheckIn = () => {
                               });
                               return;
                             }
-                            setStayInfo((p) => {
-                              let updated = { ...p, room: exactMatch._id };
-                              if (!Number(updated.durationDays) && !Number(updated.durationHours)) {
-                                updated.durationDays = 1;
-                              }
-                              const days = Math.max(1, Number(updated.durationDays) || 1);
-                              if (exactMatch.price24h > 0) {
-                                updated = applyAutoTariff(updated, exactMatch.price24h * days);
-                              }
-                              return updated;
-                            });
+                              setStayInfo((p) => {
+                                let updated = { ...p, room: exactMatch._id };
+                                if (!Number(updated.durationDays) && !Number(updated.durationHours)) {
+                                  updated.durationDays = 1;
+                                }
+                                return applyAutoTariff(updated, computeRoomDefaultTariff(exactMatch, updated));
+                              });
                           }
                         }
                       }}
@@ -3538,7 +3576,7 @@ const CheckIn = () => {
                     <button
                       type="button"
                       onClick={() => setSelectedFloorFilter('All')}
-                      className={`px-3 py-1.5 rounded-xl text-xs sm:text-sm font-black transition-all ${
+                      className={`px-3 py-1.5 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer ${
                         selectedFloorFilter === 'All'
                           ? 'bg-black text-white shadow-xs scale-105'
                           : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
@@ -3551,13 +3589,45 @@ const CheckIn = () => {
                         key={floor}
                         type="button"
                         onClick={() => setSelectedFloorFilter(floor)}
-                        className={`px-3 py-1.5 rounded-xl text-xs sm:text-sm font-black transition-all ${
+                        className={`px-3 py-1.5 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer ${
                           selectedFloorFilter === floor
                             ? 'bg-black text-white shadow-xs scale-105'
                             : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
                         }`}
                       >
                         Floor {floor} ({count})
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* ROOM TYPE FILTER CHIPS */}
+                {availableRoomTypes.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-gray-100">
+                    <span className="text-[11px] font-black text-gray-400 uppercase tracking-wider mr-1">Room Type:</span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedRoomTypeFilter('All')}
+                      className={`px-2.5 py-1 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                        selectedRoomTypeFilter === 'All'
+                          ? 'bg-indigo-600 text-white shadow-xs'
+                          : 'bg-indigo-50/70 hover:bg-indigo-100 text-indigo-900 border border-indigo-100'
+                      }`}
+                    >
+                      All Types ({availableRoomTypes.reduce((s, x) => s + x.count, 0)})
+                    </button>
+                    {availableRoomTypes.map(({ roomType, count }) => (
+                      <button
+                        key={roomType}
+                        type="button"
+                        onClick={() => setSelectedRoomTypeFilter(roomType)}
+                        className={`px-2.5 py-1 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                          selectedRoomTypeFilter === roomType
+                            ? 'bg-indigo-600 text-white shadow-xs'
+                            : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
+                        }`}
+                      >
+                        {roomType} ({count})
                       </button>
                     ))}
                   </div>
@@ -3571,10 +3641,25 @@ const CheckIn = () => {
                     <SkeletonRoom />
                   </div>
                 ) : filteredRooms.length === 0 ? (
-                  <div className="text-center py-12 bg-amber-50 text-amber-800 rounded-2xl font-bold text-sm">
-                    {rooms.filter((r) => !r.isOccupied).length === 0
-                      ? 'No vacant rooms available right now. All rooms are booked.'
-                      : 'No rooms match this floor or search.'}
+                  <div className="text-center py-12 bg-amber-50 text-amber-800 rounded-2xl font-bold text-sm space-y-2">
+                    <div>
+                      {rooms.filter((r) => !r.isOccupied).length === 0
+                        ? 'No vacant rooms available right now. All rooms are booked.'
+                        : 'No rooms match this floor, room type, or search.'}
+                    </div>
+                    {(selectedFloorFilter !== 'All' || selectedRoomTypeFilter !== 'All' || roomSearchQuery) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedFloorFilter('All');
+                          setSelectedRoomTypeFilter('All');
+                          setRoomSearchQuery('');
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-amber-900 text-white text-xs font-black cursor-pointer"
+                      >
+                        Reset Room Filters
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 xl:grid-cols-5 gap-3 max-h-[460px] overflow-y-auto pr-1.5 custom-scrollbar">
@@ -3604,11 +3689,7 @@ const CheckIn = () => {
                                 if (!Number(updated.durationDays) && !Number(updated.durationHours)) {
                                   updated.durationDays = 1;
                                 }
-                                const days = Math.max(1, Number(updated.durationDays) || 1);
-                                if (room.price24h > 0) {
-                                  updated = applyAutoTariff(updated, room.price24h * days);
-                                }
-                                return updated;
+                                return applyAutoTariff(updated, computeRoomDefaultTariff(room, updated));
                               });
                             }
                           }}
@@ -3640,9 +3721,13 @@ const CheckIn = () => {
                               {room.floor ? `Fl.${room.floor}` : ''} {room.roomType ? `• ${room.roomType.replace('Standard ', '')}` : ''}
                             </div>
                           )}
-                          {room.price24h > 0 && (
+                          {room.price24h > 0 ? (
                             <div className={`text-xs sm:text-sm font-black font-mono mt-1 ${active && !resConflict ? 'text-amber-300' : 'text-emerald-700'}`}>
                               ₹{room.price24h}
+                            </div>
+                          ) : (
+                            <div className={`text-[10px] font-bold mt-1 ${active && !resConflict ? 'text-gray-300' : 'text-gray-400'}`}>
+                              Flexible ₹
                             </div>
                           )}
                           <div className={`text-[9px] font-bold mt-0.5 ${active ? 'text-gray-400' : 'text-gray-400'} uppercase tracking-wider`}>

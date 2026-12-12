@@ -1,6 +1,6 @@
 const express = require('express');
 const {
-  getRooms, getRoom, createRoom, updateRoom, deleteRoom,
+  getRooms, getRoom, createRoom, createBulkRooms, bulkUpdateRooms, updateRoom, deleteRoom,
   startMaintenance, endMaintenance, updateHousekeepingStatus,
   seedStarterRooms
 } = require('../controllers/roomController');
@@ -11,6 +11,8 @@ const router = express.Router();
 router.use(protect);
 
 router.post('/seed-starter', authorize('admin', 'superadmin', 'sales', 'receptionist'), seedStarterRooms);
+router.post('/bulk', authorize('admin', 'superadmin'), createBulkRooms);
+router.put('/bulk-update', authorize('admin', 'superadmin'), bulkUpdateRooms);
 
 router.route('/')
   .get(getRooms)

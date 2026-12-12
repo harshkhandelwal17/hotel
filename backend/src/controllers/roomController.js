@@ -30,21 +30,26 @@ exports.createRoom = async (req, res, next) => {
       });
     }
 
+    const cap = Math.max(1, Math.min(20, Number(capacity) || 2));
     const room = await Room.create({
-      roomNumber, hostel, floor, capacity, roomType,
-      price12h: Number(price12h) || 0,
-      price24h: Number(price24h) || 0,
-      extraPerPerson12h: Number(extraPerPerson12h) || 0,
-      extraPerPerson24h: Number(extraPerPerson24h) || 0,
+      roomNumber: String(roomNumber || '').trim(),
+      hostel,
+      floor: String(floor || '1').trim(),
+      capacity: cap,
+      roomType: roomType || 'Standard Double',
+      price12h: Math.max(0, Number(price12h) || 0),
+      price24h: Math.max(0, Number(price24h) || 0),
+      extraPerPerson12h: Math.max(0, Number(extraPerPerson12h) || 0),
+      extraPerPerson24h: Math.max(0, Number(extraPerPerson24h) || 0),
       customRates: customRates || [],
       gstRate: (gstRate !== undefined && gstRate !== '' && gstRate !== null) ? Number(gstRate) : null
     });
     
     // Create beds automatically based on capacity
     const bedsToCreate = [];
-    for (let i = 1; i <= capacity; i++) {
+    for (let i = 1; i <= cap; i++) {
       bedsToCreate.push({
-        bedNumber: `${roomNumber}-${i}`,
+        bedNumber: `${room.roomNumber}-${i}`,
         room: room._id,
         hostel: hostel
       });
@@ -241,6 +246,164 @@ exports.updateHousekeepingStatus = async (req, res, next) => {
     await room.save();
 
     res.status(200).json({ success: true, data: room });
+  } catch (error) {
+    sendError(res, next, error);
+  }
+};
+
+// POST /api/rooms/bulk  { hostel, roomNumbers: [...], floor, roomType, capacity, price12h, price24h, extraPerPerson12h, extraPerPerson24h, gstRate }
+exports.createBulkRooms = async (req, res, next) => {
+  try {
+    const {
+      hostel,
+      roomNumbers = [],
+      floor = '1',
+      roomType = 'Standard Double',
+      capacity = 2,
+      price12h = 0,
+      price24h = 0,
+      extraPerPerson12h = 0,
+      extraPerPerson24h = 0,
+      gstRate
+    } = req.body;
+
+    if (!hostel) {
+      return res.status(400).json({ success: false, message: 'Property ID is required' });
+    }
+
+    const Hostel = require('../models/Hostel');
+    const targetHostel = await Hostel.findById(hostel);
+    if (!targetHostel) {
+      return res.status(404).json({ success: false, message: 'Hostel/Property not found' });
+    }
+
+    const { assertHostelAccess } = require('../utils/hostelAccess');
+    await assertHostelAccess(req.user, hostel, true);
+
+    const uniqueNumbers = Array.from(
+      new Set(
+        (Array.isArray(roomNumbers) ? roomNumbers : [])
+          .map((n) => String(n || '').trim())
+          .filter(Boolean)
+      )
+    );
+
+    if (uniqueNumbers.length === 0) {
+      return res.status(400).json({ success: false, message: 'Please provide at least one valid room number' });
+    }
+    if (uniqueNumbers.length > 200) {
+      return res.status(400).json({ success: false, message: 'Maximum 200 rooms can be created in a single batch' });
+    }
+
+    const existingDocs = await Room.find({ hostel, roomNumber: { $in: uniqueNumbers } })
+      .select('roomNumber')
+      .lean();
+    const existingSet = new Set(existingDocs.map((r) => r.roomNumber.toLowerCase()));
+    const skippedExisting = uniqueNumbers.filter((n) => existingSet.has(n.toLowerCase()));
+    const toCreateNumbers = uniqueNumbers.filter((n) => !existingSet.has(n.toLowerCase()));
+
+    if (toCreateNumbers.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: `All ${skippedExisting.length} room numbers already exist in this property.`
+      });
+    }
+
+    const currentRoomCount = await Room.countDocuments({ hostel });
+    const maxAllowedRooms = targetHostel.maxRooms || 20;
+    if (req.user.role !== 'superadmin' && currentRoomCount + toCreateNumbers.length > maxAllowedRooms) {
+      return res.status(403).json({
+        success: false,
+        message: `Plan room limit: Max ${maxAllowedRooms} rooms allowed (Currently: ${currentRoomCount}, Trying to add: ${toCreateNumbers.length}). Upgrade plan or reduce batch size.`
+      });
+    }
+
+    const cap = Math.max(1, Math.min(20, Number(capacity) || 2));
+    const parsedGst = gstRate !== undefined && gstRate !== '' && gstRate !== null ? Number(gstRate) : null;
+    const docs = toCreateNumbers.map((roomNumber) => ({
+      roomNumber,
+      hostel,
+      floor: String(floor || '1').trim(),
+      capacity: cap,
+      roomType: roomType || 'Standard Double',
+      price12h: Math.max(0, Number(price12h) || 0),
+      price24h: Math.max(0, Number(price24h) || 0),
+      extraPerPerson12h: Math.max(0, Number(extraPerPerson12h) || 0),
+      extraPerPerson24h: Math.max(0, Number(extraPerPerson24h) || 0),
+      gstRate: parsedGst,
+      status: 'Active',
+      housekeepingStatus: 'clean'
+    }));
+
+    const createdRooms = await Room.insertMany(docs);
+    const bedsToCreate = [];
+    createdRooms.forEach((room) => {
+      for (let i = 1; i <= cap; i++) {
+        bedsToCreate.push({
+          bedNumber: `${room.roomNumber}-${i}`,
+          room: room._id,
+          hostel
+        });
+      }
+    });
+    if (bedsToCreate.length > 0) {
+      await Bed.insertMany(bedsToCreate);
+    }
+
+    res.status(201).json({
+      success: true,
+      createdCount: createdRooms.length,
+      skippedExisting,
+      message: `✅ ${createdRooms.length} rooms created!${skippedExisting.length > 0 ? ` (${skippedExisting.length} duplicates skipped)` : ''}`,
+      data: createdRooms
+    });
+  } catch (error) {
+    sendError(res, next, error);
+  }
+};
+
+// PUT /api/rooms/bulk-update  { roomIds: [...], updates: { price24h, price12h, extraPerPerson24h, extraPerPerson12h, roomType, capacity, gstRate, floor } }
+exports.bulkUpdateRooms = async (req, res, next) => {
+  try {
+    const { roomIds = [], updates = {} } = req.body;
+    const ids = Array.isArray(roomIds) ? roomIds.filter(Boolean) : [];
+    if (ids.length === 0) {
+      return res.status(400).json({ success: false, message: 'Select at least one room to update' });
+    }
+
+    const rooms = await Room.find({ _id: { $in: ids } }).select('hostel').lean();
+    if (rooms.length === 0) {
+      return res.status(404).json({ success: false, message: 'No matching rooms found' });
+    }
+
+    const { assertHostelAccess } = require('../utils/hostelAccess');
+    const uniqueHostels = Array.from(new Set(rooms.map((r) => String(r.hostel))));
+    for (const hId of uniqueHostels) {
+      await assertHostelAccess(req.user, hId, true);
+    }
+
+    const safeSet = {};
+    if (updates.price24h !== undefined) safeSet.price24h = Math.max(0, Number(updates.price24h) || 0);
+    if (updates.price12h !== undefined) safeSet.price12h = Math.max(0, Number(updates.price12h) || 0);
+    if (updates.extraPerPerson24h !== undefined) safeSet.extraPerPerson24h = Math.max(0, Number(updates.extraPerPerson24h) || 0);
+    if (updates.extraPerPerson12h !== undefined) safeSet.extraPerPerson12h = Math.max(0, Number(updates.extraPerPerson12h) || 0);
+    if (updates.capacity !== undefined) safeSet.capacity = Math.max(1, Math.min(20, Number(updates.capacity) || 2));
+    if (updates.roomType !== undefined && updates.roomType !== '') safeSet.roomType = updates.roomType;
+    if (updates.floor !== undefined && String(updates.floor).trim() !== '') safeSet.floor = String(updates.floor).trim();
+    if (updates.gstRate !== undefined) {
+      safeSet.gstRate = updates.gstRate === '' || updates.gstRate === null ? null : Number(updates.gstRate);
+    }
+
+    if (Object.keys(safeSet).length === 0) {
+      return res.status(400).json({ success: false, message: 'No valid update fields provided' });
+    }
+
+    const result = await Room.updateMany({ _id: { $in: ids } }, { $set: safeSet });
+    res.status(200).json({
+      success: true,
+      modifiedCount: result.modifiedCount ?? result.nModified ?? ids.length,
+      message: `Updated ${ids.length} rooms successfully`
+    });
   } catch (error) {
     sendError(res, next, error);
   }
