@@ -20,6 +20,7 @@ import { parseHotelVoiceCommand, devanagariToHinglish, toEnglishNameCase } from 
 import { dispatchVoiceFrontendAction } from '../../utils/voiceActionDispatcher';
 import { createVoiceAudioGuard } from '../../utils/voiceAudioGuard';
 import { apiCache } from '../../utils/apiCache';
+import { printRestaurantReceipt } from '../../utils/restaurantReceiptPrint';
 import { useToast } from '../ui/Toast';
 
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
@@ -786,7 +787,12 @@ function HotelVoiceAgent({
           toast({ message: msg, type: 'success' });
           clearActiveFlow();
         } else if (act.type === 'ROOM_HOUSEKEEPING') {
-          await axios.patch(`${API}/api/rooms/${act.room._id}/housekeeping`, { housekeepingStatus: act.housekeepingStatus });
+          const hkNorm = /dirty/i.test(act.housekeepingStatus)
+            ? 'dirty'
+            : /clean(?!ing)/i.test(act.housekeepingStatus)
+              ? 'clean'
+              : 'in_progress';
+          await axios.patch(`${API}/api/rooms/${act.room._id}/housekeeping`, { status: hkNorm });
           apiCache.invalidate();
           const msg = `🧹 Room ${act.roomNumber} housekeeping status "${act.housekeepingStatus}" set ho gaya!`;
           logVoiceAudit({ rawCommand: act.rawCommand, intent: 'ROOM_HOUSEKEEPING', action: `PATCH /api/rooms/${act.room._id}/housekeeping`, recordId: act.room._id, status: 'success', summary: msg });
@@ -808,29 +814,40 @@ function HotelVoiceAgent({
           toast({ message: msg, type: 'success' });
           clearActiveFlow();
         } else if (act.type === 'POS_ORDER') {
+          const useFolio = Boolean(act.stay) && act.paymentMethod === 'Room Folio';
+          const taxPct = Math.max(0, Number(act.taxPercent) || 0);
+          const sub = Math.max(0, Number(act.subtotal ?? act.totalAmount) || 0);
+          const taxAmt = Math.round(sub * (taxPct / 100) * 100) / 100;
+          const grand = Math.round(sub + taxAmt);
           const orderRes = await axios.post(`${API}/api/restaurant/orders`, {
-            hostel: globalProperty && globalProperty !== 'all' ? globalProperty : undefined,
-            orderType: act.stay ? 'Room Service' : 'Quick Counter',
-            tableOrRoom: act.roomNumber || 'Counter',
+            hostel: act.hostelId || (globalProperty && globalProperty !== 'all' ? globalProperty : undefined),
+            orderType: act.stay ? 'Room Service' : act.tableNumber ? 'Dine-In' : 'Quick Counter',
+            tableOrRoom: act.roomNumber || act.tableNumber || 'Counter',
             stayId: act.stay?._id || undefined,
             guestName: act.guestName || 'Walk-in Guest',
-            guestPhone: act.stay?.guest?.phone || '',
+            guestPhone: act.stay?.guest?.mobileNumber || act.stay?.guest?.phone || '',
             items: act.items,
-            subtotal: act.totalAmount,
+            subtotal: sub,
             discount: 0,
-            taxPercent: 0,
-            taxAmount: 0,
-            totalAmount: act.totalAmount,
-            paymentStatus: act.stay ? 'Charged to Room' : 'Paid',
-            paymentMethod: act.paymentMethod || 'Cash',
-            notes: 'Ordered via NX Voice OS'
+            taxPercent: taxPct,
+            taxAmount: taxAmt,
+            totalAmount: grand,
+            paymentStatus: useFolio ? 'Charged to Room' : 'Paid',
+            paymentMethod: useFolio ? 'Room Folio' : (act.paymentMethod || 'Cash'),
+            notes: 'Billed via NX Voice OS'
           });
           apiCache.invalidate();
-          const ordNo = orderRes.data?.data?.orderNumber || '';
-          const msg = `🍽️ Order create ho gaya${ordNo ? ` (#${ordNo})` : ''}: ${act.items.map((i) => `${i.quantity}x ${i.name}`).join(', ')} — ₹${act.totalAmount.toLocaleString('en-IN')}${act.roomNumber ? ` (Room ${act.roomNumber})` : ''}!`;
-          logVoiceAudit({ rawCommand: act.rawCommand, intent: 'POS_ORDER', action: 'POST /api/restaurant/orders', recordId: orderRes.data?.data?._id || '', status: 'success', summary: msg });
-          pushMsg('agent', msg, { quickLink: { label: 'Restaurant POS Dekho →', to: '/restaurant' } });
-          speakReply(`रेस्टोरेंट ऑर्डर दर्ज हो गया है, कुल ${act.totalAmount} रुपये।`, `Restaurant order placed for ${act.totalAmount} rupees.`, voiceLang, voiceSpeakEnabled);
+          const createdOrd = orderRes.data?.data;
+          if (act.wantsBillPrint && createdOrd) {
+            try {
+              printRestaurantReceipt(createdOrd, act.hostelDoc || null, '80mm');
+            } catch (_) {}
+          }
+          const ordNo = createdOrd?.orderNumber || '';
+          const msg = `🍽️ Restaurant Bill create ho gaya${ordNo ? ` (#${ordNo})` : ''}: ${act.items.map((i) => `${i.quantity}x ${i.name}`).join(', ')} — ₹${grand.toLocaleString('en-IN')}${act.roomNumber ? ` (Room ${act.roomNumber})` : act.tableNumber ? ` (${act.tableNumber})` : ' (Counter)'}!`;
+          logVoiceAudit({ rawCommand: act.rawCommand, intent: 'POS_ORDER', action: 'POST /api/restaurant/orders', recordId: createdOrd?._id || '', status: 'success', summary: msg });
+          pushMsg('agent', msg, { quickLink: { label: 'Restaurant POS Dekho →', to: '/pos' } });
+          speakReply(`रेस्टोरेंट बिल तैयार हो गया है, कुल ${grand} रुपये।`, `Restaurant bill generated for ${grand} rupees.`, voiceLang, voiceSpeakEnabled);
           toast({ message: msg, type: 'success' });
           clearActiveFlow();
         } else if (act.type === 'LAUNDRY_DISPATCH') {
@@ -1224,8 +1241,10 @@ function HotelVoiceAgent({
           };
           const fn = MODAL_HANDLERS[modalKey];
           if (fn) {
-            fn();
-            const msg = `✅ ${modalLabel} khol diya hai!`;
+            fn(parsed.entities || {});
+            const msg = parsed.entities?.autoAction === 'download_csv'
+              ? `✅ ${modalLabel} khol diya aur download shuru kar diya!`
+              : `✅ ${modalLabel} khol diya hai!`;
             pushMsg('agent', msg);
             speakReply(`${modalLabel} खोल दिया गया है।`, `Opened ${modalLabel}.`, voiceLang, voiceSpeakEnabled);
           } else {
@@ -1405,51 +1424,117 @@ function HotelVoiceAgent({
           return;
         }
 
-        // 2G. RESTAURANT POS / ROOM SERVICE ORDER ("Room 104 me 2 chai aur 1 paneer tikka bhej do")
+        // 2G. RESTAURANT POS / TABLE / CUSTOMER BILLING ORDER ("restaurant me customer ko 2 chai aur 1 paneer tikka chahiye bill bana do")
         if (parsed.intent === 'POS_ORDER') {
           const e = parsed.entities || {};
-          const propQuery = globalProperty && globalProperty !== 'all' ? `?hostel=${globalProperty}` : '';
-          const menuRes = await axios.get(`${API}/api/restaurant/menu${propQuery}`).catch(() => ({ data: { data: [] } }));
-          const menuItems = (menuRes.data?.data || []).filter((m) => m.isAvailable !== false);
-          const rawTxt = String(e.rawOrderText || clean).toLowerCase();
-          const matchedItems = [];
-          for (const mi of menuItems) {
-            const mName = String(mi.name || '').toLowerCase().trim();
-            if (!mName || mName.length < 2) continue;
-            const escaped = mName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            const qtyBefore = rawTxt.match(new RegExp(`\\b(\\d{1,2})\\s*(?:plate|cup|piece|pcs|x)?\\s*${escaped}`, 'i'));
-            const qtyAfter = rawTxt.match(new RegExp(`${escaped}\\s*(?:x|\\*)?\\s*(\\d{1,2})\\b`, 'i'));
-            if (qtyBefore || qtyAfter || rawTxt.includes(mName)) {
-              const qty = Math.max(1, Number(qtyBefore?.[1] || qtyAfter?.[1] || 1));
-              const price = Number(mi.price) || 0;
-              matchedItems.push({ menuItem: mi._id, name: mi.name, price, quantity: qty, total: price * qty });
-            }
-          }
-          if (matchedItems.length === 0) {
-            pushMsg('agent', '🍽️ Menu me ye item nahi mila. Restaurant POS khol kar select kar sakte hain.', {
-              quickLink: { label: 'Restaurant POS Kholo →', to: '/restaurant' }
-            });
-            speakReply('मेन्यू में यह आइटम नहीं मिला।', 'Could not find that item in the restaurant menu.', voiceLang, voiceSpeakEnabled);
-            return;
-          }
           const stay = e.roomNumber
             ? activeStays.find((s) => String(s.room?.roomNumber || '').toLowerCase() === String(e.roomNumber).toLowerCase())
             : null;
-          const totalAmount = matchedItems.reduce((s, x) => s + x.total, 0);
+          const resolvedHostelId =
+            (globalProperty && globalProperty !== 'all' ? globalProperty : null) ||
+            (stay?.hostel?._id || stay?.hostel) ||
+            (rooms[0]?.hostel?._id || rooms[0]?.hostel) ||
+            '';
+          const propQuery = resolvedHostelId ? `?hostel=${encodeURIComponent(resolvedHostelId)}` : '';
+          const [menuRes, hostelsRes] = await Promise.all([
+            axios.get(`${API}/api/restaurant/menu${propQuery}`).catch(() => ({ data: { data: [] } })),
+            axios.get(`${API}/api/hostels`).catch(() => ({ data: { data: [] } }))
+          ]);
+          const menuItems = (menuRes.data?.data || [])
+            .filter((m) => m.isAvailable !== false)
+            .sort((a, b) => String(b.name || '').length - String(a.name || '').length);
+          const allHostels = hostelsRes.data?.data || [];
+          const hostelDoc = allHostels.find((h) => h._id === resolvedHostelId) || allHostels[0] || null;
+
+          const HINDI_NUM_MAP = {
+            ek: '1', ekk: '1', one: '1', do: '2', two: '2', teen: '3', three: '3',
+            char: '4', four: '4', paanch: '5', panch: '5', five: '5',
+            chhah: '6', che: '6', six: '6', saat: '7', seven: '7',
+            aath: '8', eight: '8', nau: '9', nine: '9', das: '10', ten: '10'
+          };
+          const normRaw = devanagariToHinglish(String(e.rawOrderText || clean))
+            .toLowerCase()
+            .replace(/\b[a-z]+\b/g, (w) => HINDI_NUM_MAP[w] || w);
+          let scanTxt = normRaw;
+          const matchedItems = [];
+          const pickMenuHit = (mi, qty) => {
+            const price = Number(mi.price) || 0;
+            matchedItems.push({ menuItem: mi._id, name: mi.name, price, quantity: Math.max(1, qty || 1), total: price * Math.max(1, qty || 1) });
+          };
+
+          // 1) Exact itemCode (#101) or exact menu name (longest first so "Masala Chai" beats "Chai")
+          for (const mi of menuItems) {
+            const code = String(mi.itemCode || '').toLowerCase().trim();
+            if (code) {
+              const codeRx = new RegExp(`(?:^|\\s)#?${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s|$)`, 'i');
+              if (codeRx.test(scanTxt)) {
+                const qtyBefore = scanTxt.match(new RegExp(`\\b(\\d{1,2})\\s*(?:plate|cup|piece|pcs|x)?\\s*#?${code}\\b`, 'i'));
+                pickMenuHit(mi, Number(qtyBefore?.[1] || 1));
+                scanTxt = scanTxt.replace(codeRx, ' ');
+                continue;
+              }
+            }
+            const mName = String(mi.name || '').toLowerCase().trim();
+            if (!mName || mName.length < 2) continue;
+            const escaped = mName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const nameRx = new RegExp(`\\b${escaped}\\b`, 'i');
+            if (nameRx.test(scanTxt)) {
+              const qtyBefore = scanTxt.match(new RegExp(`\\b(\\d{1,2})\\s*(?:plate|cup|piece|pcs|glass|bowl|x)?\\s*${escaped}\\b`, 'i'));
+              const qtyAfter = scanTxt.match(new RegExp(`\\b${escaped}\\s*(?:x|\\*)?\\s*(\\d{1,2})\\b`, 'i'));
+              pickMenuHit(mi, Number(qtyBefore?.[1] || qtyAfter?.[1] || 1));
+              scanTxt = scanTxt.replace(nameRx, ' ');
+            }
+          }
+
+          // 2) Fuzzy word match fallback if exact phrase didn't hit (e.g. user says "chai" when menu says "Masala Chai")
+          if (matchedItems.length === 0) {
+            for (const mi of menuItems) {
+              const words = String(mi.name || '').toLowerCase().split(/\s+/).filter((w) => w.length >= 3);
+              const matchedWord = words.find((w) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(scanTxt));
+              if (matchedWord) {
+                const escW = matchedWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const qtyBefore = scanTxt.match(new RegExp(`\\b(\\d{1,2})\\s*(?:plate|cup|piece|pcs|glass|bowl|x)?\\s*${escW}\\b`, 'i'));
+                const qtyAfter = scanTxt.match(new RegExp(`\\b${escW}\\s*(?:x|\\*)?\\s*(\\d{1,2})\\b`, 'i'));
+                pickMenuHit(mi, Number(qtyBefore?.[1] || qtyAfter?.[1] || 1));
+                scanTxt = scanTxt.replace(new RegExp(`\\b${escW}\\b`, 'i'), ' ');
+              }
+            }
+          }
+
+          if (matchedItems.length === 0) {
+            pushMsg('agent', '🍽️ Ye item aapke Restaurant Menu me nahi mila. Menu me item add karke try karein ya POS khol lein.', {
+              quickLink: { label: 'Restaurant POS Kholo →', to: '/pos' }
+            });
+            speakReply('यह आइटम आपके रेस्टोरेंट मेन्यू में नहीं मिला।', 'Could not find that item in your restaurant menu.', voiceLang, voiceSpeakEnabled);
+            return;
+          }
+
+          const subtotal = matchedItems.reduce((s, x) => s + x.total, 0);
+          const taxPercent = Number(hostelDoc?.restaurantGstRate) || 0;
+          const taxAmount = Math.round(subtotal * (taxPercent / 100) * 100) / 100;
+          const totalAmount = Math.round(subtotal + taxAmount);
           const act = {
             type: 'POS_ORDER',
             rawCommand: clean,
+            hostelId: hostelDoc?._id || resolvedHostelId,
+            hostelDoc,
             stay,
             roomNumber: stay?.room?.roomNumber || e.roomNumber || '',
+            tableNumber: e.tableNumber || '',
             guestName: stay?.guest?.fullName || e.guestName || 'Walk-in Guest',
             items: matchedItems,
+            subtotal,
+            taxPercent,
+            taxAmount,
             totalAmount,
-            paymentMethod: e.paymentMethod || 'Cash'
+            wantsBillPrint: e.wantsBillPrint !== false,
+            paymentMethod: stay && /folio|room/i.test(clean) ? 'Room Folio' : (e.paymentMethod || 'Cash')
           };
           setPendingAction(act);
           const itemStr = matchedItems.map((i) => `${i.quantity}x ${i.name}`).join(', ');
-          pushMsg('agent', `🍽️ Order: ${itemStr} = ₹${totalAmount.toLocaleString('en-IN')}${act.roomNumber ? ` (Room ${act.roomNumber})` : ''}. Confirm?`);
-          speakReply(`${itemStr}, कुल ${totalAmount} रुपये। ऑर्डर कन्फर्म करूँ?`, `Order ${itemStr}, total ${totalAmount} rupees. Confirm?`, voiceLang, voiceSpeakEnabled);
+          const targetTag = act.roomNumber ? `Room ${act.roomNumber}` : act.tableNumber ? act.tableNumber : 'Customer Counter';
+          pushMsg('agent', `🍽️ Bill Confirm (${targetTag}): ${itemStr} = ₹${totalAmount.toLocaleString('en-IN')}${taxPercent > 0 ? ` (incl. ${taxPercent}% GST)` : ''} • Mode: ${act.paymentMethod}. "Haan" bolein!`);
+          speakReply(`${itemStr}, कुल ${totalAmount} रुपये। बिल बना दूँ?`, `Bill for ${itemStr}, total ${totalAmount} rupees. Confirm?`, voiceLang, voiceSpeakEnabled, () => { maybeAutoListen(); });
           return;
         }
 
@@ -1531,7 +1616,7 @@ function HotelVoiceAgent({
             stay,
             roomNumber: stay.room?.roomNumber || e.roomNumber,
             guestName: stay.guest?.fullName || 'Guest',
-            phone: stay.guest?.phone || '',
+            phone: stay.guest?.mobileNumber || stay.guest?.phone || '',
             totalAmount,
             paidAmount,
             balance
@@ -1550,7 +1635,7 @@ function HotelVoiceAgent({
               stayId: s._id,
               roomNumber: s.room?.roomNumber || '—',
               guestName: s.guest?.fullName || 'Guest',
-              phone: s.guest?.phone || '',
+              phone: s.guest?.mobileNumber || s.guest?.phone || '',
               due: Math.max(0, (Number(s.totalAmount) || 0) - (Number(s.paidAmount) || 0))
             }))
             .filter((x) => x.due > 0);
@@ -2379,7 +2464,7 @@ function HotelVoiceAgent({
             speakReply(`${sName} naam ka employee nahi mila.`, `Employee ${sName} not found.`, voiceLang, voiceSpeakEnabled);
             return;
           }
-          const todayStr = new Date().toISOString().slice(0, 10);
+          const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
           const mRes = await axios.post(`${API}/api/staff-payroll/attendance`, { employeeId: hit._id, date: todayStr, status: attSt });
           const net = mRes.data?.payroll?.netSalary ?? hit.baseSalary ?? 0;
           const labelMap = { P: 'Present', HD: 'Half Day', L: 'Leave / Absent', WO: 'Week Off' };
@@ -4152,9 +4237,9 @@ function HotelVoiceAgent({
                     </div>
 
                     {/* Payment Method Quick Toggle on Card */}
-                    {(pendingAction.type === 'CHECK_OUT' || pendingAction.type === 'COLLECT_PAYMENT' || pendingAction.type === 'ADD_EXPENSE') && (
+                    {(pendingAction.type === 'CHECK_OUT' || pendingAction.type === 'COLLECT_PAYMENT' || pendingAction.type === 'ADD_EXPENSE' || pendingAction.type === 'POS_ORDER') && (
                       <div className="flex items-center gap-1">
-                        {['Cash', 'UPI', 'Card'].map((pm) => (
+                        {[...(pendingAction.type === 'POS_ORDER' && pendingAction.stay ? ['Cash', 'UPI', 'Card', 'Room Folio'] : ['Cash', 'UPI', 'Card'])].map((pm) => (
                           <button
                             key={pm}
                             type="button"

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { createPortal } from 'react-dom';
 import { format } from 'date-fns';
@@ -19,11 +19,21 @@ import {
   UserCheck
 } from 'lucide-react';
 
-export default function PoliceReportModal({ isOpen, onClose, stays = [], hostels = [], defaultHostel = 'all' }) {
+export default function PoliceReportModal({
+  isOpen,
+  onClose,
+  stays = [],
+  hostels = [],
+  defaultHostel = 'all',
+  autoAction = '',
+  autoActionNonce = 0,
+  datePresetOverride = ''
+}) {
   // Internal data fetch fallback if not provided via props
   const [internalStays, setInternalStays] = useState([]);
   const [internalHostels, setInternalHostels] = useState([]);
   const [loadingInternal, setLoadingInternal] = useState(false);
+  const lastAutoNonceRef = useRef(0);
 
   useEffect(() => {
     if (isOpen && (!stays || stays.length === 0)) {
@@ -251,6 +261,34 @@ export default function PoliceReportModal({ isOpen, onClose, stays = [], hostels
       srNo: idx + 1
     }));
   }, [allCurrentRows, selectedRowKeys]);
+
+  // Apply voice-requested date preset override when opening
+  useEffect(() => {
+    if (isOpen && datePresetOverride) {
+      setDatePreset(datePresetOverride);
+    }
+  }, [isOpen, datePresetOverride, autoActionNonce]);
+
+  // Auto-trigger CSV download or print when opened via NX AI ("police report download karo")
+  useEffect(() => {
+    if (!isOpen || !autoAction || loadingInternal) return;
+    if (lastAutoNonceRef.current === autoActionNonce) return;
+    if (effectiveStays.length === 0 && stays.length === 0) return;
+
+    if (finalReportRows.length === 0) {
+      // Wait briefly for selectedRowKeys sync if allCurrentRows just populated
+      if (allCurrentRows.length > 0) return;
+      lastAutoNonceRef.current = autoActionNonce;
+      return;
+    }
+
+    lastAutoNonceRef.current = autoActionNonce;
+    const t = setTimeout(() => {
+      if (autoAction === 'download_csv') handleDownloadCSV();
+      else if (autoAction === 'print') handlePrint();
+    }, 180);
+    return () => clearTimeout(t);
+  }, [isOpen, autoAction, autoActionNonce, loadingInternal, effectiveStays.length, stays.length, allCurrentRows.length, finalReportRows.length]);
 
   // Selection toggle handlers
   const isAllSelected = allCurrentRows.length > 0 && allCurrentRows.every(r => selectedRowKeys.has(r.uniqueId));

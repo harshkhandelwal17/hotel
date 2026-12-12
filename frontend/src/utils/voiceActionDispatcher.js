@@ -105,7 +105,7 @@ export function dispatchVoiceFrontendAction(
   if (action.type === 'OPEN_MODAL') {
     const fn = modalHandlers[action.modal];
     if (typeof fn === 'function') {
-      fn();
+      fn(action);
       return { ok: true };
     }
     return { ok: false, reason: `Modal "${action.modal}" not available` };

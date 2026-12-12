@@ -235,7 +235,6 @@ const frroPhrases = [
   'Kitne foreign guests abhi hotel me hain?',
   'International guests list',
   'Form-C report kholo',
-  'Police report open karo',
   'विदेशी गेस्ट कितने हैं',
   'FRRO Form C status'
 ];
@@ -393,6 +392,11 @@ assertCase('BanquetPlanner', 'Banquet query routes to get_banquet_status', planA
 assertCase('BanquetPlanner', 'Banquet nav opens /banquet', planAgentExecution('Banquet hall kholo', emptySession(), adminUser).tools?.[0]?.args?.route === '/banquet');
 assertCase('UIPlanner', 'Bulk rooms kholo -> /admin/rooms', planAgentExecution('Bulk room setup kholo', emptySession(), adminUser).tools?.[0]?.args?.route === '/admin/rooms');
 assertCase('UIPlanner', 'Banquet report kholo -> /admin/reports?tab=banquet', planAgentExecution('Banquet report kholo', emptySession(), adminUser).tools?.[0]?.args?.query?.tab === 'banquet');
+assertCase('PoliceReport', 'Police report open does NOT trigger foreign guests count', planAgentExecution('Police report open karo', emptySession(), adminUser).intent === 'OPEN_POLICE_REPORT');
+assertCase('PoliceReport', 'Police report download sets autoAction=download_csv', planAgentExecution('Police report download kar do', emptySession(), adminUser).meta?.autoAction === 'download_csv');
+assertCase('POSHijackFix', 'Restaurant customer bill order NOT hijacked by QUERY_RESTAURANT_SALES', planAgentExecution('Restaurant me customer ko 2 chai chahiye bill bana do', emptySession(), adminUser).intent === 'FALLBACK_LOCAL');
+assertCase('POSHijackFix', 'Restaurant sale query still triggers QUERY_RESTAURANT_SALES', planAgentExecution('Kal restaurant ki sale kitni hui', emptySession(), adminUser).intent === 'QUERY_RESTAURANT_SALES');
+assertCase('LocalCRUD', 'POS customer bill order parses to POS_ORDER', (() => { const r = parseHotelVoiceCommand('Restaurant me customer ko 2 chai chahiye bill bana do', { rooms: sampleRooms, activeStays: sampleStays }); return r.intent === 'POS_ORDER' && r.entities?.wantsBillPrint === true; })());
 
 // ============================================================================
 // 8. LOCAL FRONT-DESK CRUD, 1-LINE CHECK-IN, NESTED VOICE COMMANDS (40)

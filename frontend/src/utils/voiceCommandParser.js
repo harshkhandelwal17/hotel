@@ -1415,12 +1415,22 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     }
   }
 
-  // 2A4. INTENT: RESTAURANT POS / ROOM SERVICE ORDER ("Room 104 me 2 chai aur 1 paneer tikka bhej do / order karo")
+  // 2A4. INTENT: RESTAURANT POS / TABLE / CUSTOMER BILLING ORDER
+  // ("restaurant me customer ko 2 chai aur 1 paneer tikka chahiye bill bana do", "table 3 pe 2 coffee order karo")
+  const hasFoodOrPosCue =
+    /\b(?:restaurant|pos|kot|table|order|menu|dish|khana|food|chai|tea|coffee|paneer|roti|naan|dal|thali|maggi|paratha|biryani|water|bottle|sandwich|breakfast|lunch|dinner|burger|pizza|pasta|dosa|samosa|poha|lassi|shake|juice|rice|pulao|gulab|jamun|ice\s*cream|cold\s*drink|chowmein|momos|fries|soup|salad|omelette|egg|chicken|mutton|pastry|cake|lassi|chaas|chole|bhature)\b/i.test(original) ||
+    /(?:रेस्टोरेंट|ऑर्डर|टेबल|चाय|कॉफी|पनीर|रोटी|नान|दाल|थाली|पराठा|बिरयानी|नाश्ता|खाना|समोसा|बर्गर|डोसा|पिज़्ज़ा|लस्सी)/.test(original);
+  const hasOrderOrBillVerb =
+    /\b(?:chahiye|chaie|chiye|order|kot|bhej|bhejo|de\s*do|dedo|bill\s*(?:bana|banado|banao|nikal)|bana\s*do|banao|lagao|laga\s*do|pack\s*karo)\b/i.test(original) ||
+    /(?:चाहिए|ऑर्डर|भेज|दे\s*दो|बिल\s*बना|बना\s*दो|लगा\s*दो)/.test(original);
+  const isSalesOrNavQuery =
+    /\b(?:sale|sales|earning|revenue|collection|kamai|hisab|history|kholo|open|dikhao|show|running|pending|list|upload|settings?)\b|सेल|कमाई|खोलो|दिखाओ|हिस्ट्री|रनिंग/i.test(original);
+  const tableMatch = original.match(/\btable\s*(?:no\.?|number|#)?\s*(\d{1,3}|[A-Z]\d+)\b/i);
   if (
-    (/\b(?:order|kot|bhej|add|khana|chai|coffee|tea|paneer|roti|dal|thali|maggi|paratha|biryani|water|bottle|sandwich|breakfast|lunch|dinner)\b/i.test(original) ||
-      /(?:ऑर्डर|चाय|कॉफी|पनीर|रोटी|दाल|थाली|पराठा|बिरयानी|नाश्ता|खाना\s*भेज)/.test(original)) &&
-    (/\b\d{1,2}\s*[A-Za-z\u0900-\u097F]{2,}/i.test(normWithoutMobile)) &&
-    !/\bcheckin\b|\bcheckout\b|\bextend\b|\bexpenses\b|\blaundry\b|\breminder\b/i.test(lower)
+    hasFoodOrPosCue &&
+    hasOrderOrBillVerb &&
+    !isSalesOrNavQuery &&
+    !/\bcheckin\b|\bcheckout\b|\bextend\b|\bexpenses\b|\blaundry\b|\breminder\b|\bpolice\b/i.test(lower)
   ) {
     return {
       intent: 'POS_ORDER',
@@ -1428,8 +1438,10 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
       norm: normWithoutMobile,
       entities: {
         roomNumber: effectiveRoomNumber,
+        tableNumber: tableMatch ? `Table ${tableMatch[1]}` : '',
         guestName: effectiveGuestName,
         rawOrderText: normWithoutMobile,
+        wantsBillPrint: /\b(?:bill|receipt|print|invoice)\b|बिल|प्रिंट/i.test(original),
         paymentMethod: paymentMethod || 'Cash'
       }
     };
@@ -1820,8 +1832,17 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   if (/\b(?:grc|registration\s*card|invoice|bill\s*print|receipt|print\s*bill)\b/i.test(original) || /(?:बिल\s*प्रिंट|रसीद|जीआरसी)/.test(original)) {
     return { intent: 'NAVIGATE', raw: original, norm, entities: { path: '/checkouts', label: 'Stays & Billing (GRC / Invoice)' } };
   }
-  if (/\b(?:police\s*report|police\s*verification|c[\s-]*form|form[\s-]*c|frro|police\s*register)\b/i.test(original) || /(?:पुलिस\s*रिपोर्ट|पुलिस\s*वेरिफिकेशन|पुलिस\s*रजिस्टर|फॉर्म\s*सी)/.test(original)) {
-    return { intent: 'OPEN_MODAL', raw: original, norm, entities: { modal: 'police_report', label: 'Police Verification & Form-C Report' } };
+  if (/\b(?:police\s*report|police\s*verification|police\s*register|thana\s*report|c[\s-]*form|form[\s-]*c|frro)\b/i.test(original) || /(?:पुलिस\s*रिपोर्ट|पुलिस\s*वेरिफिकेशन|पुलिस\s*रजिस्टर|फॉर्म\s*सी)/.test(original)) {
+    const wantsDownload = /\b(?:download|csv|export|save|nikal|nikalo)\b|डाउनलोड/i.test(original);
+    const wantsPrint = /\b(?:print)\b|प्रिंट/i.test(original);
+    const autoAction = wantsDownload ? 'download_csv' : wantsPrint ? 'print' : '';
+    const datePreset = /\b(?:kal|yesterday)\b|कल/i.test(original) ? 'yesterday' : /\b(?:7\s*din|week|hafta)\b/i.test(original) ? 'last7days' : 'today';
+    return {
+      intent: 'OPEN_MODAL',
+      raw: original,
+      norm,
+      entities: { modal: 'police_report', autoAction, datePreset, label: 'Police Verification & Form-C Report' }
+    };
   }
   if (/\b(?:shortcuts?|keyboard\s*shortcuts?)\b/i.test(original) || /शॉर्टकट/.test(original)) {
     return { intent: 'OPEN_MODAL', raw: original, norm, entities: { modal: 'shortcuts', label: 'Keyboard Shortcuts' } };

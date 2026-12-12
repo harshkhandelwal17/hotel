@@ -270,14 +270,36 @@ function planAgentExecution(rawText, session, user) {
     };
   }
 
-  // 9. FOREIGN GUESTS / FRRO FORM-C REPORT
-  if (/\b(?:foreign\s*guests?|international\s*guests?|videshi|frro|form[\s-]*c|c[\s-]*form|police\s*report)\b|विदेशी\s*गेस्ट|फॉर्म\s*सी|पुलिस\s*रिपोर्ट/i.test(text)) {
-    const wantsModal = /\b(?:police\s*report|form[\s-]*c|c[\s-]*form|open|kholo|print|download)\b|पुलिस\s*रिपोर्ट|खोलो/i.test(text);
+  // 9. POLICE VERIFICATION REPORT (Open / Download CSV / Print) — Separate from Foreign Guests/FRRO!
+  if (/\b(?:police\s*(?:report|verification|register)|thana\s*report)\b|पुलिस\s*(?:रिपोर्ट|वेरिफिकेशन|रजिस्टर)/i.test(text)) {
+    const wantsDownload = /\b(?:download|csv|export|save|nikal|nikalo)\b|डाउनलोड/i.test(text);
+    const wantsPrint = /\b(?:print)\b|प्रिंट/i.test(text);
+    const autoAction = wantsDownload ? 'download_csv' : wantsPrint ? 'print' : '';
+    let datePreset = '';
+    if (dateRange.key === 'yesterday') datePreset = 'yesterday';
+    else if (dateRange.key === 'last_7_days') datePreset = 'last7days';
+    else if (dateRange.key === 'this_month') datePreset = 'thisMonth';
+    else if (dateRange.key === 'today') datePreset = 'today';
+    return {
+      intent: 'OPEN_POLICE_REPORT',
+      tools: [
+        {
+          name: 'navigate_and_filter',
+          args: { modal: 'police_report', autoAction, datePreset, label: 'Police Verification Report' }
+        }
+      ],
+      meta: { autoAction }
+    };
+  }
+
+  // 9B. FOREIGN GUESTS / FRRO FORM-C REPORT
+  if (/\b(?:foreign\s*guests?|international\s*guests?|videshi|frro|form[\s-]*c|c[\s-]*form)\b|विदेशी\s*गेस्ट|फॉर्म\s*सी/i.test(text)) {
+    const wantsModal = /\b(?:open|kholo|print|download)\b|खोलो/i.test(text);
     return {
       intent: 'QUERY_FOREIGN_GUESTS',
       tools: [
         { name: 'get_foreign_guests_report', args: { onlyInHouse: /\b(?:abhi|currently|in[\s-]*house|active)\b/i.test(low) } },
-        ...(wantsModal ? [{ name: 'navigate_and_filter', args: { modal: 'police_report', label: 'Police Verification & Form-C Report' } }] : [])
+        ...(wantsModal ? [{ name: 'navigate_and_filter', args: { modal: 'police_report', label: 'Foreign Guest FRRO / Form-C Report' } }] : [])
       ]
     };
   }
@@ -310,7 +332,12 @@ function planAgentExecution(rawText, session, user) {
       ]
     };
   }
-  if (/\b(?:restaurant|food\s*(?:sales?|earning|revenue|collection)|pos\s*(?:sales?|earning|se\s*kitna)|top[\s-]*selling\s*dish|best\s*selling\s*dish|cafe\s*sales?)\b|रेस्टोरेंट\s*(?:से|की|का|सेल)/i.test(text)) {
+  const isOrderOrMenuAction = /\b(?:chahiye|chaie|chiye|order\s*(?:kar|de|bhej)|bhej\s*do|bill\s*bana|bana\s*do|de\s*do|customer\s*ko|menu\s*(?:kholo|upload|add)|table\s*\d+)\b|चाहिए|बिल\s*बना|बना\s*दो/i.test(text);
+  if (
+    !isOrderOrMenuAction &&
+    (/\b(?:restaurant|food|pos|cafe)\b.*?\b(?:sales?|sale|earning|revenue|collection|kamai|hisab|kitn[ai]|orders?)\b/i.test(text) ||
+      /\b(?:top[\s-]*selling\s*dish|best[\s-]*selling\s*dish|cafe\s*sales?)\b|रेस्टोरेंट\s*(?:से|की|का|सेल)/i.test(text))
+  ) {
     return {
       intent: 'QUERY_RESTAURANT_SALES',
       tools: [{ name: 'get_restaurant_sales', args: { dateRange } }],
@@ -785,6 +812,30 @@ function buildGroundedResponse(plan, toolResults, session) {
       },
       frontendAction: null,
       sessionPatch: { lastGuest: { guestId: g.guestId, fullName: g.fullName, mobile: g.mobileNumber } }
+    };
+  }
+
+  // POLICE VERIFICATION REPORT OPEN / DOWNLOAD / PRINT (never misreports "0 foreign guests"!)
+  if (plan.intent === 'OPEN_POLICE_REPORT') {
+    const mode = plan.meta?.autoAction;
+    const reply =
+      mode === 'download_csv'
+        ? '✅ Police Verification Report khol diya hai aur CSV download start kar diya!'
+        : mode === 'print'
+        ? '✅ Police Verification Report khol diya hai aur Print preview ready hai!'
+        : '✅ Police Verification Report khol diya hai! Isme aap aaj ya kisi bhi date ke Indian aur Foreign guests verify/download kar sakte hain.';
+    const spoken =
+      mode === 'download_csv'
+        ? 'Police verification report download ho raha hai.'
+        : mode === 'print'
+        ? 'Police verification report print ke liye khol diya hai.'
+        : 'Police verification report khol diya gaya hai.';
+    return {
+      handled: true,
+      replyText: reply,
+      replySpoken: spoken,
+      card: null,
+      frontendAction: uiAction
     };
   }
 

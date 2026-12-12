@@ -35,6 +35,7 @@ const AppLayout = ({ children }) => {
   const lastNotifiedCheckInIdRef = useRef(localStorage.getItem('last_notified_checkin_id') || '');
   const [liveCheckInToast, setLiveCheckInToast] = useState(null);
   const [showPoliceModal, setShowPoliceModal] = useState(false);
+  const [policeModalOptions, setPoliceModalOptions] = useState(null);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [showLangModal, setShowLangModal] = useState(false);
@@ -1846,8 +1847,14 @@ const AppLayout = ({ children }) => {
       {/* Official Police Verification Report Modal */}
       <PoliceReportModal
         isOpen={showPoliceModal}
-        onClose={() => setShowPoliceModal(false)}
+        onClose={() => {
+          setShowPoliceModal(false);
+          setPoliceModalOptions(null);
+        }}
         defaultHostel={globalProperty}
+        autoAction={policeModalOptions?.autoAction || ''}
+        autoActionNonce={policeModalOptions?.nonce || 0}
+        datePresetOverride={policeModalOptions?.datePreset || ''}
       />
 
       {/* Global Command Palette (⌘K / Ctrl+K) */}
@@ -1884,7 +1891,10 @@ const AppLayout = ({ children }) => {
         <HotelVoiceAgent
           globalProperty={globalProperty}
           user={user}
-          onOpenPoliceReport={() => setShowPoliceModal(true)}
+          onOpenPoliceReport={(opts) => {
+            setPoliceModalOptions(opts ? { ...opts, nonce: Date.now() } : null);
+            setShowPoliceModal(true);
+          }}
           onOpenShortcuts={() => setShowShortcutsModal(true)}
           onOpenLanguageSettings={() => setShowLangModal(true)}
           onOpenChangePassword={() => setShowChangePasswordModal(true)}

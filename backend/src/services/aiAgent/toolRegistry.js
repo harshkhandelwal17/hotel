@@ -1077,7 +1077,7 @@ const TOOLS = {
     requiresConfirmation: false,
     allowedRoles: ['superadmin', 'admin', 'receptionist', 'sales'],
     requiredFeatureFlag: null,
-    schema: { route: 'string', query: 'object', modal: 'string', label: 'string' },
+    schema: { route: 'string', query: 'object', modal: 'string', autoAction: 'string', datePreset: 'string', label: 'string' },
     async execute(args, ctx) {
       if (args.modal) {
         if (!ALLOWED_MODALS.has(args.modal)) {
@@ -1085,7 +1085,13 @@ const TOOLS = {
         }
         return {
           allowed: true,
-          frontendAction: { type: 'OPEN_MODAL', modal: args.modal, label: args.label || args.modal }
+          frontendAction: {
+            type: 'OPEN_MODAL',
+            modal: args.modal,
+            autoAction: ['download_csv', 'print'].includes(args.autoAction) ? args.autoAction : '',
+            datePreset: ['today', 'yesterday', 'last24h', 'last7days', 'thisMonth', 'all'].includes(args.datePreset) ? args.datePreset : '',
+            label: args.label || args.modal
+          }
         };
       }
 
