@@ -1,16 +1,29 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import axios from 'axios';
 import { format, isToday, isYesterday, isThisWeek, isThisMonth, parseISO, isWithinInterval, startOfDay, endOfDay } from 'date-fns';
 import { Search, Download, TrendingUp, TrendingDown, PieChart, Users, Receipt, ArrowRight, ShieldCheck, Trash, Shirt, BookOpen, Wallet, Share2, Clock, Banknote, CheckCircle, Building, Sparkles, PlusCircle, Car, Phone, MessageCircle, Printer, FileSpreadsheet, UtensilsCrossed, ChefHat } from 'lucide-react';
 import { useOutletContext, Link } from 'react-router-dom';
-import PoliceReportModal from './PoliceReportModal';
-import ShiftHandoverModal from './ShiftHandoverModal';
-import ExpenseModal from './ExpenseModal';
-import InvoiceModal from '../../components/InvoiceModal';
 import { useToast } from '../../components/ui/Toast';
 import { apiCache } from '../../utils/apiCache';
-import { printRestaurantReceipt, printKitchenKOT } from '../../utils/restaurantReceiptPrint';
-import { printBanquetInvoice } from '../../utils/banquetInvoice';
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
+
+const PoliceReportModal = lazyWithRetry(() => import('./PoliceReportModal'));
+const ShiftHandoverModal = lazyWithRetry(() => import('./ShiftHandoverModal'));
+const ExpenseModal = lazyWithRetry(() => import('./ExpenseModal'));
+const InvoiceModal = lazyWithRetry(() => import('../../components/InvoiceModal'));
+
+const printRestaurantReceiptLazy = async (...args) => {
+  const mod = await import('../../utils/restaurantReceiptPrint');
+  return mod.printRestaurantReceipt(...args);
+};
+const printKitchenKOTLazy = async (...args) => {
+  const mod = await import('../../utils/restaurantReceiptPrint');
+  return mod.printKitchenKOT(...args);
+};
+const printBanquetInvoiceLazy = async (...args) => {
+  const mod = await import('../../utils/banquetInvoice');
+  return mod.printBanquetInvoice(...args);
+};
 
 const safeFormat = (dateVal, formatStr, fallback = 'N/A') => {
   if (!dateVal) return fallback;
@@ -2857,7 +2870,7 @@ const Reports = () => {
                               <div className="flex items-center justify-center gap-1.5">
                                 <button
                                   type="button"
-                                  onClick={() => printRestaurantReceipt(order, targetHostel, '80mm')}
+                                  onClick={() => printRestaurantReceiptLazy(order, targetHostel, '80mm')}
                                   className="px-2 py-1 bg-white hover:bg-orange-50 text-orange-700 border border-orange-200 rounded-lg text-xs font-bold transition-all shadow-2xs flex items-center gap-1 active:scale-95 cursor-pointer"
                                   title="Print 80mm / 58mm Thermal Receipt"
                                 >
@@ -2865,7 +2878,7 @@ const Reports = () => {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => printKitchenKOT(order, targetHostel)}
+                                  onClick={() => printKitchenKOTLazy(order, targetHostel)}
                                   className="px-2 py-1 bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 rounded-lg text-xs font-bold transition-all shadow-2xs flex items-center gap-1 active:scale-95 cursor-pointer"
                                   title="Print KOT Slip"
                                 >
@@ -2999,7 +3012,7 @@ const Reports = () => {
                           <td className="px-5 py-3.5 text-center">
                             <button
                               type="button"
-                              onClick={() => printBanquetInvoice(b, 'invoice')}
+                              onClick={() => printBanquetInvoiceLazy(b, 'invoice')}
                               className="px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                             >
                               <Printer size={12} /> Bill
@@ -3042,46 +3055,54 @@ const Reports = () => {
         })()}
       </div>
 
-      {/* Police Report Generator Modal */}
-      <PoliceReportModal
-        isOpen={showPoliceModal}
-        onClose={() => setShowPoliceModal(false)}
-        stays={stays}
-        hostels={hostels}
-        defaultHostel={hostelFilter}
-      />
+      <Suspense fallback={null}>
+        {/* Police Report Generator Modal */}
+        {showPoliceModal && (
+          <PoliceReportModal
+            isOpen={showPoliceModal}
+            onClose={() => setShowPoliceModal(false)}
+            stays={stays}
+            hostels={hostels}
+            defaultHostel={hostelFilter}
+          />
+        )}
 
-      {/* Shift Handover & Cash Drawer Voucher Modal */}
-      <ShiftHandoverModal
-        isOpen={showHandoverModal}
-        onClose={() => setShowHandoverModal(false)}
-        windowLabel={activeDateTimeRange?.label || (dateFilter === 'all' ? 'All Time' : dateFilter)}
-        stats={stats}
-        payments={filteredPayments}
-        expenses={filteredExpenses}
-        staffBreakdown={stats.staffBreakdown || []}
-        hostelName={hostels.find(h => h._id === hostelFilter)?.name || (hostelFilter === 'all' ? 'All Properties' : 'Hotel Property')}
-      />
+        {/* Shift Handover & Cash Drawer Voucher Modal */}
+        {showHandoverModal && (
+          <ShiftHandoverModal
+            isOpen={showHandoverModal}
+            onClose={() => setShowHandoverModal(false)}
+            windowLabel={activeDateTimeRange?.label || (dateFilter === 'all' ? 'All Time' : dateFilter)}
+            stats={stats}
+            payments={filteredPayments}
+            expenses={filteredExpenses}
+            staffBreakdown={stats.staffBreakdown || []}
+            hostelName={hostels.find(h => h._id === hostelFilter)?.name || (hostelFilter === 'all' ? 'All Properties' : 'Hotel Property')}
+          />
+        )}
 
-      {/* Daily Expense Modal */}
-      <ExpenseModal
-        isOpen={showExpenseModal}
-        onClose={() => setShowExpenseModal(false)}
-        hostels={hostels}
-        defaultHostel={hostelFilter}
-        onExpenseAdded={(newExp) => {
-          setExpenses(prev => [newExp, ...prev]);
-          apiCache.invalidate('reports_data_');
-        }}
-      />
+        {/* Daily Expense Modal */}
+        {showExpenseModal && (
+          <ExpenseModal
+            isOpen={showExpenseModal}
+            onClose={() => setShowExpenseModal(false)}
+            hostels={hostels}
+            defaultHostel={hostelFilter}
+            onExpenseAdded={(newExp) => {
+              setExpenses(prev => [newExp, ...prev]);
+              apiCache.invalidate('reports_data_');
+            }}
+          />
+        )}
 
-      {/* Official Tax Invoice Modal */}
-      {selectedStayForInvoice && (
-        <InvoiceModal
-          stay={selectedStayForInvoice}
-          onClose={() => setSelectedStayForInvoice(null)}
-        />
-      )}
+        {/* Official Tax Invoice Modal */}
+        {selectedStayForInvoice && (
+          <InvoiceModal
+            stay={selectedStayForInvoice}
+            onClose={() => setSelectedStayForInvoice(null)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 };

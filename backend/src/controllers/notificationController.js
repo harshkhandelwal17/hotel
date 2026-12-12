@@ -1,6 +1,8 @@
 const Notification = require('../models/Notification');
 const User = require('../models/User');
+const Hostel = require('../models/Hostel');
 const { vapidPublicKey, sendWebPushToUsers } = require('../config/webPush');
+const { registerSseClient } = require('../services/realtimeHub');
 
 // @desc    Get public VAPID key for client push subscription
 // @route   GET /api/notifications/vapid-key
@@ -117,6 +119,25 @@ exports.testPushNotification = async (req, res, next) => {
       success: false,
       message: 'Failed to dispatch test notification: ' + error.message
     });
+  }
+};
+
+// @desc    Real-time Server-Sent Events (SSE) stream for live hotel updates & check-in alerts
+// @route   GET /api/notifications/stream
+// @access  Private
+exports.streamNotifications = async (req, res, next) => {
+  try {
+    let hostelIds = [];
+    if (req.user.role === 'admin') {
+      const owned = await Hostel.find({ owner: req.user._id }).select('_id').lean();
+      hostelIds = owned.map((h) => h._id.toString());
+    } else if (req.user.role === 'receptionist' && req.user.assignedHostel) {
+      const ah = typeof req.user.assignedHostel === 'object' ? req.user.assignedHostel._id : req.user.assignedHostel;
+      if (ah) hostelIds = [ah.toString()];
+    }
+    registerSseClient({ req, res, user: req.user, hostelIds });
+  } catch (error) {
+    next(error);
   }
 };
 

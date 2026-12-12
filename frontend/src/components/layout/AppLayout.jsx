@@ -51,19 +51,31 @@ const AppLayout = ({ children }) => {
   const lastHostelFetchRef = useRef(0);
   const fetchHostels = (force = false) => {
     if (!user) return;
+    const cacheKey = `hostels_list_${user._id || user.id || 'u'}`;
+    if (!force && !apiCache.isStale(cacheKey, 60000)) {
+      const cached = apiCache.get(cacheKey);
+      if (cached) {
+        setHostels((prev) => (prev.length === cached.length ? prev : cached));
+        return;
+      }
+    }
     const now = Date.now();
     if (!force && now - lastHostelFetchRef.current < 15000) return;
     lastHostelFetchRef.current = now;
-    axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/hostels')
+    apiCache
+      .fetchDedup(cacheKey, () =>
+        axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/hostels')
+      )
       .then(res => {
         const fetchedHostels = res.data.data || [];
+        apiCache.set(cacheKey, fetchedHostels);
         setHostels(prev => {
           try {
             if (JSON.stringify(prev) === JSON.stringify(fetchedHostels)) return prev;
           } catch (_) {}
           return fetchedHostels;
         });
-        
+
         // Reset globalProperty if it doesn't belong to this admin
         if (globalProperty !== 'all') {
           const isValid = fetchedHostels.some(h => h._id === globalProperty);
@@ -175,16 +187,108 @@ const AppLayout = ({ children }) => {
     }
   };
 
+  const sseConnectedRef = useRef(false);
+  const checkCheckoutsRef = useRef(null);
+
   useEffect(() => {
     if (!user) return;
     fetchCheckInNotifications(true);
-    const interval = setInterval(() => fetchCheckInNotifications(false), 25000);
-    const onFocus = () => fetchCheckInNotifications(false);
+    const interval = setInterval(() => {
+      // When real-time SSE stream is healthy, skip intermediate polls to save ~75% idle DB traffic
+      if (sseConnectedRef.current) return;
+      fetchCheckInNotifications(false);
+    }, 25000);
+    // Low-frequency safety reconciliation even when SSE is up (every 2 mins)
+    const safetyInterval = setInterval(() => fetchCheckInNotifications(false), 120000);
+    const onFocus = () => {
+      if (!sseConnectedRef.current) fetchCheckInNotifications(false);
+    };
     window.addEventListener('focus', onFocus);
     warmCoreRoutes(user?.role);
     return () => {
       clearInterval(interval);
+      clearInterval(safetyInterval);
       window.removeEventListener('focus', onFocus);
+    };
+  }, [user]);
+
+  // Persistent Real-Time Server-Sent Events (SSE) client for multi-desk instant sync
+  useEffect(() => {
+    if (!user) return;
+    const authHeader = axios.defaults.headers.common['Authorization'];
+    if (!authHeader) return;
+
+    let cancelled = false;
+    let reconnectTimer = null;
+    let abortCtrl = null;
+    let attempt = 0;
+
+    const connectSse = async () => {
+      if (cancelled) return;
+      abortCtrl = new AbortController();
+      try {
+        const API_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
+        const res = await fetch(`${API_URL}/api/notifications/stream`, {
+          headers: { Authorization: authHeader, Accept: 'text/event-stream' },
+          signal: abortCtrl.signal
+        });
+        if (!res.ok || !res.body) throw new Error(`SSE HTTP ${res.status}`);
+
+        sseConnectedRef.current = true;
+        attempt = 0;
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (!cancelled) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() || '';
+          for (const frame of frames) {
+            if (!frame || frame.startsWith(':')) continue;
+            const dataLine = frame.split('\n').find((l) => l.startsWith('data:'));
+            if (!dataLine) continue;
+            try {
+              const payload = JSON.parse(dataLine.slice(5).trim());
+              if (payload?.type) {
+                if (payload.type === 'pos') apiCache.invalidate('pos_');
+                else if (payload.type === 'payment') {
+                  apiCache.invalidate('dashboard_');
+                  apiCache.invalidate('payments_');
+                  apiCache.invalidate('stays_');
+                } else if (payload.type === 'checkin' || payload.type === 'checkout' || payload.type === 'stay_changed') {
+                  apiCache.invalidate('stays_');
+                  apiCache.invalidate('rooms_');
+                  apiCache.invalidate('dashboard_');
+                }
+                if (payload.notificationCreated) {
+                  fetchCheckInNotifications(true);
+                  checkCheckoutsRef.current?.(true);
+                }
+              }
+            } catch (_) {}
+          }
+        }
+      } catch (_) {
+        // Reconnect gracefully below
+      } finally {
+        sseConnectedRef.current = false;
+        if (!cancelled) {
+          const delay = Math.min(30000, 1500 * Math.pow(2, attempt));
+          attempt += 1;
+          reconnectTimer = setTimeout(connectSse, delay);
+        }
+      }
+    };
+
+    connectSse();
+    return () => {
+      cancelled = true;
+      sseConnectedRef.current = false;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      try { abortCtrl?.abort(); } catch (_) {}
     };
   }, [user]);
 
@@ -477,14 +581,20 @@ const AppLayout = ({ children }) => {
       }
     };
 
+    checkCheckoutsRef.current = checkCheckouts;
     checkCheckouts(true);
-    const interval = setInterval(() => checkCheckouts(false), 30000); // Check every 30 seconds for precise time window
+    const interval = setInterval(() => {
+      if (!sseConnectedRef.current) checkCheckouts(false);
+    }, 30000);
+    const safetyInterval = setInterval(() => checkCheckouts(false), 120000);
 
     const handlePropChange = () => checkCheckouts(true);
     window.addEventListener('propertyChanged', handlePropChange);
-    
+
     return () => {
+      checkCheckoutsRef.current = null;
       clearInterval(interval);
+      clearInterval(safetyInterval);
       window.removeEventListener('propertyChanged', handlePropChange);
     };
   }, [globalProperty, user]);

@@ -4,6 +4,7 @@ const Guest = require('../models/Guest');
 const GuestLedger = require('../models/GuestLedger');
 const { userCanAccessHostel, assertHostelAccess, getHostelFilter } = require('../utils/hostelAccess');
 const { recordLedgerImpact } = require('../utils/ledgerHelper');
+const { emitHotelEvent } = require('../services/realtimeHub');
 
 exports.createPayment = async (req, res, next) => {
   try {
@@ -103,6 +104,7 @@ exports.createPayment = async (req, res, next) => {
       createdPayments.push(payment);
     }
 
+    emitHotelEvent({ hostelId: stay.hostel, type: 'payment', notificationCreated: false });
     res.status(201).json({ success: true, data: createdPayments[0], payments: createdPayments });
   } catch (error) {
     next(error);

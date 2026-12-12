@@ -1,6 +1,7 @@
 const express = require('express');
 const {
   getNotifications,
+  streamNotifications,
   markAsRead,
   markAllAsRead,
   deleteNotification,
@@ -22,6 +23,7 @@ router.use(protect);
 router.post('/subscribe', subscribePush);
 router.post('/unsubscribe', unsubscribePush);
 router.post('/test-push', testPushNotification);
+router.get('/stream', streamNotifications);
 router.get('/', getNotifications);
 router.put('/read-all', markAllAsRead);
 router.put('/:id/read', markAsRead);

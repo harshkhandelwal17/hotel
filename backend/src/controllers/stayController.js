@@ -11,6 +11,7 @@ const { findRoomReservationConflict } = require('./reservationController');
 const { sendWebPushToUsers } = require('../config/webPush');
 const { assertHostelAccess, getHostelFilter, userCanAccessHostel } = require('../utils/hostelAccess');
 const { recordLedgerImpact } = require('../utils/ledgerHelper');
+const { emitHotelEvent } = require('../services/realtimeHub');
 
 const OPEN_STATUSES = ['Upcoming', 'Active', 'Checkout Due', 'Overdue'];
 
@@ -300,6 +301,7 @@ exports.createStay = async (req, res, next) => {
           }));
           await Notification.insertMany(notifs, { ordered: false }).catch(() => {});
         }
+        emitHotelEvent({ hostelId: hostelDoc ? hostelDoc._id : hostel, type: 'checkin', notificationCreated: true });
       } catch (notifErr) {
         console.error('Failed to create check-in notification:', notifErr.message);
       }
@@ -895,6 +897,7 @@ exports.checkout = async (req, res, next) => {
           }));
           await Notification.insertMany(chkNotifs, { ordered: false }).catch(() => {});
         }
+        emitHotelEvent({ hostelId: hostelDoc ? hostelDoc._id : stay.hostel, type: 'checkout', notificationCreated: true });
       } catch (notifErr) {
         console.error('Failed to create check-out notification:', notifErr.message);
       }
@@ -2075,6 +2078,7 @@ exports.createGroupStay = async (req, res, next) => {
           }));
           await Notification.insertMany(grpNotifs, { ordered: false }).catch(() => {});
         }
+        emitHotelEvent({ hostelId: hostel, type: 'checkin', notificationCreated: true });
       } catch (notifErr) {
         console.warn('Group notification dispatch warning:', notifErr.message);
       }
@@ -2382,6 +2386,7 @@ exports.groupCheckout = async (req, res, next) => {
           }));
           await Notification.insertMany(grpChkNotifs, { ordered: false }).catch(() => {});
         }
+        emitHotelEvent({ hostelId, type: 'checkout', notificationCreated: true });
       } catch (notifErr) {
         console.warn('Group checkout notification warning:', notifErr.message);
       }

@@ -4,6 +4,7 @@ const Stay = require('../models/Stay');
 const Hostel = require('../models/Hostel');
 const DailyRegister = require('../models/DailyRegister');
 const { assertHostelAccess, userCanAccessHostel } = require('../utils/hostelAccess');
+const { emitHotelEvent } = require('../services/realtimeHub');
 const mongoose = require('mongoose');
 
 // Helper to get today's date string YYYY-MM-DD in IST
@@ -523,6 +524,8 @@ exports.createOrder = async (req, res, next) => {
         console.warn('[RestaurantOrder] DailyRegister Food Cash sync warning:', regErr.message);
       }
     }
+
+    emitHotelEvent({ hostelId: hostelId || order.hostel, type: 'pos', notificationCreated: false });
 
     res.status(201).json({
       success: true,
