@@ -428,6 +428,21 @@ exports.getStays = async (req, res, next) => {
       return res.status(200).json({ success: true, count: liteStays.length, data: liteStays });
     }
 
+    // Fast Financial & Operating Reports mode (no group rebalance write-lock, compact fields, capped at latest 1500 stays)
+    if (req.query.reports === 'true') {
+      const reportStays = await Stay.find(filter)
+        .select('guest coGuests hostel room checkInDate expectedCheckOutDate actualCheckOutDate status totalAmount paidAmount occupants commissionTo commissionAmount bookingNumber bookingSource gstApplied gstType gstRate taxAmount companyName gstin billingAddress charges createdBy createdAt')
+        .populate('guest', 'fullName mobileNumber idProofType idProofNumber address companyName gstin isForeignGuest nationality passportNumber visaNumber cFormNumber cFormStatus')
+        .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber address isForeignGuest nationality passportNumber visaNumber cFormNumber cFormStatus')
+        .populate('room', 'roomNumber roomType category')
+        .populate('hostel', 'name gstin state stateCode invoicePrefix laundryEnabled restaurantPosEnabled')
+        .populate('createdBy', 'name role')
+        .sort('-checkInDate')
+        .limit(1500)
+        .lean();
+      return res.status(200).json({ success: true, count: reportStays.length, data: reportStays });
+    }
+
     let stays = await Stay.find(filter)
       .populate('guest', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
       .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')

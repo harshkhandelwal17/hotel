@@ -47,7 +47,9 @@ exports.getExpenses = async (req, res, next) => {
     const expenses = await Expense.find(filter)
       .populate('hostel', 'name')
       .populate('createdBy', 'name role')
-      .sort({ expenseDate: -1 });
+      .sort({ expenseDate: -1 })
+      .limit(1500)
+      .lean();
 
     res.status(200).json({
       success: true,

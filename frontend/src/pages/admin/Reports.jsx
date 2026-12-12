@@ -8,6 +8,7 @@ import ShiftHandoverModal from './ShiftHandoverModal';
 import ExpenseModal from './ExpenseModal';
 import InvoiceModal from '../../components/InvoiceModal';
 import { useToast } from '../../components/ui/Toast';
+import { apiCache } from '../../utils/apiCache';
 import { printRestaurantReceipt, printKitchenKOT } from '../../utils/restaurantReceiptPrint';
 
 const safeFormat = (dateVal, formatStr, fallback = 'N/A') => {
@@ -74,46 +75,112 @@ const Reports = () => {
   const [paymentMethodFilter, setPaymentMethodFilter] = useState('all');
   const [expenseCategoryFilter, setExpenseCategoryFilter] = useState('all');
   const [staffFilter, setStaffFilter] = useState('all');
+  const [visibleRows, setVisibleRows] = useState(60);
+
+  useEffect(() => {
+    setVisibleRows(60);
+  }, [activeTab, hostelFilter, dateFilter, searchQuery, paymentMethodFilter, expenseCategoryFilter, staffFilter]);
 
   useEffect(() => {
     if (globalProperty) setHostelFilter(globalProperty);
   }, [globalProperty]);
 
-  async function fetchData() {
-    try {
+  async function fetchData(targetHostel = hostelFilter) {
+    const apiBase = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
+    const propQ = targetHostel && targetHostel !== 'all' ? `?hostel=${encodeURIComponent(targetHostel)}` : '';
+    const ampQ = targetHostel && targetHostel !== 'all' ? `&hostel=${encodeURIComponent(targetHostel)}` : '';
+    const cacheKey = `reports_data_${targetHostel || 'all'}`;
+    const cached = apiCache.get(cacheKey);
+
+    if (cached) {
+      setStays(cached.stays || []);
+      setHostels(cached.hostels || []);
+      setPayments(cached.payments || []);
+      setExpenses(cached.expenses || []);
+      if (cached.laundryOrders) setLaundryOrders(cached.laundryOrders);
+      if (cached.restaurantOrders) setRestaurantOrders(cached.restaurantOrders);
+      if (cached.khataSummary) setKhataSummary(cached.khataSummary);
+      if (cached.brokersSummary) setBrokersSummary(cached.brokersSummary);
+      setLoading(false);
+    } else {
       setLoading(true);
-      const [staysRes, hostelsRes, paymentsRes, expensesRes, laundryRes, khataRes, brokersRes, restaurantRes] = await Promise.all([
-        axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/stays').catch(() => ({ data: { data: [] } })),
-        axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/hostels').catch(() => ({ data: { data: [] } })),
-        axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/payments').catch(() => ({ data: { data: [] } })),
-        axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/expenses').catch(() => ({ data: { data: [] } })),
-        axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/laundry').catch(() => ({ data: { data: [] } })),
-        axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/guests/khata/summary').catch(() => ({ data: { data: { totalMarketDue: 0, totalAdvanceHeld: 0, netBalance: 0, customers: [] } } })),
-        axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/stays/brokers/summary').catch(() => ({ data: { data: { totalBrokers: 0, totalBookings: 0, totalCommission: 0, totalHotelRevenue: 0, brokers: [] } } })),
-        axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/restaurant/orders').catch(() => ({ data: { data: [] } }))
+    }
+
+    try {
+      // PHASE 1: Core Financial Ledger (Stays, Hostels, Payments, Expenses) — unblocks screen immediately!
+      const [staysRes, hostelsRes, paymentsRes, expensesRes] = await Promise.all([
+        axios.get(`${apiBase}/api/stays?reports=true${ampQ}`).catch(() => ({ data: { data: [] } })),
+        axios.get(`${apiBase}/api/hostels`).catch(() => ({ data: { data: [] } })),
+        axios.get(`${apiBase}/api/payments${propQ}`).catch(() => ({ data: { data: [] } })),
+        axios.get(`${apiBase}/api/expenses${propQ}`).catch(() => ({ data: { data: [] } }))
       ]);
-      setStays(staysRes?.data?.data || []);
-      setHostels(hostelsRes?.data?.data || []);
-      setPayments(paymentsRes?.data?.data || []);
-      setExpenses(expensesRes?.data?.data || []);
-      setLaundryOrders(laundryRes?.data?.data || []);
-      setRestaurantOrders(restaurantRes?.data?.data || []);
-      if (khataRes?.data?.data) {
-        setKhataSummary(khataRes.data.data);
-      }
-      if (brokersRes?.data?.data) {
-        setBrokersSummary(brokersRes.data.data);
-      }
+
+      const coreStays = staysRes?.data?.data || [];
+      const coreHostels = hostelsRes?.data?.data || [];
+      const corePayments = paymentsRes?.data?.data || [];
+      const coreExpenses = expensesRes?.data?.data || [];
+
+      setStays(coreStays);
+      setHostels(coreHostels);
+      setPayments(corePayments);
+      setExpenses(coreExpenses);
+      setLoading(false);
+
+      // Determine enabled secondary modules & valid restaurant property ID (avoids unnecessary/400 API calls)
+      const activeScopeHostels = targetHostel && targetHostel !== 'all'
+        ? coreHostels.filter(h => (h._id || h) === targetHostel)
+        : coreHostels;
+      const hasLaundry = activeScopeHostels.some(h => Boolean(h.laundryEnabled));
+      const posHostels = activeScopeHostels.filter(h => Boolean(h.restaurantPosEnabled));
+
+      // PHASE 2: Background secondary tabs (Khata, Brokers, Laundry, Restaurant) — NEVER blocks initial UI!
+      const [laundryRes, khataRes, brokersRes, restaurantOrdersLoaded] = await Promise.all([
+        hasLaundry
+          ? axios.get(`${apiBase}/api/laundry${propQ}`).catch(() => ({ data: { data: [] } }))
+          : Promise.resolve({ data: { data: [] } }),
+        axios.get(`${apiBase}/api/guests/khata/summary${propQ}`).catch(() => ({ data: { data: null } })),
+        axios.get(`${apiBase}/api/stays/brokers/summary${propQ}`).catch(() => ({ data: { data: null } })),
+        posHostels.length > 0
+          ? Promise.all(
+              posHostels.map((h) =>
+                axios
+                  .get(`${apiBase}/api/restaurant/orders?hostel=${encodeURIComponent(h._id)}`)
+                  .then((r) => r?.data?.data || [])
+                  .catch(() => [])
+              )
+            ).then((lists) => lists.flat())
+          : Promise.resolve([])
+      ]);
+
+      const nextLaundry = laundryRes?.data?.data || [];
+      const nextKhata = khataRes?.data?.data || null;
+      const nextBrokers = brokersRes?.data?.data || null;
+      const nextRest = Array.isArray(restaurantOrdersLoaded) ? restaurantOrdersLoaded : [];
+
+      setLaundryOrders(nextLaundry);
+      setRestaurantOrders(nextRest);
+      if (nextKhata) setKhataSummary(nextKhata);
+      if (nextBrokers) setBrokersSummary(nextBrokers);
+
+      apiCache.set(cacheKey, {
+        stays: coreStays,
+        hostels: coreHostels,
+        payments: corePayments,
+        expenses: coreExpenses,
+        laundryOrders: nextLaundry,
+        restaurantOrders: nextRest,
+        khataSummary: nextKhata || khataSummary,
+        brokersSummary: nextBrokers || brokersSummary
+      });
     } catch (err) {
       console.error('Reports fetch error:', err);
-    } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => {
-    fetchData();
-  }, []);
+    fetchData(hostelFilter);
+  }, [hostelFilter]);
 
   // Extract list of all staff / receptionists who handled stays or payments
   const staffList = useMemo(() => {
@@ -1103,6 +1170,31 @@ const Reports = () => {
             {activeTab === 'gst' ? 'Export GSTR-1 CSV (For CA)' : 'Download Report'}
           </button>
         </div>
+        {(() => {
+          const totalActive =
+            activeTab === 'bookings' ? filteredStays.length :
+            activeTab === 'transactions' ? filteredPayments.length :
+            activeTab === 'expenses' ? filteredExpenses.length :
+            activeTab === 'laundry' ? filteredLaundryOrders.length :
+            activeTab === 'khata' ? filteredKhataCustomers.length :
+            activeTab === 'gst' ? gstLedgerData.records.length :
+            activeTab === 'restaurant' ? filteredRestaurantOrders.length : 0;
+          if (totalActive <= visibleRows) return null;
+          return (
+            <div className="p-4 bg-gray-50 border-t border-gray-200 flex items-center justify-between gap-3">
+              <span className="text-xs font-bold text-gray-600">
+                Showing {Math.min(visibleRows, totalActive)} of {totalActive} records
+              </span>
+              <button
+                type="button"
+                onClick={() => setVisibleRows((v) => v + 60)}
+                className="px-4 py-2 bg-gray-900 hover:bg-black text-white rounded-xl text-xs font-black cursor-pointer active:scale-95 transition-all"
+              >
+                Show More (+{Math.min(60, totalActive - visibleRows)})
+              </button>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Executive Overview: Dynamically splits Room vs Restaurant Revenue when POS is enabled */}
@@ -1270,6 +1362,31 @@ const Reports = () => {
               : `Cash In ₹${stats.cashTotal.toLocaleString('en-IN')} | Paid -₹${stats.cashExpense.toLocaleString('en-IN')}`}
           </p>
         </div>
+        {(() => {
+          const totalActive =
+            activeTab === 'bookings' ? filteredStays.length :
+            activeTab === 'transactions' ? filteredPayments.length :
+            activeTab === 'expenses' ? filteredExpenses.length :
+            activeTab === 'laundry' ? filteredLaundryOrders.length :
+            activeTab === 'khata' ? filteredKhataCustomers.length :
+            activeTab === 'gst' ? gstLedgerData.records.length :
+            activeTab === 'restaurant' ? filteredRestaurantOrders.length : 0;
+          if (totalActive <= visibleRows) return null;
+          return (
+            <div className="p-4 bg-gray-50 border-t border-gray-200 flex items-center justify-between gap-3">
+              <span className="text-xs font-bold text-gray-600">
+                Showing {Math.min(visibleRows, totalActive)} of {totalActive} records
+              </span>
+              <button
+                type="button"
+                onClick={() => setVisibleRows((v) => v + 60)}
+                className="px-4 py-2 bg-gray-900 hover:bg-black text-white rounded-xl text-xs font-black cursor-pointer active:scale-95 transition-all"
+              >
+                Show More (+{Math.min(60, totalActive - visibleRows)})
+              </button>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Navigation Tabs (Native swipeable segmented control) */}
@@ -1795,7 +1912,7 @@ const Reports = () => {
                     </td>
                   </tr>
                 ) : (
-                  filteredStays.map(stay => {
+                  filteredStays.slice(0, visibleRows).map(stay => {
                     const net = (stay.totalAmount || 0) - (stay.commissionAmount || 0);
                     const occupants = stay.occupants || (Array.isArray(stay.coGuests) ? stay.coGuests.length + 1 : 1);
                     return (
@@ -1876,7 +1993,7 @@ const Reports = () => {
                     </td>
                   </tr>
                 ) : (
-                  filteredPayments.map(p => (
+                  filteredPayments.slice(0, visibleRows).map(p => (
                     <tr key={p._id} className="hover:bg-gray-50/70 transition-colors">
                       <td className="px-6 py-4">
                         <p className="font-semibold text-gray-900">{safeFormat(p.paymentDate, 'dd MMM yyyy')}</p>
@@ -1955,7 +2072,7 @@ const Reports = () => {
                       </td>
                     </tr>
                   ) : (
-                    filteredExpenses.map(exp => (
+                    filteredExpenses.slice(0, visibleRows).map(exp => (
                       <tr key={exp._id} className="hover:bg-gray-50/70 transition-colors">
                         <td className="px-6 py-4">
                           <p className="font-semibold text-gray-900">{safeFormat(exp.expenseDate || exp.createdAt, 'dd MMM yyyy')}</p>
@@ -2023,7 +2140,7 @@ const Reports = () => {
                     </td>
                   </tr>
                 ) : (
-                  filteredLaundryOrders.map(order => {
+                  filteredLaundryOrders.slice(0, visibleRows).map(order => {
                     const due = Math.max(0, (order.totalAmount || 0) - (order.paidAmount || 0));
                     return (
                       <tr key={order._id} className="hover:bg-gray-50/80 transition-colors">
@@ -2102,7 +2219,7 @@ const Reports = () => {
                     </td>
                   </tr>
                 ) : (
-                  filteredKhataCustomers.map(customer => {
+                  filteredKhataCustomers.slice(0, visibleRows).map(customer => {
                     const bal = Number(customer.ledgerBalance) || 0;
                     const cleanMobile = customer.mobileNumber ? customer.mobileNumber.replace(/[^0-9]/g, '') : '';
                     const phone = cleanMobile.length === 10 ? `91${cleanMobile}` : cleanMobile;
@@ -2300,7 +2417,7 @@ const Reports = () => {
                     </td>
                   </tr>
                 ) : (
-                  gstLedgerData.records.map((r, idx) => (
+                  gstLedgerData.records.slice(0, visibleRows).map((r, idx) => (
                     <tr key={idx} className="hover:bg-gray-50/80 transition-colors">
                       <td className="px-5 py-3.5">
                         <p className="font-mono font-bold text-xs text-blue-900">{r.invoiceNumber}</p>
@@ -2516,7 +2633,7 @@ const Reports = () => {
                         </td>
                       </tr>
                     ) : (
-                      filteredRestaurantOrders.map((order) => {
+                      filteredRestaurantOrders.slice(0, visibleRows).map((order) => {
                         const targetHostel = hostels.find(h => (h._id || h) === (order.hostel?._id || order.hostel)) || hostels[0];
                         const itemsList = (order.items || []).map(i => `${i.quantity}x ${i.name}`).join(', ');
                         const mode = (order.paymentMethod || 'Cash').toUpperCase();
@@ -2676,6 +2793,31 @@ const Reports = () => {
             </div>
           ) : null}
         </div>
+        {(() => {
+          const totalActive =
+            activeTab === 'bookings' ? filteredStays.length :
+            activeTab === 'transactions' ? filteredPayments.length :
+            activeTab === 'expenses' ? filteredExpenses.length :
+            activeTab === 'laundry' ? filteredLaundryOrders.length :
+            activeTab === 'khata' ? filteredKhataCustomers.length :
+            activeTab === 'gst' ? gstLedgerData.records.length :
+            activeTab === 'restaurant' ? filteredRestaurantOrders.length : 0;
+          if (totalActive <= visibleRows) return null;
+          return (
+            <div className="p-4 bg-gray-50 border-t border-gray-200 flex items-center justify-between gap-3">
+              <span className="text-xs font-bold text-gray-600">
+                Showing {Math.min(visibleRows, totalActive)} of {totalActive} records
+              </span>
+              <button
+                type="button"
+                onClick={() => setVisibleRows((v) => v + 60)}
+                className="px-4 py-2 bg-gray-900 hover:bg-black text-white rounded-xl text-xs font-black cursor-pointer active:scale-95 transition-all"
+              >
+                Show More (+{Math.min(60, totalActive - visibleRows)})
+              </button>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Police Report Generator Modal */}
