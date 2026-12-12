@@ -1325,6 +1325,31 @@ const GuestProfile = () => {
           onStayUpdated={() => fetchGuest()}
         />
       )}
+
+      {/* Guest Registration Card Modal (GRC) */}
+      {selectedGrcStay && (
+        <GuestRegistrationCardModal
+          isOpen={Boolean(selectedGrcStay)}
+          onClose={() => setSelectedGrcStay(null)}
+          stayData={selectedGrcStay}
+          roomData={selectedGrcStay.room}
+          guests={(() => {
+            const primary =
+              selectedGrcStay.guest && typeof selectedGrcStay.guest === 'object'
+                ? selectedGrcStay.guest
+                : guest;
+            const co = Array.isArray(selectedGrcStay.coGuests)
+              ? selectedGrcStay.coGuests.filter((c) => c && typeof c === 'object')
+              : [];
+            return [primary, ...co].filter(Boolean);
+          })()}
+          hotelData={
+            selectedGrcStay.hostel && typeof selectedGrcStay.hostel === 'object'
+              ? selectedGrcStay.hostel
+              : undefined
+          }
+        />
+      )}
     </div>
   );
 };
