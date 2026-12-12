@@ -124,10 +124,16 @@ const TOOLS = {
         Reservation.countDocuments({ ...ctx.scope.filter, status: 'Active', checkInDate: { $gte: range.start, $lte: range.end } })
       ]);
 
+      const activeRoomIds = new Set(
+        activeStays.map((s) => String(s.room?._id || s.room || '')).filter(Boolean)
+      );
       const totalRooms = rooms.length;
-      const occupiedRooms = rooms.filter((r) => r.isOccupied).length;
       const maintenanceRooms = rooms.filter((r) => r.status === 'Maintenance').length;
-      const vacantRooms = rooms.filter((r) => !r.isOccupied && r.status !== 'Maintenance').length;
+      const occupiedRooms = Math.max(
+        rooms.filter((r) => activeRoomIds.has(String(r._id))).length,
+        activeStays.length
+      );
+      const vacantRooms = Math.max(0, totalRooms - occupiedRooms - maintenanceRooms);
       const occupancyPct = totalRooms > 0 ? Math.round((occupiedRooms / totalRooms) * 100) : 0;
 
       const totalCollected = payments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
@@ -335,16 +341,19 @@ const TOOLS = {
       const range = args.dateRange || resolveNaturalDateRange(args.dateText || 'this_month', { defaultKey: 'this_month' });
       const results = await Promise.all(
         ctx.scope.hostels.map(async (h) => {
-          const [pays, posPays, exps, rooms] = await Promise.all([
+          const [pays, posPays, exps, rooms, activeStaysList] = await Promise.all([
             Payment.find({ hostel: h._id, paymentDate: { $gte: range.start, $lte: range.end } }).select('amount').lean(),
             RestaurantOrder.find({ hostel: h._id, paymentStatus: 'Paid', createdAt: { $gte: range.start, $lte: range.end } }).select('totalAmount').lean(),
             Expense.find({ hostel: h._id, expenseDate: { $gte: range.start, $lte: range.end } }).select('amount').lean(),
-            Room.find({ hostel: h._id }).select('isOccupied').lean()
+            Room.find({ hostel: h._id }).select('_id').lean(),
+            Stay.find({ hostel: h._id, status: { $in: ['Active', 'Checkout Due', 'Overdue'] } }).select('room').lean()
           ]);
           const roomCol = pays.reduce((s, p) => s + (Number(p.amount) || 0), 0);
           const foodCol = posPays.reduce((s, o) => s + (Number(o.totalAmount) || 0), 0);
           const expTotal = exps.reduce((s, e) => s + (Number(e.amount) || 0), 0);
-          const occ = rooms.length > 0 ? Math.round((rooms.filter((r) => r.isOccupied).length / rooms.length) * 100) : 0;
+          const activeIds = new Set(activeStaysList.map((s) => String(s.room || '')).filter(Boolean));
+          const occCount = rooms.length > 0 ? Math.max(rooms.filter((r) => activeIds.has(String(r._id))).length, activeStaysList.length) : 0;
+          const occ = rooms.length > 0 ? Math.min(100, Math.round((occCount / rooms.length) * 100)) : 0;
           return {
             hostelId: h._id.toString(),
             name: h.name,
@@ -377,15 +386,23 @@ const TOOLS = {
     requiredFeatureFlag: null,
     schema: { status: 'vacant|occupied|maintenance|dirty|clean|all' },
     async execute(args, ctx) {
-      const rooms = await Room.find(ctx.scope.filter)
-        .select('roomNumber floor roomType capacity price12h price24h isOccupied status housekeepingStatus')
-        .sort({ roomNumber: 1 })
-        .lean();
+      const [rooms, activeStays] = await Promise.all([
+        Room.find(ctx.scope.filter)
+          .select('roomNumber floor roomType capacity price12h price24h isOccupied status housekeepingStatus')
+          .sort({ roomNumber: 1 })
+          .lean(),
+        Stay.find({ ...ctx.scope.filter, status: { $in: ['Active', 'Checkout Due', 'Overdue'] } })
+          .select('room')
+          .lean()
+      ]);
+
+      const activeRoomIds = new Set(activeStays.map((s) => String(s.room || '')).filter(Boolean));
+      const isLiveOccupied = (r) => activeRoomIds.has(String(r._id));
 
       const st = (args.status || 'vacant').toLowerCase();
       let filtered = rooms;
-      if (st === 'vacant') filtered = rooms.filter((r) => !r.isOccupied && r.status !== 'Maintenance');
-      else if (st === 'occupied') filtered = rooms.filter((r) => r.isOccupied);
+      if (st === 'vacant') filtered = rooms.filter((r) => !isLiveOccupied(r) && r.status !== 'Maintenance');
+      else if (st === 'occupied') filtered = rooms.filter((r) => isLiveOccupied(r));
       else if (st === 'maintenance') filtered = rooms.filter((r) => r.status === 'Maintenance');
       else if (st === 'dirty') filtered = rooms.filter((r) => r.housekeepingStatus === 'dirty');
       else if (st === 'clean') filtered = rooms.filter((r) => r.housekeepingStatus === 'clean');
@@ -399,7 +416,7 @@ const TOOLS = {
           type: r.roomType || 'Standard',
           floor: r.floor || '',
           price24h: r.price24h || 0,
-          isOccupied: Boolean(r.isOccupied),
+          isOccupied: isLiveOccupied(r),
           status: r.status || 'Active',
           housekeeping: r.housekeepingStatus || 'clean'
         }))

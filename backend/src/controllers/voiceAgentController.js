@@ -301,10 +301,16 @@ exports.getHotelLiveSnapshot = async (req, res, next) => {
         .lean()
     ]);
 
+    const activeRoomIdSet = new Set(
+      activeStays.map((s) => String(s.room?._id || s.room || '')).filter(Boolean)
+    );
     const totalRooms = rooms.length;
-    const occupiedRooms = rooms.filter((r) => r.isOccupied).length;
-    const vacantRooms = totalRooms - occupiedRooms;
-    const occupancyPct = totalRooms > 0 ? Math.round((occupiedRooms / totalRooms) * 100) : 0;
+    const occupiedRooms = Math.max(
+      rooms.filter((r) => activeRoomIdSet.has(String(r._id))).length,
+      activeStays.length
+    );
+    const vacantRooms = Math.max(0, totalRooms - occupiedRooms);
+    const occupancyPct = totalRooms > 0 ? Math.min(100, Math.round((occupiedRooms / totalRooms) * 100)) : 0;
 
     let todayCash = 0;
     let todayUpi = 0;
