@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import axios from 'axios';
 import { format, isToday, isYesterday, isThisWeek, isThisMonth, parseISO, isWithinInterval, startOfDay, endOfDay } from 'date-fns';
 import { Search, Download, TrendingUp, TrendingDown, PieChart, Users, Receipt, ArrowRight, ShieldCheck, Trash, Shirt, BookOpen, Wallet, Share2, Clock, Banknote, CheckCircle, Building, Sparkles, PlusCircle, Car, Phone, MessageCircle, Printer, FileSpreadsheet, UtensilsCrossed, ChefHat } from 'lucide-react';
@@ -76,6 +76,7 @@ const Reports = () => {
   const [expenseCategoryFilter, setExpenseCategoryFilter] = useState('all');
   const [staffFilter, setStaffFilter] = useState('all');
   const [visibleRows, setVisibleRows] = useState(60);
+  const fetchSeqRef = useRef(0);
 
   useEffect(() => {
     setVisibleRows(60);
@@ -86,6 +87,7 @@ const Reports = () => {
   }, [globalProperty]);
 
   async function fetchData(targetHostel = hostelFilter) {
+    const seq = ++fetchSeqRef.current;
     const apiBase = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
     const propQ = targetHostel && targetHostel !== 'all' ? `?hostel=${encodeURIComponent(targetHostel)}` : '';
     const ampQ = targetHostel && targetHostel !== 'all' ? `&hostel=${encodeURIComponent(targetHostel)}` : '';
@@ -119,6 +121,8 @@ const Reports = () => {
       const coreHostels = hostelsRes?.data?.data || [];
       const corePayments = paymentsRes?.data?.data || [];
       const coreExpenses = expensesRes?.data?.data || [];
+
+      if (seq !== fetchSeqRef.current) return;
 
       setStays(coreStays);
       setHostels(coreHostels);
@@ -157,6 +161,8 @@ const Reports = () => {
       const nextBrokers = brokersRes?.data?.data || null;
       const nextRest = Array.isArray(restaurantOrdersLoaded) ? restaurantOrdersLoaded : [];
 
+      if (seq !== fetchSeqRef.current) return;
+
       setLaundryOrders(nextLaundry);
       setRestaurantOrders(nextRest);
       if (nextKhata) setKhataSummary(nextKhata);
@@ -169,17 +175,20 @@ const Reports = () => {
         expenses: coreExpenses,
         laundryOrders: nextLaundry,
         restaurantOrders: nextRest,
-        khataSummary: nextKhata || khataSummary,
-        brokersSummary: nextBrokers || brokersSummary
+        khataSummary: nextKhata || { totalMarketDue: 0, totalAdvanceHeld: 0, netBalance: 0, dueGuestsCount: 0, advanceGuestsCount: 0, totalCreditAccounts: 0, customers: [] },
+        brokersSummary: nextBrokers || { totalBrokers: 0, totalBookings: 0, totalCommission: 0, totalHotelRevenue: 0, brokers: [] }
       });
     } catch (err) {
       console.error('Reports fetch error:', err);
-      setLoading(false);
+      if (seq === fetchSeqRef.current) setLoading(false);
     }
   }
 
   useEffect(() => {
     fetchData(hostelFilter);
+    const onInvalidated = () => fetchData(hostelFilter);
+    window.addEventListener('hotelDataInvalidated', onInvalidated);
+    return () => window.removeEventListener('hotelDataInvalidated', onInvalidated);
   }, [hostelFilter]);
 
   // Extract list of all staff / receptionists who handled stays or payments
@@ -2849,6 +2858,7 @@ const Reports = () => {
         defaultHostel={hostelFilter}
         onExpenseAdded={(newExp) => {
           setExpenses(prev => [newExp, ...prev]);
+          apiCache.invalidate('reports_data_');
         }}
       />
 
