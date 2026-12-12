@@ -415,9 +415,29 @@ function planAgentExecution(rawText, session, user) {
     };
   }
 
-  // 21. REPORTS + FILTER NAVIGATION ("Reports kholo aur pichle mahine ka GST report dikhao")
-  if (/\b(?:gst\s*report|reports?\s*kholo|financial\s*report|shift\s*handover)\b|जीएसटी\s*रिपोर्ट|रिपोर्ट\s*खोलो/i.test(text)) {
-    const tab = /\bgst\b/i.test(low) ? 'gst' : (/\brestaurant|food\b/i.test(low) ? 'restaurant' : (/\bexpense|kharcha\b/i.test(low) ? 'expenses' : 'overview'));
+  // 21. BANQUET, CONFERENCE HALL & EVENTS ("Banquet me kya status hai", "Aaj ka event kaunsa hai?", "Banquet kholo")
+  if (/\b(?:banquet|conference\s*hall|marriage\s*(?:lawn|garden|hall)|party\s*hall|event\s*(?:booking|bookings|status|list|kholo|dikhao|revenue|dues?))\b|बैंक्वेट|कॉन्फ्रेंस\s*हॉल/i.test(text) && !/\breports?\b|रिपोर्ट/i.test(text)) {
+    const wantsUi = /\b(?:kholo|open|dikhao|show|page)\b|खोलो|दिखाओ/i.test(text);
+    const wantsNavOnly = /\b(?:kholo|open|page\s*dikhao)\b|खोलो/i.test(text) && !/\b(?:status|kitna|kitne|revenue|dues?|baki|pending|list|kaunsa|batao)\b|कितना|कितने|बताओ/i.test(text);
+    if (wantsNavOnly) {
+      const tab = /\bcalendar\b/i.test(low) ? 'calendar' : (/\bhall|venue\b/i.test(low) ? 'halls' : (/\bpackage|catering|menu|add[\s-]*on\b/i.test(low) ? 'packages' : 'bookings'));
+      return {
+        intent: 'NAVIGATE_BANQUET',
+        tools: [{ name: 'navigate_and_filter', args: { route: '/banquet', query: { tab }, label: 'Banquet & Events' } }]
+      };
+    }
+    return {
+      intent: 'QUERY_BANQUET',
+      tools: [
+        { name: 'get_banquet_status', args: { dateText: dateRange.explicit ? text : '' } },
+        ...(wantsUi ? [{ name: 'navigate_and_filter', args: { route: '/banquet', query: {}, label: 'Banquet & Events' } }] : [])
+      ]
+    };
+  }
+
+  // 21B. REPORTS + FILTER NAVIGATION ("Reports kholo aur pichle mahine ka GST report dikhao")
+  if (/\b(?:gst\s*report|reports?\s*kholo|financial\s*report|shift\s*handover|banquet\s*report)\b|जीएसटी\s*रिपोर्ट|रिपोर्ट\s*खोलो/i.test(text)) {
+    const tab = /\bgst\b/i.test(low) ? 'gst' : (/\bbanquet|event\b/i.test(low) ? 'banquet' : (/\brestaurant|food\b/i.test(low) ? 'restaurant' : (/\bexpense|kharcha\b/i.test(low) ? 'expenses' : 'overview')));
     return {
       intent: 'NAVIGATE_REPORTS',
       tools: [{ name: 'navigate_and_filter', args: { route: '/admin/reports', query: { tab, range: dateRange.key }, label: `Reports (${tab.toUpperCase()} • ${dateRange.label})` } }]
@@ -430,6 +450,34 @@ function planAgentExecution(rawText, session, user) {
       intent: 'QUERY_SETTINGS',
       tools: [{ name: 'get_hotel_settings', args: {} }]
     };
+  }
+
+  // 23. DIRECT UI PAGE SHORTCUTS ("Bulk rooms / Manage rooms kholo", "Daily register kholo", "Check-in page kholo", "Laundry kholo", etc.)
+  if (/\b(?:kholo|open|le\s*chalo|go\s*to)\b|खोलो/i.test(text)) {
+    if (/\b(?:bulk\s*room|manage\s*rooms?|room\s*price|room\s*setup|tariff\s*setup)\b/i.test(low)) {
+      return { intent: 'NAV_UI', tools: [{ name: 'navigate_and_filter', args: { route: '/admin/rooms', label: 'Manage Rooms & Pricing' } }] };
+    }
+    if (/\b(?:daily\s*register|rokad\s*bahi|cash\s*drawer)\b|रोकड़/i.test(low)) {
+      return { intent: 'NAV_UI', tools: [{ name: 'navigate_and_filter', args: { route: '/register', label: 'Daily Register (Rokad)' } }] };
+    }
+    if (/\b(?:hotel\s*settings?|property\s*setup|whatsapp\s*(?:connect|settings?))\b/i.test(low)) {
+      return { intent: 'NAV_UI', tools: [{ name: 'navigate_and_filter', args: { route: '/admin/hostels', label: 'Hotel Settings' } }] };
+    }
+    if (/\b(?:group\s*check[\s-]*in|check[\s-]*in\s*page)\b/i.test(low)) {
+      return {
+        intent: 'NAV_UI',
+        tools: [{ name: 'navigate_and_filter', args: { route: '/checkin', query: /\bgroup\b/i.test(low) ? { mode: 'group' } : {}, label: 'Guest Check-In' } }]
+      };
+    }
+    if (/\b(?:reservations?|bookings?\s*(?:page|tab)|expected\s*arrivals?)\b/i.test(low)) {
+      return { intent: 'NAV_UI', tools: [{ name: 'navigate_and_filter', args: { route: '/reservations', label: 'Reservations' } }] };
+    }
+    if (/\b(?:laundry|dhobi)\b/i.test(low)) {
+      return { intent: 'NAV_UI', tools: [{ name: 'navigate_and_filter', args: { route: '/laundry', label: 'Laundry Management' } }] };
+    }
+    if (/\b(?:ota|makemytrip|ical)\b/i.test(low)) {
+      return { intent: 'NAV_UI', tools: [{ name: 'navigate_and_filter', args: { route: '/ota-sync', label: 'OTA Channel Sync' } }] };
+    }
   }
 
   return { intent: 'FALLBACK_LOCAL', tools: [] };
@@ -912,6 +960,25 @@ function buildGroundedResponse(plan, toolResults, session) {
     };
   }
 
+  // BANQUET & EVENTS
+  if (plan.intent === 'QUERY_BANQUET' && primary) {
+    return {
+      handled: true,
+      replyText: `🏛️ **Banquet & Events (${primary.label})**: **${primary.upcomingCount} upcoming confirmed** (${primary.enquiryCount} enquiries) • Active Halls: ${primary.hallsCount} • Total Billed: **${formatInr(primary.totalRevenue)}** • Collected: ${formatInr(primary.totalCollected)} • Pending Due: **${formatInr(primary.totalPending)}**.`,
+      replySpoken: `Banquet me ${primary.upcomingCount} upcoming events aur ${primary.enquiryCount} enquiries hain. Total collection ${primary.totalCollected} rupees aur pending balance ${primary.totalPending} rupees hai.`,
+      card: primary.bookings?.length > 0
+        ? {
+            title: `Banquet Events (${primary.bookings.length})`,
+            rows: primary.bookings.slice(0, 6).map((b) => ({
+              label: `${b.eventTitle} • ${b.hallName} (${b.eventDate})`,
+              value: b.balanceDue > 0 ? `Due ${formatInr(b.balanceDue)}` : `${b.status}`
+            }))
+          }
+        : null,
+      frontendAction: uiAction
+    };
+  }
+
   // NAVIGATE REPORTS / PURE UI ACTION
   if (uiAction) {
     return {
@@ -1018,6 +1085,14 @@ async function runHotelAgent({ transcript, user, hostelScope = 'all' }) {
               rows: d.guests.slice(0, 6).map((g) => ({
                 label: `${g.fullName || g.guestName || 'Guest'}${g.roomNumber ? ` • Rm ${g.roomNumber}` : ''}${g.mobileNumber ? ` • ${g.mobileNumber}` : ''}`,
                 value: g.pendingDue > 0 ? `Due ${formatInr(g.pendingDue)}` : g.cFormStatus || `${g.visitCount || 1}v`
+              }))
+            };
+          } else if (Array.isArray(d.bookings) && d.bookings.length > 0) {
+            autoCard = {
+              title: `Banquet Events (${d.bookings.length})`,
+              rows: d.bookings.slice(0, 6).map((b) => ({
+                label: `${b.eventTitle} • ${b.hallName} (${b.eventDate})`,
+                value: b.balanceDue > 0 ? `Due ${formatInr(b.balanceDue)}` : b.status
               }))
             };
           } else if (Array.isArray(d.rooms) && d.rooms.length > 0) {

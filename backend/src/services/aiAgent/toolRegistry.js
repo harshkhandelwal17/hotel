@@ -21,6 +21,8 @@ const Expense = require('../../models/Expense');
 const RestaurantOrder = require('../../models/RestaurantOrder');
 const MenuItem = require('../../models/MenuItem');
 const LaundryOrder = require('../../models/LaundryOrder');
+const BanquetHall = require('../../models/BanquetHall');
+const BanquetBooking = require('../../models/BanquetBooking');
 const OtaConfig = require('../../models/OtaConfig');
 const StaffEmployee = require('../../models/StaffEmployee');
 const StaffAttendance = require('../../models/StaffAttendance');
@@ -63,7 +65,7 @@ async function resolveAuthorizedScope(user, requestedHostel) {
 
   const hostels = hostelIds.length > 0
     ? await Hostel.find({ _id: { $in: hostelIds } })
-        .select('name address contactNumber gstEnabled gstin gstRate fssaiNumber upiId upiPayeeName restaurantGstRate restaurantPosEnabled laundryEnabled otaSyncEnabled dailyRegisterEnabled aiVoiceEnabled aiOcrEnabled whatsappSyncEnabled plan planStatus planEndDate isActive')
+        .select('name address contactNumber gstEnabled gstin gstRate fssaiNumber upiId upiPayeeName restaurantGstRate restaurantPosEnabled laundryEnabled banquetEnabled otaSyncEnabled dailyRegisterEnabled aiVoiceEnabled aiOcrEnabled whatsappSyncEnabled plan planStatus planEndDate isActive')
         .lean()
     : [];
 
@@ -84,7 +86,7 @@ function checkFeatureEnabled(hostels, user, flagKey) {
 // ============================================================================
 const ALLOWED_ROUTES = new Set([
   '/dashboard', '/checkin', '/checkouts', '/rooms', '/reservations',
-  '/payments', '/guests', '/pos', '/restaurant', '/laundry',
+  '/payments', '/guests', '/pos', '/restaurant', '/banquet', '/laundry',
   '/register', '/daybook', '/ota-sync', '/ota',
   '/admin/hostels', '/admin/rooms', '/admin/reports', '/admin/staff',
   '/superadmin', '/sales'
@@ -1007,12 +1009,61 @@ const TOOLS = {
           features: {
             pos: Boolean(h.restaurantPosEnabled),
             laundry: Boolean(h.laundryEnabled),
+            banquet: Boolean(h.banquetEnabled),
             ota: Boolean(h.otaSyncEnabled),
             register: Boolean(h.dailyRegisterEnabled),
             whatsapp: Boolean(h.whatsappSyncEnabled),
             aiVoice: Boolean(h.aiVoiceEnabled)
           }
         }))
+      };
+    }
+  },
+
+  // 18B. BANQUET & CONFERENCE HALL EVENTS STATUS
+  get_banquet_status: {
+    name: 'get_banquet_status',
+    domain: 'banquet',
+    description: 'Get Banquet Hall / Conference Room events, enquiries, revenue, collected payments, pending balance, and available halls.',
+    riskLevel: 'read',
+    requiresConfirmation: false,
+    allowedRoles: ['superadmin', 'admin', 'receptionist'],
+    requiredFeatureFlag: 'banquetEnabled',
+    schema: { dateText: 'optional date string (today, tomorrow, this month)', status: 'All|Confirmed|Enquiry|In Progress|Completed' },
+    async execute(args, ctx) {
+      const todayStr = toIstDateParts(new Date()).dateStr;
+      const range = args.dateText ? resolveNaturalDateRange(args.dateText) : null;
+      const bookingFilter = { ...ctx.scope.filter, status: { $ne: 'Cancelled' } };
+      if (args.status && args.status !== 'All') {
+        bookingFilter.status = args.status;
+      }
+      if (range && range.explicit) {
+        bookingFilter.eventDate = { $gte: range.startStr, $lte: range.endStr };
+      }
+      const [halls, bookings] = await Promise.all([
+        BanquetHall.find({ ...ctx.scope.filter, status: 'Active' }).select('name hallType baseRentFullDay baseRentHalfDay').lean(),
+        BanquetBooking.find(bookingFilter)
+          .select('bookingNumber hallName eventTitle eventType clientName clientPhone eventDate slotType expectedGuests grandTotal paidAmount balanceDue status')
+          .sort({ eventDate: 1 })
+          .limit(30)
+          .lean()
+      ]);
+      const upcoming = bookings.filter((b) => ['Confirmed', 'In Progress'].includes(b.status) && b.eventDate >= todayStr);
+      const enquiries = bookings.filter((b) => ['Enquiry', 'Tentative'].includes(b.status));
+      const totalRevenue = bookings.reduce((s, b) => s + (Number(b.grandTotal) || 0), 0);
+      const totalCollected = bookings.reduce((s, b) => s + (Number(b.paidAmount) || 0), 0);
+      const totalPending = bookings.reduce((s, b) => s + (Number(b.balanceDue) || 0), 0);
+      return {
+        label: range?.explicit ? range.label : 'Upcoming & Active Events',
+        hallsCount: halls.length,
+        halls: halls.map((h) => ({ name: h.name, hallType: h.hallType, fullDayRent: h.baseRentFullDay })),
+        bookingsCount: bookings.length,
+        upcomingCount: upcoming.length,
+        enquiryCount: enquiries.length,
+        totalRevenue: Math.round(totalRevenue),
+        totalCollected: Math.round(totalCollected),
+        totalPending: Math.round(totalPending),
+        bookings: bookings.slice(0, 8)
       };
     }
   },

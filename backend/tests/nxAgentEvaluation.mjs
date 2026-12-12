@@ -384,6 +384,15 @@ assertCase('Dispatcher', 'Blocks protocol-relative //evil.com', !dispatchVoiceFr
 assertCase('Dispatcher', 'Blocks arbitrary unlisted route /secret', !dispatchVoiceFrontendAction({ type: 'NAVIGATE', path: '/secret-backdoor' }, { navigate: mockNav, userRole: 'admin' }).ok);
 assertCase('Dispatcher', 'Blocks receptionist from /admin/reports', !dispatchVoiceFrontendAction({ type: 'NAVIGATE', path: '/admin/reports?tab=gst' }, { navigate: mockNav, userRole: 'receptionist' }).ok);
 assertCase('Dispatcher', 'Allows admin /admin/reports?tab=gst&range=last_month', dispatchVoiceFrontendAction({ type: 'NAVIGATE', path: '/admin/reports?tab=gst&range=last_month' }, { navigate: mockNav, userRole: 'admin' }).ok && navCalled === '/admin/reports?tab=gst&range=last_month');
+assertCase('Dispatcher', 'Allows /banquet route', dispatchVoiceFrontendAction({ type: 'NAVIGATE', path: '/banquet?tab=bookings' }, { navigate: mockNav, userRole: 'receptionist' }).ok && navCalled === '/banquet?tab=bookings');
+assertCase('RBAC', 'Admin CAN access get_banquet_status', admTools.includes('get_banquet_status'));
+assertCase('RBAC', 'Receptionist CAN access get_banquet_status', recTools.includes('get_banquet_status'));
+
+// Banquet & Extended UI Orchestrator cases
+assertCase('BanquetPlanner', 'Banquet query routes to get_banquet_status', planAgentExecution('Aaj ka banquet event kaunsa hai?', emptySession(), adminUser).intent === 'QUERY_BANQUET');
+assertCase('BanquetPlanner', 'Banquet nav opens /banquet', planAgentExecution('Banquet hall kholo', emptySession(), adminUser).tools?.[0]?.args?.route === '/banquet');
+assertCase('UIPlanner', 'Bulk rooms kholo -> /admin/rooms', planAgentExecution('Bulk room setup kholo', emptySession(), adminUser).tools?.[0]?.args?.route === '/admin/rooms');
+assertCase('UIPlanner', 'Banquet report kholo -> /admin/reports?tab=banquet', planAgentExecution('Banquet report kholo', emptySession(), adminUser).tools?.[0]?.args?.query?.tab === 'banquet');
 
 // ============================================================================
 // 8. LOCAL FRONT-DESK CRUD, 1-LINE CHECK-IN, NESTED VOICE COMMANDS (40)

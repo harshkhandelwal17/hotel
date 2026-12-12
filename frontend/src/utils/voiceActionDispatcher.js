@@ -13,6 +13,7 @@ const ALLOWED_ROUTE_PREFIXES = [
   '/guests',
   '/pos',
   '/restaurant',
+  '/banquet',
   '/laundry',
   '/register',
   '/daybook',
