@@ -104,6 +104,7 @@ export default function SubscriptionPlanModal({
   const [assignStartDate, setAssignStartDate] = useState(now.toISOString().split('T')[0]);
   const [assignPrice, setAssignPrice] = useState(1000);
   const [assignDiscount, setAssignDiscount] = useState(0);
+  const [assignMaxRooms, setAssignMaxRooms] = useState(hotel?.maxRooms || 20);
   const [assignPaymentMethod, setAssignPaymentMethod] = useState('UPI');
   const [assignPaymentRef, setAssignPaymentRef] = useState('');
   const [assignNotes, setAssignNotes] = useState('');
@@ -133,6 +134,7 @@ export default function SubscriptionPlanModal({
       setRenewalAmount(hotel.planPrice !== undefined ? hotel.planPrice : 1000);
       setNewPlanTier(hotel.plan === 'demo' ? 'monthly' : (hotel.plan || 'monthly'));
       setAssignPrice(hotel.plan === 'yearly' || hotel.plan === 'annual' ? 9600 : (hotel.plan === 'demo' ? 1000 : (hotel.planPrice || 1000)));
+      setAssignMaxRooms(hotel.maxRooms || 20);
       setEditForm({
         plan: hotel.plan || 'monthly',
         planStatus: hotel.planStatus || 'active',
@@ -146,7 +148,7 @@ export default function SubscriptionPlanModal({
       setLocalHistory(Array.isArray(hotel.subscriptionHistory) ? [...hotel.subscriptionHistory] : []);
       setActiveTab('renew');
     }
-  }, [hotel?._id, hotel?.plan, hotel?.planPrice, hotel?.planStatus, hotel?.subscriptionHistory?.length]);
+  }, [hotel?._id, hotel?.plan, hotel?.planPrice, hotel?.planStatus, hotel?.maxRooms, hotel?.planEndDate, hotel?.subscriptionHistory?.length]);
 
   // Lock body scroll only while modal is open
   useEffect(() => {
@@ -242,6 +244,7 @@ export default function SubscriptionPlanModal({
       planEndDate: assignEndDate,
       planPrice: Number(assignPrice) || 0,
       discountAmount: Number(assignDiscount) || 0,
+      maxRooms: Math.max(1, Number(assignMaxRooms) || 20),
       finalAmount: finalAmt,
       billingCycle: assignDurationDays >= 365 ? 'yearly' : 'monthly',
       paymentMethod: newPlanTier === 'demo' ? 'Free Trial' : assignPaymentMethod,
@@ -781,8 +784,8 @@ export default function SubscriptionPlanModal({
                 </span>
               </div>
 
-              {/* Pricing & Discount */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              {/* Pricing, Discount & Room Limit */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">
                     Tariff Price (₹)
@@ -805,6 +808,19 @@ export default function SubscriptionPlanModal({
                     min="0"
                     value={assignDiscount}
                     onChange={e => setAssignDiscount(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl font-mono font-bold text-xs text-slate-900 outline-none focus:ring-2 focus:ring-slate-900 shadow-2xs"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                    Max Room Limit
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={assignMaxRooms}
+                    onChange={e => setAssignMaxRooms(e.target.value)}
                     className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl font-mono font-bold text-xs text-slate-900 outline-none focus:ring-2 focus:ring-slate-900 shadow-2xs"
                   />
                 </div>

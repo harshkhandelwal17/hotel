@@ -240,11 +240,17 @@ exports.updateHostel = async (req, res, next) => {
     if (typeof updateData.upiPayeeName === 'string') {
       updateData.upiPayeeName = updateData.upiPayeeName.trim();
     }
+    if (updateData.maxRooms !== undefined) {
+      updateData.maxRooms = Math.max(1, Number(updateData.maxRooms) || 20);
+    }
 
     const hostel = await Hostel.findOneAndUpdate(query, updateData, {
       new: true,
       runValidators: true
-    });
+    })
+      .populate('owner', 'name email phone')
+      .populate('assignedSalesAgent', 'name email phone role')
+      .populate('onboardedBy', 'name email phone role');
     if (!hostel) {
       return res.status(404).json({ success: false, message: 'Hostel not found or not owned by you' });
     }
@@ -262,17 +268,40 @@ exports.updateHostel = async (req, res, next) => {
   }
 };
 
+const TENANT_MODELS_FOR_CLEANUP = [
+  'Room', 'Bed', 'Stay', 'Guest', 'GuestLedger', 'Payment', 'Expense',
+  'Reservation', 'DailyRegister', 'MenuItem', 'RestaurantOrder',
+  'BanquetHall', 'BanquetPackage', 'BanquetBooking', 'LaundryOrder',
+  'StaffEmployee', 'StaffAttendance', 'StaffPayroll', 'OtaConfig',
+  'Notification', 'VoiceAgentMemory', 'VoiceAuditLog', 'WhatsAppMedia', 'DeletedArchive'
+];
+
+/** Cleanly remove all tenant data & front-desk staff belonging to a deleted property */
+const cascadeDeleteHostelData = async (hostelId) => {
+  await Promise.all([
+    ...TENANT_MODELS_FOR_CLEANUP.map((modelName) => {
+      const Model = require(`../models/${modelName}`);
+      return Model.deleteMany({ hostel: hostelId });
+    }),
+    User.deleteMany({ role: 'receptionist', assignedHostel: hostelId })
+  ]);
+};
+
+exports.cascadeDeleteHostelData = cascadeDeleteHostelData;
+
 exports.deleteHostel = async (req, res, next) => {
   try {
     let query = { _id: req.params.id };
     if (req.user.role === 'admin') {
       query.owner = req.user.id;
     }
-    const hostel = await Hostel.findOneAndDelete(query);
+    const hostel = await Hostel.findOne(query);
     if (!hostel) {
       return res.status(404).json({ success: false, message: 'Hostel not found or not owned by you' });
     }
-    res.status(200).json({ success: true, data: {} });
+    await cascadeDeleteHostelData(hostel._id);
+    await Hostel.deleteOne({ _id: hostel._id });
+    res.status(200).json({ success: true, message: `Property "${hostel.name}" and all its data deleted.`, data: {} });
   } catch (error) {
     next(error);
   }

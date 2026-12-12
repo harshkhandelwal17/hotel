@@ -139,6 +139,7 @@ const SuperAdminDashboard = () => {
     contactNumber: '',
     email: '',
     owner: '',
+    maxRooms: 20,
     upiId: '',
     upiPayeeName: ''
   });
@@ -300,25 +301,32 @@ const SuperAdminDashboard = () => {
   };
 
   const handleDeleteHostel = async (hostelId, name) => {
-    if (!window.confirm(`⚠️ DANGER: Are you sure you want to completely delete "${name}"?\nAll associated data will be removed. This cannot be undone.`)) return;
+    if (!window.confirm(`⚠️ DANGER: Are you sure you want to completely delete "${name}"?\nAll rooms, stays, guests, invoices, and front-desk staff for this property will be removed. This cannot be undone.`)) return;
     
     try {
       const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
       await axios.delete(`${API}/api/hostels/${hostelId}`);
-      setHostels(hostels.filter(h => h._id !== hostelId));
-      alert(`✅ Property "${name}" deleted successfully.`);
+      setHostels(prev => prev.filter(h => h._id !== hostelId));
+      setSelectedEditHostel(null);
+      await fetchData();
+      alert(`✅ Property "${name}" and all its data deleted successfully.`);
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to delete property');
     }
   };
 
-  const handleDeleteUser = async (userId, name) => {
-    if (!window.confirm(`⚠️ DANGER: Are you sure you want to delete user "${name}"?`)) return;
+  const handleDeleteUser = async (userId, name, ownedCount = 0) => {
+    const msg = ownedCount > 0
+      ? `⚠️ DANGER: "${name}" owns ${ownedCount} hotel(s)!\nDeleting this owner will ALSO permanently delete ALL ${ownedCount} owned properties, their rooms, stays, guests, and staff.\n\nProceed with complete deletion?`
+      : `⚠️ DANGER: Are you sure you want to delete user "${name}"?`;
+    if (!window.confirm(msg)) return;
     
     try {
       const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
-      await axios.delete(`${API}/api/superadmin/users/${userId}`);
-      setUsers(users.filter(u => u._id !== userId));
+      const qs = ownedCount > 0 ? '?cascade=true' : '';
+      await axios.delete(`${API}/api/superadmin/users/${userId}${qs}`);
+      setUsers(prev => prev.filter(u => u._id !== userId));
+      await fetchData();
       alert(`✅ User "${name}" deleted successfully.`);
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to delete user');
@@ -550,6 +558,7 @@ const SuperAdminDashboard = () => {
       email: h.email || '',
       owner: h.owner?._id || h.owner || '',
       assignedSalesAgent: h.assignedSalesAgent?._id || (typeof h.assignedSalesAgent === 'string' ? h.assignedSalesAgent : ''),
+      maxRooms: h.maxRooms || 20,
       upiId: h.upiId || '',
       upiPayeeName: h.upiPayeeName || ''
     });
@@ -561,7 +570,10 @@ const SuperAdminDashboard = () => {
     try {
       setSavingEditProperty(true);
       const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
-      const payload = { ...editPropertyForm };
+      const payload = {
+        ...editPropertyForm,
+        maxRooms: Math.max(1, Number(editPropertyForm.maxRooms) || 20)
+      };
       if (!payload.owner) delete payload.owner;
       const res = await axios.put(`${API}/api/hostels/${selectedEditHostel._id}`, payload);
       alert(`✅ Property details updated successfully for "${editPropertyForm.name}"`);
@@ -569,7 +581,7 @@ const SuperAdminDashboard = () => {
         setHostels(prev => prev.map(h => h._id === selectedEditHostel._id ? { ...h, ...res.data.data } : h));
       }
       setSelectedEditHostel(null);
-      fetchData();
+      await fetchData();
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to update property details');
     } finally {
@@ -902,9 +914,12 @@ const SuperAdminDashboard = () => {
           onImpersonate={handleImpersonate}
           onResetPassword={handleResetPassword}
           onEditUser={openEditUserModal}
+          onToggleUserStatus={handleToggleUserStatus}
+          onDeleteUser={handleDeleteUser}
           onOpenAddProperty={openAddPropertyForOwner}
           onOpenPlanModal={openPlanModal}
           onEditProperty={openEditPropertyModal}
+          onDeleteHostel={handleDeleteHostel}
           onToggleHostelStatus={handleToggleHostelStatus}
           onToggleAiOcr={handleToggleAiOcr}
           onToggleWhatsAppSync={handleToggleWhatsAppSync}
@@ -1168,7 +1183,7 @@ const SuperAdminDashboard = () => {
 
                           {/* Delete Owner */}
                           <button
-                            onClick={() => handleDeleteUser(o._id, o.name)}
+                            onClick={() => handleDeleteUser(o._id, o.name, ownerProps.length)}
                             className="p-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg transition-all active:scale-95"
                             title="Delete user"
                           >
@@ -2352,6 +2367,23 @@ const SuperAdminDashboard = () => {
                 />
               </div>
 
+              <div>
+                <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5 flex items-center justify-between">
+                  <span>Max Room Capacity Limit</span>
+                  <span className="text-[10px] font-semibold text-gray-500">
+                    Currently used: {selectedEditHostel?.roomCount || 0} rooms
+                  </span>
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  required
+                  className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl font-black text-sm outline-none focus:ring-2 focus:ring-black"
+                  value={editPropertyForm.maxRooms}
+                  onChange={e => setEditPropertyForm({ ...editPropertyForm, maxRooms: e.target.value })}
+                />
+              </div>
+
               {/* ⚡ Dynamic UPI Payment QR Setup */}
               <div className="p-3.5 bg-purple-50/70 border border-purple-100 rounded-2xl space-y-3">
                 <div className="flex items-center justify-between">
@@ -2392,21 +2424,30 @@ const SuperAdminDashboard = () => {
 
                 </div>
 
-                <div className="p-4 px-6 pb-[max(1rem,env(safe-area-inset-bottom))] bg-gray-50 border-t border-gray-100 flex gap-3 justify-end shrink-0">
+                <div className="p-4 px-6 pb-[max(1rem,env(safe-area-inset-bottom))] bg-gray-50 border-t border-gray-100 flex flex-wrap gap-3 justify-between items-center shrink-0">
                   <button
                     type="button"
-                    onClick={() => setSelectedEditHostel(null)}
-                    className="px-4 py-2.5 border border-gray-200 text-gray-700 font-bold rounded-xl text-xs hover:bg-gray-100 transition-colors"
+                    onClick={() => handleDeleteHostel(selectedEditHostel._id, selectedEditHostel.name)}
+                    className="px-3.5 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-black rounded-xl text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
                   >
-                    Cancel
+                    <Trash2 size={13} /> Delete Property
                   </button>
-                  <button
-                    type="submit"
-                    disabled={savingEditProperty}
-                    className="px-6 py-2.5 bg-black hover:bg-gray-800 text-white font-black text-xs uppercase tracking-wider rounded-xl transition-all shadow-md active:scale-95 disabled:opacity-50"
-                  >
-                    {savingEditProperty ? 'Saving...' : 'Save Details'}
-                  </button>
+                  <div className="flex gap-2.5 ml-auto">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedEditHostel(null)}
+                      className="px-4 py-2.5 border border-gray-200 text-gray-700 font-bold rounded-xl text-xs hover:bg-gray-100 transition-colors cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingEditProperty}
+                      className="px-6 py-2.5 bg-black hover:bg-gray-800 text-white font-black text-xs uppercase tracking-wider rounded-xl transition-all shadow-md active:scale-95 disabled:opacity-50 cursor-pointer"
+                    >
+                      {savingEditProperty ? 'Saving...' : 'Save Details'}
+                    </button>
+                  </div>
                 </div>
               </form>
             </div>

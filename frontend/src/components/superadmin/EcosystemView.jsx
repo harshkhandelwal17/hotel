@@ -3,7 +3,7 @@ import {
   Crown, Building, Users, Mail, Phone, LogIn, KeyRound, 
   Pencil, Plus, Lock, Unlock, Sparkles, MessageSquare, 
   Shirt, ShieldCheck, ArrowRight, ExternalLink, Calendar, CheckCircle2, AlertTriangle, Clock,
-  Network, Briefcase, BookOpen, UtensilsCrossed, Globe, Mic
+  Network, Briefcase, BookOpen, UtensilsCrossed, Globe, Mic, Trash2
 } from 'lucide-react';
 
 const EcosystemView = ({ 
@@ -15,9 +15,12 @@ const EcosystemView = ({
   onImpersonate, 
   onResetPassword, 
   onEditUser, 
+  onToggleUserStatus,
+  onDeleteUser,
   onOpenAddProperty, 
   onOpenPlanModal, 
   onEditProperty, 
+  onDeleteHostel,
   onToggleHostelStatus, 
   onToggleAiOcr, 
   onToggleWhatsAppSync, 
@@ -147,7 +150,11 @@ const EcosystemView = ({
           return { owner, ownerProps, totalPropsCount };
         }).filter(item => (quickFilter === 'all' && salesFilter === 'all') || item.ownerProps.length > 0);
 
-        if (displayedOwners.length === 0) {
+        const ownerIdsSet = new Set(owners.map(o => String(o._id)));
+        const orphanHostels = hostels.filter(h => !ownerIdsSet.has(String(h.owner?._id || h.owner || '')));
+        const visibleOrphans = (quickFilter !== 'all' || salesFilter !== 'all') ? orphanHostels.filter(filterHotel) : orphanHostels;
+
+        if (displayedOwners.length === 0 && visibleOrphans.length === 0) {
           const filterLabel = quickFilter === 'active' ? 'Active Paid' :
                               quickFilter === 'expiringSoon' ? 'Expiring Soon' :
                               quickFilter === 'expired' ? 'Expired' :
@@ -171,7 +178,9 @@ const EcosystemView = ({
           );
         }
 
-        return displayedOwners.map(({ owner, ownerProps, totalPropsCount }) => {
+        return (
+          <>
+            {displayedOwners.map(({ owner, ownerProps, totalPropsCount }) => {
           const totalRevenueForOwner = ownerProps.reduce((sum, h) => sum + (Number(h.planPrice) || 0), 0);
           const propContact = ownerProps.find(p => p.contactNumber && p.contactNumber !== 'N/A' && p.contactNumber.trim() !== '')?.contactNumber;
           const displayPhone = owner.phone || propContact || '';
@@ -241,6 +250,30 @@ const EcosystemView = ({
                   >
                     <Pencil size={14} />
                   </button>
+
+                  {onToggleUserStatus && (
+                    <button
+                      onClick={() => onToggleUserStatus(owner._id)}
+                      className={`p-2 border border-slate-700 rounded-xl transition-all cursor-pointer ${
+                        owner.isActive !== false
+                          ? 'bg-slate-800 hover:bg-amber-900/60 text-amber-400'
+                          : 'bg-emerald-900/60 hover:bg-emerald-800 text-emerald-300'
+                      }`}
+                      title={owner.isActive !== false ? 'Lock / Disable Owner Account' : 'Enable Owner Account'}
+                    >
+                      {owner.isActive !== false ? <Lock size={14} /> : <Unlock size={14} />}
+                    </button>
+                  )}
+
+                  {onDeleteUser && (
+                    <button
+                      onClick={() => onDeleteUser(owner._id, owner.name, totalPropsCount)}
+                      className="p-2 bg-slate-800 hover:bg-rose-900/70 text-rose-400 hover:text-rose-200 border border-slate-700 rounded-xl transition-all cursor-pointer"
+                      title="Delete Owner Account"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
 
                   <button
                     onClick={() => onOpenAddProperty(owner._id)}
@@ -326,6 +359,15 @@ const EcosystemView = ({
                                 >
                                   {h.isActive !== false ? <Lock size={13} /> : <Unlock size={13} />}
                                 </button>
+                                {onDeleteHostel && (
+                                  <button
+                                    onClick={() => onDeleteHostel(h._id, h.name)}
+                                    className="p-1.5 text-rose-400 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                    title="Delete Hotel & All Data"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                )}
                               </div>
                             </div>
 
@@ -434,8 +476,20 @@ const EcosystemView = ({
                             {/* Live Stats: Rooms & Active Guests */}
                             <div className="mt-3 grid grid-cols-2 gap-2 text-center text-xs">
                               <div className="p-2 rounded-xl bg-slate-50 border border-slate-100">
-                                <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">Total Rooms</span>
-                                <span className="font-bold text-slate-900 text-sm">{h.roomCount || 0} Rooms</span>
+                                <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">Rooms / Limit</span>
+                                <div className="flex items-center justify-center gap-1.5 mt-0.5">
+                                  <span className="font-bold text-slate-900 text-sm">
+                                    {h.roomCount || 0} / {h.maxRooms || 20}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => onEditProperty(h)}
+                                    className="text-[10px] font-bold text-indigo-600 hover:underline cursor-pointer"
+                                    title="Edit Max Rooms Limit"
+                                  >
+                                    Edit
+                                  </button>
+                                </div>
                               </div>
                               <div className="p-2 rounded-xl bg-slate-50 border border-slate-100">
                                 <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">Active Stays</span>
@@ -604,6 +658,26 @@ const EcosystemView = ({
                                     >
                                       Login
                                     </button>
+                                    {onToggleUserStatus && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onToggleUserStatus(sm._id)}
+                                        className={`p-0.5 rounded cursor-pointer ${sm.isActive !== false ? 'text-amber-600 hover:bg-amber-50' : 'text-emerald-600 hover:bg-emerald-50'}`}
+                                        title={sm.isActive !== false ? 'Disable staff' : 'Enable staff'}
+                                      >
+                                        {sm.isActive !== false ? <Lock size={10} /> : <Unlock size={10} />}
+                                      </button>
+                                    )}
+                                    {onDeleteUser && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onDeleteUser(sm._id, sm.name)}
+                                        className="p-0.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded cursor-pointer"
+                                        title={`Delete receptionist ${sm.name}`}
+                                      >
+                                        <Trash2 size={10} />
+                                      </button>
+                                    )}
                                   </div>
                                 ))}
                               </div>
@@ -617,7 +691,52 @@ const EcosystemView = ({
               </div>
             </div>
           );
-        });
+            })}
+
+            {visibleOrphans.length > 0 && (
+              <div className="bg-amber-50/70 rounded-2xl border border-amber-300 p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-black text-amber-950 flex items-center gap-2">
+                      <AlertTriangle size={15} className="text-amber-600" />
+                      <span>Unassigned / Orphaned Properties ({visibleOrphans.length})</span>
+                    </h3>
+                    <p className="text-xs text-amber-800">Properties whose owner account is missing. Reassign an owner via Edit Info or delete safely.</p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {visibleOrphans.map((h) => (
+                    <div key={h._id} className="bg-white rounded-xl border border-amber-200 p-3.5 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-black text-sm text-slate-900 truncate">{h.name}</div>
+                        <div className="text-[11px] text-slate-500">
+                          {h.roomCount || 0} / {h.maxRooms || 20} Rooms • {h.contactNumber || 'No phone'}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          onClick={() => onEditProperty(h)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-bold cursor-pointer"
+                        >
+                          Assign Owner / Edit
+                        </button>
+                        {onDeleteHostel && (
+                          <button
+                            onClick={() => onDeleteHostel(h._id, h.name)}
+                            className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 cursor-pointer"
+                            title="Delete Property"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        );
       })()}
     </div>
   );

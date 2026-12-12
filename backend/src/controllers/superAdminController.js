@@ -332,6 +332,25 @@ exports.deleteUser = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Cannot delete your own superadmin account' });
     }
 
+    if (user.role === 'admin') {
+      const ownedHostels = await Hostel.find({ owner: user._id }).select('_id name').lean();
+      if (ownedHostels.length > 0 && req.query.cascade !== 'true') {
+        return res.status(400).json({
+          success: false,
+          code: 'OWNER_HAS_PROPERTIES',
+          ownedCount: ownedHostels.length,
+          message: `This owner still has ${ownedHostels.length} property(s). Confirm cascade delete or reassign them first.`
+        });
+      }
+      if (ownedHostels.length > 0 && req.query.cascade === 'true') {
+        const { cascadeDeleteHostelData } = require('./hostelController');
+        for (const h of ownedHostels) {
+          await cascadeDeleteHostelData(h._id);
+          await Hostel.deleteOne({ _id: h._id });
+        }
+      }
+    }
+
     await User.findByIdAndDelete(req.params.id);
     res.status(200).json({ success: true, message: 'User deleted successfully' });
   } catch (error) {
@@ -637,25 +656,27 @@ exports.updateHostelPlan = async (req, res, next) => {
       ? Number(finalAmount) 
       : (isAdjustment ? 0 : Math.max(0, (Number(hostel.planPrice) || 0) - (Number(hostel.discountAmount) || 0) + (Number(hostel.extraCharges) || 0)));
 
-    // 🧾 Record this new plan / renewal payment in the immutable subscription ledger
-    hostel.subscriptionHistory.push({
-      plan: hostel.plan,
-      billingCycle: hostel.billingCycle,
-      planPrice: hostel.planPrice,
-      discountAmount: hostel.discountAmount || 0,
-      extraCharges: hostel.extraCharges || 0,
-      finalAmount: resolvedFinalAmount,
-      paymentMethod: paymentMethod || 'UPI',
-      paymentReference: paymentReference || '',
-      startDate: hostel.planStartDate,
-      endDate: hostel.planEndDate,
-      durationDays,
-      actionType: actionType || 'renewal',
-      notes: planNotes || '',
-      recordedBy: req.user?._id,
-      recordedByName: req.user?.name || 'Super Admin',
-      createdAt: new Date()
-    });
+    // 🧾 Only record real plan purchases/renewals/non-zero charges in subscription ledger; skip zero-rupee config/typo adjustments
+    if (!isAdjustment || resolvedFinalAmount > 0) {
+      hostel.subscriptionHistory.push({
+        plan: hostel.plan,
+        billingCycle: hostel.billingCycle,
+        planPrice: hostel.planPrice,
+        discountAmount: hostel.discountAmount || 0,
+        extraCharges: hostel.extraCharges || 0,
+        finalAmount: resolvedFinalAmount,
+        paymentMethod: paymentMethod || 'UPI',
+        paymentReference: paymentReference || '',
+        startDate: hostel.planStartDate,
+        endDate: hostel.planEndDate,
+        durationDays,
+        actionType: actionType || 'renewal',
+        notes: planNotes || '',
+        recordedBy: req.user?._id,
+        recordedByName: req.user?.name || 'Super Admin',
+        createdAt: new Date()
+      });
+    }
 
     await hostel.save();
 
