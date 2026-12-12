@@ -291,6 +291,7 @@ const AppLayout = ({ children }) => {
   const isRestaurantPosEnabledForUser = isFeatureEnabledForUser('restaurantPosEnabled');
   const isOtaSyncEnabledForUser = isFeatureEnabledForUser('otaSyncEnabled');
   const isAiVoiceEnabledForUser = isFeatureEnabledForUser('aiVoiceEnabled');
+  const isBanquetEnabledForUser = isFeatureEnabledForUser('banquetEnabled');
 
   // Global Keyboard Shortcuts (⌘K / Ctrl+K, single-key navigation & cheatsheet)
   useEffect(() => {
@@ -342,7 +343,22 @@ const AppLayout = ({ children }) => {
           e.preventDefault();
           navigate('/payments');
         } else if (k === 'l') {
-          if (isLaundryEnabledForUser) {
+          if (isBanquetEnabledForUser) {
+      serviceNavItems.push({
+        id: 'banquet',
+        name: isHindi ? 'बैंक्वेट व कॉन्फ्रेंस हॉल' : 'Banquet & Events',
+        desc: isHindi ? 'हॉल बुकिंग, पैकेज, कैटरिंग व GST बिलिंग' : 'Halls, Lawns, Packages & Event Billing',
+        path: '/banquet',
+        icon: Sparkles,
+        bg: 'bg-purple-50',
+        border: 'border-purple-100',
+        color: 'text-purple-600',
+        badge: 'Events',
+        badgeClass: 'bg-purple-100 text-purple-800 border border-purple-200'
+      });
+    }
+
+    if (isLaundryEnabledForUser) {
             e.preventDefault();
             navigate('/laundry');
           }
@@ -563,6 +579,21 @@ const AppLayout = ({ children }) => {
         color: 'text-blue-600',
         badge: 'Official',
         badgeClass: 'bg-blue-100 text-blue-800 border border-blue-200'
+      });
+    }
+
+    if (isBanquetEnabledForUser) {
+      serviceNavItems.push({
+        id: 'banquet',
+        name: isHindi ? 'बैंक्वेट व कॉन्फ्रेंस हॉल' : 'Banquet & Events',
+        desc: isHindi ? 'हॉल बुकिंग, पैकेज, कैटरिंग व GST बिलिंग' : 'Halls, Lawns, Packages & Event Billing',
+        path: '/banquet',
+        icon: Sparkles,
+        bg: 'bg-purple-50',
+        border: 'border-purple-100',
+        color: 'text-purple-600',
+        badge: 'Events',
+        badgeClass: 'bg-purple-100 text-purple-800 border border-purple-200'
       });
     }
 

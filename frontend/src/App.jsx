@@ -29,6 +29,7 @@ const Laundry = lazyWithRetry(() => import('./pages/receptionist/Laundry'));
 const DailyRegister = lazyWithRetry(() => import('./pages/receptionist/DailyRegister'));
 const RestaurantPos = lazyWithRetry(() => import('./pages/receptionist/RestaurantPos'));
 const OtaSyncPage = lazyWithRetry(() => import('./pages/admin/OtaSyncPage'));
+const BanquetHalls = lazyWithRetry(() => import('./pages/receptionist/BanquetHalls'));
 const SuperAdminDashboard = lazyWithRetry(() => import('./pages/admin/SuperAdminDashboard'));
 const SalesDashboard = lazyWithRetry(() => import('./pages/sales/SalesDashboard'));
 
@@ -80,6 +81,7 @@ function App() {
               <Route path="/restaurant" element={<RestaurantPos />} />
               <Route path="/ota-sync" element={<OtaSyncPage />} />
               <Route path="/ota" element={<OtaSyncPage />} />
+              <Route path="/banquet" element={<BanquetHalls />} />
             </Route>
           </Route>
 

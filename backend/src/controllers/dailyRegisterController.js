@@ -3,6 +3,7 @@ const Payment = require('../models/Payment');
 const Stay = require('../models/Stay');
 const Expense = require('../models/Expense');
 const RestaurantOrder = require('../models/RestaurantOrder');
+const BanquetBooking = require('../models/BanquetBooking');
 const Hostel = require('../models/Hostel');
 const { assertHostelAccess } = require('../utils/hostelAccess');
 const mongoose = require('mongoose');
@@ -555,7 +556,7 @@ exports.syncFromSystem = async (req, res, next) => {
       hostel: targetHostel,
       expenseDate: { $gte: dayStart, $lte: dayEnd }
     });
-    const hostelDoc = await Hostel.findById(targetHostel).select('restaurantPosEnabled').lean();
+    const hostelDoc = await Hostel.findById(targetHostel).select('restaurantPosEnabled banquetEnabled').lean();
     const posCashOrders = hostelDoc?.restaurantPosEnabled
       ? await RestaurantOrder.find({
           hostel: targetHostel,
@@ -566,6 +567,13 @@ exports.syncFromSystem = async (req, res, next) => {
             { updatedAt: { $gte: dayStart, $lte: dayEnd } }
           ]
         })
+      : [];
+    const banquetBookingsToday = hostelDoc?.banquetEnabled
+      ? await BanquetBooking.find({
+          hostel: targetHostel,
+          status: { $ne: 'Cancelled' },
+          'payments.paidAt': { $gte: dayStart, $lte: dayEnd }
+        }).select('bookingNumber eventTitle clientName hallName payments').lean()
       : [];
 
     const paymentMap = new Map(payments.map(p => [p._id.toString(), p]));
@@ -709,6 +717,53 @@ exports.syncFromSystem = async (req, res, next) => {
       });
 
       addedCount++;
+    }
+
+    const existingBanquetBids = new Set(
+      register.entries.filter(e => e.source === 'banquet' && e.bid).map(e => e.bid)
+    );
+
+    for (const bk of banquetBookingsToday) {
+      for (const pay of bk.payments || []) {
+        const payDt = new Date(pay.paidAt || pay.createdAt);
+        if (isNaN(payDt.getTime()) || payDt < dayStart || payDt > dayEnd) continue;
+        const payKey = `${bk.bookingNumber}-${String(pay._id || payDt.getTime()).slice(-6)}`;
+        if (existingBanquetBids.has(payKey)) continue;
+
+        const m = (pay.paymentMethod || 'Cash').toLowerCase();
+        let cashAmt = 0;
+        let cardAmt = 0;
+        let onlineAmt = 0;
+        if (m === 'mixed' && pay.splitBreakdown) {
+          cashAmt = Number(pay.splitBreakdown.cash) || 0;
+          cardAmt = Number(pay.splitBreakdown.card) || 0;
+          onlineAmt = Number(pay.splitBreakdown.upi) || 0;
+        } else if (m === 'cash') {
+          cashAmt = Number(pay.amount) || 0;
+        } else if (m === 'card') {
+          cardAmt = Number(pay.amount) || 0;
+        } else {
+          onlineAmt = Number(pay.amount) || 0;
+        }
+
+        register.entries.push({
+          srNo: nextSrNo++,
+          roomNo: (bk.hallName || 'BANQUET').slice(0, 14),
+          bid: payKey,
+          guestName: `${bk.clientName || 'Client'} (${bk.eventTitle || 'Banquet'})`,
+          cashAmount: cashAmt,
+          cardAmount: cardAmt,
+          onlineAmount: onlineAmt,
+          foodCashAmount: 0,
+          expenseTitle: '',
+          expenseAmount: 0,
+          paymentMode: validPaymentMode(pay.paymentMethod === 'Mixed' ? 'Cash' : pay.paymentMethod),
+          notes: pay.notes || `Banquet ${bk.bookingNumber}`,
+          source: 'banquet'
+        });
+
+        addedCount++;
+      }
     }
 
     register.lastUpdatedBy = req.user.id;

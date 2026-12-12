@@ -487,6 +487,16 @@ const SuperAdminDashboard = () => {
     }
   };
 
+  const handleToggleBanquet = async (hostelId) => {
+    try {
+      const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
+      const res = await axios.put(`${API}/api/superadmin/hostels/${hostelId}/toggle-banquet`);
+      setHostels(prev => prev.map(h => h._id === hostelId ? { ...h, banquetEnabled: res.data.data.banquetEnabled } : h));
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to toggle Banquet & Conference Hall module');
+    }
+  };
+
   const openPlanModal = (h) => {
     setSelectedPlanHostel(h);
     const startIso = h.planStartDate ? new Date(h.planStartDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
@@ -904,6 +914,7 @@ const SuperAdminDashboard = () => {
           onToggleDigitalAadhaar={handleToggleDigitalAadhaar}
           onToggleOtaSync={handleToggleOtaSync}
           onToggleAiVoice={handleToggleAiVoice}
+          onToggleBanquet={handleToggleBanquet}
           onOpenOtaSync={setSelectedOtaHostel}
           onOpenCreateStaffForHotel={openCreateStaffForHotel}
           onOpenCreateOwner={() => {
@@ -1453,6 +1464,18 @@ const SuperAdminDashboard = () => {
                           >
                             <UtensilsCrossed size={11} className={h.restaurantPosEnabled ? 'text-orange-600' : 'text-gray-400'} />
                             {h.restaurantPosEnabled ? 'Restaurant On' : 'Restaurant Off'}
+                          </button>
+                          <button
+                            onClick={() => handleToggleBanquet(h._id)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase transition-all shadow-sm active:scale-95 ${
+                              h.banquetEnabled
+                                ? 'bg-purple-50 text-purple-800 border border-purple-300'
+                                : 'bg-gray-100 text-gray-400 border border-gray-200'
+                            }`}
+                            title="Toggle Banquet & Conference Hall module"
+                          >
+                            <Sparkles size={11} className={h.banquetEnabled ? 'text-purple-600' : 'text-gray-400'} />
+                            {h.banquetEnabled ? 'Banquet On' : 'Banquet Off'}
                           </button>
                           <button
                             onClick={() => handleToggleDigitalAadhaar(h._id)}

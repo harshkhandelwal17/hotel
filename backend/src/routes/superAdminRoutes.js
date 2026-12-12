@@ -17,6 +17,7 @@ const {
   toggleHostelDigitalAadhaar,
   toggleHostelOtaSync,
   toggleHostelAiVoice,
+  toggleHostelBanquet,
   toggleHostelStatus, 
   updateHostelPlan,
   deleteHostelSubscriptionHistory,
@@ -50,6 +51,7 @@ router.put('/hostels/:id/toggle-restaurant-pos', toggleHostelRestaurantPos);
 router.put('/hostels/:id/toggle-digital-aadhaar', toggleHostelDigitalAadhaar);
 router.put('/hostels/:id/toggle-ota-sync', toggleHostelOtaSync);
 router.put('/hostels/:id/toggle-ai-voice', toggleHostelAiVoice);
+router.put('/hostels/:id/toggle-banquet', toggleHostelBanquet);
 router.put('/hostels/:id/plan', updateHostelPlan);
 router.delete('/hostels/:id/subscription-history/:historyId', deleteHostelSubscriptionHistory);
 router.get('/subscription-transactions', getSubscriptionTransactions);

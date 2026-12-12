@@ -25,6 +25,7 @@ const ROUTE_CHUNK_LOADERS = {
   '/daybook': () => import('../pages/receptionist/DailyRegister'),
   '/ota-sync': () => import('../pages/admin/OtaSyncPage'),
   '/ota': () => import('../pages/admin/OtaSyncPage'),
+  '/banquet': () => import('../pages/receptionist/BanquetHalls'),
   '/admin/hostels': () => import('../pages/admin/ManageHostels'),
   '/admin/rooms': () => import('../pages/admin/ManageRooms'),
   '/admin/reports': () => import('../pages/admin/Reports'),
@@ -192,6 +193,17 @@ export const prefetchRoute = (path, globalProperty = 'all') => {
           const reservations = resvRes.data?.data || [];
           apiCache.set(`dashboard_${globalProperty}`, { stats, stays, reservations });
         }).catch(() => {})
+      );
+    }
+  }
+
+  if (path === '/banquet') {
+    if (apiCache.isStale(`banquet_${globalProperty}`, 30000)) {
+      apiCache.fetchDedup(`banquet_${globalProperty}`, () =>
+        axios.get(`${API}/api/banquet${propQuery}`).then(res => {
+          if (res.data?.data) apiCache.set(`banquet_${globalProperty}`, res.data.data);
+          return res.data?.data || null;
+        }).catch(() => null)
       );
     }
   }

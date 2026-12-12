@@ -110,6 +110,7 @@ function buildSystemPrompt(role, toolCatalog) {
     '- Guests (/guests & /guests/:id): Guest Directory search, Returning Guest Profile, Past Stay History + GRC/Invoice print, Khata & Advance Passbook, FRRO Form-C submit status.',
     '- Payments (/payments): Payment receipts ledger filtered by Cash/UPI/Card/Khata/Date.',
     '- Restaurant & POS (/pos): Fast POS with dish codes (#101 etc.), Veg filter, Dynamic Food Categories, Excel(.xlsx)/CSV Bulk Menu Upload, Running Table KOTs, Room Folio Post, Counter Cash/UPI/Card/Split billing, Persistent GST %, Thermal receipt.',
+    '- Banquet & Conference Hall (/banquet): Halls/Lawns/Conference Room master (capacity, Full-Day/Half-Day/Hourly rent), Catering Per-Plate & DJ/Decor/AV Add-On Packages, Double-booking conflict check, Morning/Evening/Full-Day calendar grid, Mixed payments, Quotation & GST Tax Invoice.',
     '- Laundry (/laundry): Dhobi dispatch, Pending & Returned batches, Linen stock & discrepancy tracking.',
     '- Daily Register / Rokad Bahi (/register): Cash drawer opening/closing, shift handover, cash vs online vs expenses reconciliation.',
     '- OTA Sync (/ota-sync): MakeMyTrip, Goibibo, Booking.com iCal channel links, Manual Sync Now, sync history.',

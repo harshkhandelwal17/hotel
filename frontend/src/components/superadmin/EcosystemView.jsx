@@ -27,6 +27,7 @@ const EcosystemView = ({
   onToggleDigitalAadhaar,
   onToggleOtaSync,
   onToggleAiVoice,
+  onToggleBanquet,
   onOpenOtaSync,
   onOpenCreateStaffForHotel,
   onOpenCreateOwner,
@@ -512,6 +513,19 @@ const EcosystemView = ({
                                 >
                                   <UtensilsCrossed size={11} />
                                   <span>POS: {h.restaurantPosEnabled ? 'ON' : 'OFF'}</span>
+                                </button>
+                              )}
+
+                              {onToggleBanquet && (
+                                <button
+                                  onClick={() => onToggleBanquet(h._id)}
+                                  className={`px-2 py-1 rounded-lg font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                                    h.banquetEnabled ? 'bg-purple-600 text-white' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                                  }`}
+                                  title="Toggle Banquet & Conference Hall module"
+                                >
+                                  <Sparkles size={11} />
+                                  <span>Banquet: {h.banquetEnabled ? 'ON' : 'OFF'}</span>
                                 </button>
                               )}
 
