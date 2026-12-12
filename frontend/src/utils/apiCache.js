@@ -160,8 +160,10 @@ export const prefetchRoute = (path, globalProperty = 'all') => {
     if (apiCache.isStale(`rooms_${globalProperty}`, 30000)) {
       apiCache.fetchDedup(`rooms_${globalProperty}`, () =>
         axios.get(`${API}/api/rooms${propQuery}`).then(res => {
-          apiCache.set(`rooms_${globalProperty}`, res.data.data || []);
-        }).catch(() => {})
+          const list = res.data.data || [];
+          apiCache.set(`rooms_${globalProperty}`, list);
+          return list;
+        }).catch(() => null)
       );
     }
   }
@@ -170,8 +172,10 @@ export const prefetchRoute = (path, globalProperty = 'all') => {
     if (apiCache.isStale(`stays_active_${globalProperty}`, 30000)) {
       apiCache.fetchDedup(`stays_active_${globalProperty}`, () =>
         axios.get(`${API}/api/stays?status=Active${ampQuery}`).then(res => {
-          apiCache.set(`stays_active_${globalProperty}`, res.data.data || []);
-        }).catch(() => {})
+          const list = res.data.data || [];
+          apiCache.set(`stays_active_${globalProperty}`, list);
+          return list;
+        }).catch(() => null)
       );
     }
   }

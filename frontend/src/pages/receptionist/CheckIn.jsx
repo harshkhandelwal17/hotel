@@ -744,12 +744,14 @@ const CheckIn = () => {
           })
           .catch(() => {});
 
-        const allRooms = await roomsPromise;
-        setRooms(
-          allRooms.filter(
-            (room) => room.status === 'Active' && !room.isOccupied
-          )
-        );
+        const allRooms = (await roomsPromise) ?? apiCache.get(cacheKey);
+        if (Array.isArray(allRooms)) {
+          setRooms(
+            allRooms.filter(
+              (room) => room.status === 'Active' && !room.isOccupied
+            )
+          );
+        }
         setLoadingRooms(false);
         await resvPromise;
       } catch (err) {
