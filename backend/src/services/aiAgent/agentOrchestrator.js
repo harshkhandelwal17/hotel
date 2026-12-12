@@ -1007,6 +1007,37 @@ async function runHotelAgent({ transcript, user, hostelScope = 'all' }) {
       }
       const summary = await summarizeToolResultsWithFreeLlm({ transcript, toolResults: llmToolResults, session });
       if (summary?.replyText) {
+        // Also extract compact structured card from tool data when applicable so UI shows clear figures/lists
+        let autoCard = null;
+        const firstOk = llmToolResults.find((r) => r.ok && r.data);
+        if (firstOk?.data) {
+          const d = firstOk.data;
+          if (Array.isArray(d.guests) && d.guests.length > 0) {
+            autoCard = {
+              title: `Guests (${d.guests.length})`,
+              rows: d.guests.slice(0, 6).map((g) => ({
+                label: `${g.fullName || g.guestName || 'Guest'}${g.roomNumber ? ` • Rm ${g.roomNumber}` : ''}${g.mobileNumber ? ` • ${g.mobileNumber}` : ''}`,
+                value: g.pendingDue > 0 ? `Due ${formatInr(g.pendingDue)}` : g.cFormStatus || `${g.visitCount || 1}v`
+              }))
+            };
+          } else if (Array.isArray(d.rooms) && d.rooms.length > 0) {
+            autoCard = {
+              title: `Rooms (${d.rooms.length})`,
+              rows: d.rooms.slice(0, 8).map((r) => ({
+                label: `Room ${r.roomNumber} (${r.type || 'Room'})`,
+                value: `${formatInr(r.price24h || 0)}/24h`
+              }))
+            };
+          } else if (Array.isArray(d.dues) && d.dues.length > 0) {
+            autoCard = {
+              title: `Pending Dues (${d.dues.length})`,
+              rows: d.dues.slice(0, 6).map((x) => ({
+                label: `${x.guestName} • Rm ${x.roomNumber}`,
+                value: formatInr(x.balance)
+              }))
+            };
+          }
+        }
         updateSession(uid, user?.role, hostelScope, {
           ...(uiAction?.path ? { lastRoute: uiAction.path } : {}),
           turn: { role: 'user', text: String(transcript || '').slice(0, 160), intent: 'LLM_TOOL_EXECUTED' }
@@ -1020,7 +1051,7 @@ async function runHotelAgent({ transcript, user, hostelScope = 'all' }) {
           replyText: summary.replyText,
           replySpoken: summary.replySpoken,
           providerBadge: summary.badge || llmPlan.badge || 'NX AI',
-          card: null,
+          card: autoCard,
           frontendAction: uiAction,
           trace: {
             requestId,

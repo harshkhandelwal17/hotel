@@ -30,9 +30,15 @@ function detectFreeProvider() {
   if (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim()) {
     return {
       provider: 'gemini',
-      badge: '✨ Gemini AI',
-      apiKey: process.env.GEMINI_API_KEY.trim(),
-      models: [process.env.GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'].filter(Boolean)
+      badge: '✨ Gemini 3.5',
+      apiKey: process.env.GEMINI_API_KEY.trim().replace(/^["']|["']$/g, ''),
+      models: [
+        process.env.GEMINI_MODEL,
+        'gemini-3.5-flash-lite',
+        'gemini-flash-lite-latest',
+        'gemini-3.5-flash',
+        'gemini-flash-latest'
+      ].filter(Boolean)
     };
   }
   if (process.env.OPENROUTER_API_KEY && process.env.OPENROUTER_API_KEY.trim()) {
@@ -122,23 +128,28 @@ async function callProviderJson(cfg, systemPrompt, messages) {
           role: m.role === 'assistant' ? 'model' : 'user',
           parts: [{ text: m.content }]
         }));
+        const genConfig = {
+          temperature: 0.2,
+          maxOutputTokens: 480,
+          responseMimeType: 'application/json'
+        };
+        if (/gemini-3/i.test(model)) {
+          genConfig.thinkingConfig = { thinkingLevel: 'minimal' };
+        }
         const res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemPrompt }] },
             contents,
-            generationConfig: {
-              temperature: 0.25,
-              maxOutputTokens: 420,
-              responseMimeType: 'application/json'
-            }
+            generationConfig: genConfig
           }),
-          signal: AbortSignal.timeout(10000)
+          signal: AbortSignal.timeout(9500)
         });
         if (!res.ok) throw new Error(`Gemini ${model} HTTP ${res.status}`);
         const data = await res.json();
-        const text = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const parts = data.candidates?.[0]?.content?.parts || [];
+        const text = (parts.find((p) => !p.thought && p.text) || parts[0])?.text || '';
         return { parsed: parseJsonLoose(text), model };
       }
 
@@ -274,8 +285,66 @@ async function summarizeToolResultsWithFreeLlm({ transcript, toolResults, sessio
   }
 }
 
+async function transcribeAudioWithGemini({ audioBase64, mimeType = 'audio/webm', language = 'hi-IN' }) {
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
+  if (!apiKey || !audioBase64) return null;
+
+  const cleanMime = String(mimeType || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+  const cleanB64 = String(audioBase64).replace(/^data:[^;]+;base64,/, '').trim();
+  if (!cleanB64) return null;
+
+  const prompt = [
+    'Transcribe this Indian hotel front-desk voice command accurately in natural Roman Hinglish or English.',
+    'Use numeric digits for room numbers, mobile numbers, and amounts (e.g. "Room 104 check out cash", "Aaj kitna collection hua", "1 guest room 12 1000 me").',
+    `Language hint: ${language}. Output ONLY the spoken words (empty string if silent/noise).`
+  ].join(' ');
+
+  const models = [
+    process.env.GEMINI_AUDIO_MODEL,
+    'gemini-transcribe-1',
+    'gemini-3.5-transcribe',
+    'gemini-flash-latest'
+  ].filter(Boolean);
+
+  for (const model of models) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  { text: prompt },
+                  { inlineData: { mimeType: cleanMime, data: cleanB64 } }
+                ]
+              }
+            ],
+            generationConfig: { temperature: 0.05, maxOutputTokens: 160 }
+          }),
+          signal: AbortSignal.timeout(8000)
+        }
+      );
+      if (!res.ok) continue;
+      const data = await res.json();
+      const cand = data.candidates?.[0];
+      if (!cand) continue;
+      const parts = cand.content?.parts || [];
+      const raw = (parts.find((p) => !p.thought && p.text) || parts[0])?.text || '';
+      const cleaned = String(raw).replace(/^```[\s\S]*?\n|\n```$/g, '').trim();
+      return { text: cleaned, model };
+    } catch (_) {}
+  }
+  return null;
+}
+
 module.exports = {
   detectFreeProvider,
+  callProviderJson,
   planWithFreeLlm,
-  summarizeToolResultsWithFreeLlm
+  summarizeToolResultsWithFreeLlm,
+  transcribeAudioWithGemini
 };

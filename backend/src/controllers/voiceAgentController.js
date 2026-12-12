@@ -15,6 +15,7 @@ const OtaConfig = require('../models/OtaConfig');
 const User = require('../models/User');
 const { assertHostelAccess } = require('../utils/hostelAccess');
 const { getCapabilitiesForRole } = require('../config/voiceCapabilityRegistry');
+const { detectFreeProvider, callProviderJson, transcribeAudioWithGemini } = require('../services/aiAgent/freeLlmPlanner');
 
 const VALID_INTENTS = new Set([
   'CHECK_IN',
@@ -881,8 +882,9 @@ exports.interpretVoiceWithAI = async (req, res) => {
       'mistral:latest'
     ].filter(Boolean);
 
-    let chosenModel = aiEngineUrl ? aiEngineModel : '';
-    if (!aiEngineUrl) {
+    const freeCfg = !aiEngineUrl ? detectFreeProvider() : null;
+    let chosenModel = aiEngineUrl ? aiEngineModel : (freeCfg ? freeCfg.models[0] : '');
+    if (!aiEngineUrl && !freeCfg) {
       // Use 30s cached Ollama status so there is ZERO lag when offline and 1 fewer roundtrip when online
       const nowMs = Date.now();
       if (nowMs - _ollamaProbeCache.checkedAt < 30000) {
@@ -921,11 +923,11 @@ exports.interpretVoiceWithAI = async (req, res) => {
     }
 
     if (!chosenModel) {
-      return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'Self-hosted AI offline — using local open-source NLP' });
+      return res.status(200).json({ success: false, fallbackToLocal: true, reason: 'AI engine offline — using local open-source NLP' });
     }
 
     if (warmup) {
-      if (!aiEngineUrl) {
+      if (!aiEngineUrl && !freeCfg) {
         fetch(`${ollamaUrl}/api/generate`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1027,9 +1029,27 @@ Entity rules (extract ONLY what is genuinely stated; never guess):
       }
     };
 
-    // 100% Open-Source Self-Hosted Inference (vLLM / llama.cpp / Ollama — Zero Paid APIs!)
     let aiResult = null;
-    if (aiEngineUrl) {
+    if (freeCfg) {
+      try {
+        const histMsgs = Array.isArray(conversationHistory)
+          ? conversationHistory.slice(-4).map((m) => ({
+              role: m.role === 'assistant' ? 'assistant' : 'user',
+              content: String(m.text || '').slice(0, 180)
+            }))
+          : [];
+        const { parsed, model: usedModel } = await callProviderJson(freeCfg, systemPrompt, [
+          ...histMsgs,
+          { role: 'user', content: userContextMsg }
+        ]);
+        if (parsed?.intent) {
+          aiResult = parsed;
+          chosenModel = usedModel || chosenModel;
+        }
+      } catch (e) {
+        console.warn('[interpretVoiceWithAI:LLM]', e.message);
+      }
+    } else if (aiEngineUrl) {
       const eRes = await fetch(`${aiEngineUrl}/v1/chat/completions`, {
         method: 'POST',
         headers: {
@@ -1152,7 +1172,7 @@ Entity rules (extract ONLY what is genuinely stated; never guess):
 
     return res.status(200).json({
       success: true,
-      provider: aiEngineUrl ? `selfhosted:${chosenModel}` : `ollama:${chosenModel}`,
+      provider: freeCfg ? `${freeCfg.provider}:${chosenModel}` : aiEngineUrl ? `selfhosted:${chosenModel}` : `ollama:${chosenModel}`,
       data: {
         intent: aiResult.intent,
         isCorrection: Boolean(aiResult.isCorrection),
@@ -1168,31 +1188,49 @@ Entity rules (extract ONLY what is genuinely stated; never guess):
   }
 };
 
-// @desc    Self-hosted Faster-Whisper STT proxy (100% free & open-source; falls back to browser STT if offline)
+// @desc    Smart Audio STT via self-hosted Faster-Whisper OR configured Gemini Audio (works on all browsers & noisy lobbies)
 // @route   POST /api/voice-agent/transcribe
 // @access  Private
 exports.transcribeWithWhisper = async (req, res) => {
   try {
     const whisperUrl = (process.env.WHISPER_URL || '').replace(/\/+$/, '');
-    const { audioBase64 = '', mimeType = 'audio/webm', language = 'hi' } = req.body || {};
-    if (!whisperUrl || !audioBase64) {
-      return res.status(200).json({ success: false, fallbackToBrowser: true, reason: 'Whisper server not configured' });
+    const { audioBase64 = '', mimeType = 'audio/webm', language = 'hi-IN' } = req.body || {};
+    if (!audioBase64) {
+      return res.status(200).json({ success: false, fallbackToBrowser: true, reason: 'Audio payload required' });
     }
-    const wRes = await fetch(`${whisperUrl}/stt`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ audioBase64, mimeType, language }),
-      signal: AbortSignal.timeout(15000)
-    });
-    if (!wRes.ok) {
-      return res.status(200).json({ success: false, fallbackToBrowser: true, reason: 'Whisper server unavailable' });
+
+    if (whisperUrl) {
+      try {
+        const wRes = await fetch(`${whisperUrl}/stt`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ audioBase64, mimeType, language }),
+          signal: AbortSignal.timeout(15000)
+        });
+        if (wRes.ok) {
+          const wJson = await wRes.json();
+          if (wJson.text) {
+            return res.status(200).json({
+              success: true,
+              text: wJson.text,
+              provider: 'faster-whisper'
+            });
+          }
+        }
+      } catch (_) {}
     }
-    const wJson = await wRes.json();
-    return res.status(200).json({
-      success: Boolean(wJson.text),
-      text: wJson.text || '',
-      provider: 'faster-whisper'
-    });
+
+    const gemRes = await transcribeAudioWithGemini({ audioBase64, mimeType, language });
+    if (gemRes && typeof gemRes.text === 'string') {
+      return res.status(200).json({
+        success: Boolean(gemRes.text),
+        text: gemRes.text,
+        emptySpeech: !gemRes.text,
+        provider: `gemini:${gemRes.model}`
+      });
+    }
+
+    return res.status(200).json({ success: false, fallbackToBrowser: true, reason: 'Speech transcriber unavailable' });
   } catch (err) {
     return res.status(200).json({ success: false, fallbackToBrowser: true, reason: err.message });
   }

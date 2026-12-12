@@ -299,6 +299,25 @@ function HotelVoiceAgent({
       return true;
     }
   });
+  const [hdVoiceMode, setHdVoiceMode] = useState(() => {
+    try {
+      const hasWebSpeech =
+        typeof window !== 'undefined' && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+      if (!hasWebSpeech) return true;
+      const saved = localStorage.getItem('hotel_voice_hd_nx_v1');
+      return saved === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const hdVoiceModeRef = useRef(hdVoiceMode);
+  hdVoiceModeRef.current = hdVoiceMode;
+  const mediaRecorderRef = useRef(null);
+  const mediaStreamRef = useRef(null);
+  const mediaChunksRef = useRef([]);
+  const hdAudioCtxRef = useRef(null);
+  const hdVadTimerRef = useRef(null);
+  const hdCancelRef = useRef(false);
   const [voiceMeter, setVoiceMeter] = useState({ level: 0, isDominant: false });
   const [ignoredNoiseHint, setIgnoredNoiseHint] = useState('');
   const [wakeStandbyActive, setWakeStandbyActive] = useState(false);
@@ -2891,24 +2910,215 @@ function HotelVoiceAgent({
         recognitionRef.current = null;
       }
     } catch (_) {}
+    if (hdVadTimerRef.current) {
+      clearInterval(hdVadTimerRef.current);
+      hdVadTimerRef.current = null;
+    }
+    if (mediaRecorderRef.current) {
+      try {
+        hdCancelRef.current = isManual === false;
+        if (mediaRecorderRef.current.state !== 'inactive') {
+          mediaRecorderRef.current.stop();
+        }
+      } catch (_) {}
+      mediaRecorderRef.current = null;
+    }
+    try {
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
+      }
+    } catch (_) {}
+    try {
+      hdAudioCtxRef.current?.close?.();
+      hdAudioCtxRef.current = null;
+    } catch (_) {}
     setIsListening(false);
     setInterimText('');
   }, []);
 
-  const startListening = useCallback((isFallbackRetry = false) => {
-    setMicError('');
-    if (!speechSupported) {
-      setIsOpen(true);
-      const msg = 'Voice mic Chrome/Edge me chalta hai — aap niche type karke bhi command de sakte hain!';
+  const startHdListening = useCallback(async () => {
+    if (micSessionActiveRef.current || mediaRecorderRef.current) return;
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      const msg = 'Mic recording is browser me supported nahi hai — niche type karke command dein.';
       setMicError(msg);
       toast({ message: msg, type: 'info' });
       return;
     }
+    stopWakeListener();
+    setIsOpen(true);
+    setMicError('');
+    if (window.speechSynthesis?.speaking || _globalSpeakingRef.current) {
+      cancelCurrentSpeech();
+    }
+
+    hdCancelRef.current = false;
+    micSessionActiveRef.current = true;
+    manualMicPausedRef.current = false;
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1
+        }
+      });
+      mediaStreamRef.current = stream;
+
+      const mimeCandidates = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg;codecs=opus'
+      ];
+      const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported?.(m)) || '';
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+      mediaChunksRef.current = [];
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) mediaChunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        if (hdVadTimerRef.current) {
+          clearInterval(hdVadTimerRef.current);
+          hdVadTimerRef.current = null;
+        }
+        try {
+          stream.getTracks().forEach((t) => t.stop());
+        } catch (_) {}
+        if (mediaStreamRef.current === stream) mediaStreamRef.current = null;
+        if (mediaRecorderRef.current === recorder) mediaRecorderRef.current = null;
+        try {
+          hdAudioCtxRef.current?.close?.();
+        } catch (_) {}
+        hdAudioCtxRef.current = null;
+        micSessionActiveRef.current = false;
+        setIsListening(false);
+
+        const wasCancelled = hdCancelRef.current;
+        const chunks = mediaChunksRef.current;
+        mediaChunksRef.current = [];
+        if (wasCancelled || chunks.length === 0) {
+          setInterimText('');
+          return;
+        }
+
+        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+        if (blob.size < 900) {
+          setInterimText('');
+          return;
+        }
+
+        setInterimText('⚡ Hinglish Voice samajh raha hoon...');
+        setProcessing(true);
+        try {
+          const base64 = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(String(reader.result || ''));
+            reader.onerror = reject;
+            reader.readAsDataURL(blob);
+          });
+          const sttRes = await axios.post(
+            `${API}/api/voice-agent/transcribe`,
+            {
+              audioBase64: base64,
+              mimeType: recorder.mimeType || 'audio/webm',
+              language: voiceLang
+            },
+            { timeout: 14000 }
+          );
+          setInterimText('');
+          if (sttRes.data?.success && sttRes.data?.text) {
+            setAiProviderBadge('✨ Gemini Audio');
+            await handleCommandRef.current?.(sttRes.data.text, true);
+          } else if (sttRes.data?.emptySpeech) {
+            setMicError('Kuch clearly sunai nahi diya — mic ke paas bolkar dubara try karein.');
+          } else {
+            setMicError('Audio transcribe nahi ho paya — Chrome me Live Mic try karein ya type karein.');
+          }
+        } catch (_) {
+          setInterimText('');
+          setMicError('Network issue ke kaaran audio send nahi ho paya.');
+        } finally {
+          setProcessing(false);
+        }
+      };
+
+      // Live RMS meter + smart end-of-speech silence auto-stop
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        hdAudioCtxRef.current = ctx;
+        if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
+        const src = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 1024;
+        src.connect(analyser);
+        const buf = new Float32Array(analyser.fftSize);
+        const startedAt = Date.now();
+        let hasSpoken = false;
+        let lastSpeechAt = startedAt;
+        let ambientRms = 0.015;
+
+        hdVadTimerRef.current = setInterval(() => {
+          if (mediaRecorderRef.current !== recorder || recorder.state !== 'recording') return;
+          analyser.getFloatTimeDomainData(buf);
+          let sumSq = 0;
+          for (let i = 0; i < buf.length; i++) sumSq += buf[i] * buf[i];
+          const rms = Math.sqrt(sumSq / buf.length);
+          const now = Date.now();
+          if (rms < ambientRms * 1.5 && !hasSpoken) {
+            ambientRms = Math.min(0.08, Math.max(0.01, ambientRms * 0.9 + rms * 0.1));
+          }
+          const speechThresh = Math.max(0.022, ambientRms * 2.1);
+          const isDom = rms >= speechThresh;
+          if (isDom) {
+            hasSpoken = true;
+            lastSpeechAt = now;
+          }
+          setVoiceMeter({
+            level: Math.min(100, Math.round((rms / Math.max(0.08, speechThresh * 2.5)) * 100)),
+            isDominant: isDom
+          });
+          // Auto-stop 1.35s after user stops speaking, OR after 15s max clip
+          if ((hasSpoken && now - lastSpeechAt >= 1350) || now - startedAt >= 15000) {
+            if (recorder.state === 'recording') recorder.stop();
+          }
+        }, 80);
+      }
+
+      recorder.start(250);
+      setIsListening(true);
+      setInterimText('🎙️ HD Voice active — Boliye (chup hone par auto-send)');
+    } catch (err) {
+      micSessionActiveRef.current = false;
+      mediaRecorderRef.current = null;
+      setIsListening(false);
+      setInterimText('');
+      const msg =
+        err?.name === 'NotAllowedError'
+          ? 'Mic permission blocked — browser lock icon se Microphone Allow karein.'
+          : `Mic capture error: ${err?.message || 'Mic check karein'}`;
+      setMicError(msg);
+      toast({ message: msg, type: 'error' });
+    }
+  }, [stopWakeListener, toast, voiceLang]);
+
+  const startListening = useCallback((isFallbackRetry = false) => {
+    setMicError('');
     if (typeof window !== 'undefined' && window.isSecureContext === false) {
       setIsOpen(true);
       const msg = 'Voice mic sirf HTTPS ya localhost par chalta hai — niche type karke command dein.';
       setMicError(msg);
       toast({ message: msg, type: 'warning' });
+      return;
+    }
+    if (hdVoiceModeRef.current || !speechSupported) {
+      startHdListening();
       return;
     }
     if (micSessionActiveRef.current || recognitionRef.current) {
@@ -2926,7 +3136,8 @@ function HotelVoiceAgent({
       clearTimeout(speechSilenceTimerRef.current);
       speechSilenceTimerRef.current = null;
     }
-    // Pause background "Hello NX" wake listener in THIS tab AND any other open tabs so Chrome never aborts the mic
+    // Pause background "Hello NX" wake listener cleanly so Chrome never fires aborted
+    const hadWakeRunning = Boolean(wakeRecognitionRef.current);
     stopWakeListener();
     try {
       if (typeof BroadcastChannel !== 'undefined') {
@@ -2986,10 +3197,18 @@ function HotelVoiceAgent({
       if (!spoken) return;
 
       const wordCount = spoken.split(/\s+/).filter(Boolean).length;
+      const isShortEssential =
+        wordCount === 1 &&
+        (/^(?:haan|ha|han|yes|ok|okay|confirm|cash|upi|card|khata|cancel|nahi|no|band|close|back|wapas|ruko)$/i.test(spoken) ||
+          /\d/.test(spoken) ||
+          Boolean(pendingActionRef.current) ||
+          Boolean(agentMemoryRef.current?.lastAskedSlot));
       const passesFocus =
         !noiseFilterEnabledRef.current ||
         !audioGuardRef.current?.isActive() ||
         wordCount >= 2 ||
+        isShortEssential ||
+        spoken.length >= 3 ||
         audioGuardRef.current.isDominantVoiceVerified(maxConfidence, spoken.length);
 
       if (!passesFocus) {
@@ -3027,9 +3246,18 @@ function HotelVoiceAgent({
       handleCommandRef.current?.(spoken, true);
     };
 
-    const scheduleAutoSubmit = (delayMs) => {
+    const scheduleAutoSubmit = (delayMs, vadExtCount = 0) => {
       if (speechSilenceTimerRef.current) clearTimeout(speechSilenceTimerRef.current);
       speechSilenceTimerRef.current = setTimeout(() => {
+        // Never chop off a speaker while their microphone vocal band is still active!
+        if (
+          audioGuardRef.current?.isActive() &&
+          audioGuardRef.current.isUserCurrentlySpeaking() &&
+          vadExtCount < 4
+        ) {
+          scheduleAutoSubmit(650, vadExtCount + 1);
+          return;
+        }
         finalizeAndExecute();
       }, delayMs);
     };
@@ -3087,8 +3315,10 @@ function HotelVoiceAgent({
         setMicError(msg);
         toast({ message: msg, type: 'error' });
       } else if (event.error === 'network') {
-        manualMicPausedRef.current = true;
-        const msg = 'Browser speech service network error (Brave/offline me hota hai) — Chrome me try karein ya niche type karein.';
+        // Auto-upgrade to Gemini HD Voice mode seamlessly if browser Web Speech service fails (Brave / restricted Chrome)
+        setHdVoiceMode(true);
+        try { localStorage.setItem('hotel_voice_hd_nx_v1', 'true'); } catch (_) {}
+        const msg = 'HD Mic mode ON kiya gaya (Browser Speech unavailable tha) — dubara Mic dabakar bolein!';
         setMicError(msg);
         toast({ message: msg, type: 'info' });
       } else if (event.error === 'aborted') {
@@ -3155,15 +3385,24 @@ function HotelVoiceAgent({
     };
 
     recognitionRef.current = rec;
-    try {
-      rec.start();
-    } catch (err) {
-      micSessionActiveRef.current = false;
-      recognitionRef.current = null;
-      setIsListening(false);
-      setMicError(`Mic start error: ${err?.message || 'dubara Mic button dabayein'}`);
+    const startDelay = hadWakeRunning ? 140 : 0;
+    const runStart = () => {
+      if (recognitionRef.current !== rec || submitted) return;
+      try {
+        rec.start();
+      } catch (err) {
+        micSessionActiveRef.current = false;
+        recognitionRef.current = null;
+        setIsListening(false);
+        setMicError(`Mic start error: ${err?.message || 'dubara Mic button dabayein'}`);
+      }
+    };
+    if (startDelay > 0) {
+      setTimeout(runStart, startDelay);
+    } else {
+      runStart();
     }
-  }, [speechSupported, stopWakeListener, toast, voiceLang]);
+  }, [speechSupported, startHdListening, stopWakeListener, toast, voiceLang]);
 
   // Cross-tab mic coordination: if another tab claims the mic, release our mic/wake listener cleanly
   useEffect(() => {
@@ -3213,11 +3452,16 @@ function HotelVoiceAgent({
     } catch (_) {}
   }, [noiseFilterEnabled]);
 
-  // Real-time Web Audio Acoustic Guard while Voice Panel is open:
-  // Measures 280–3400Hz close-mic vocal energy above ambient room floor for Dominant-Voice Noise Filtering
-  // and live vocal-activity extension so the user is NEVER cut off mid-sentence!
+  // Persist HD Voice Mode preference
   useEffect(() => {
-    if (!isOpen || !speechSupported) {
+    try {
+      localStorage.setItem('hotel_voice_hd_nx_v1', String(hdVoiceMode));
+    } catch (_) {}
+  }, [hdVoiceMode]);
+
+  // Real-time Web Audio Acoustic Guard while Voice Panel is open (skipped in HD MediaRecorder mode so mic has zero contention)
+  useEffect(() => {
+    if (!isOpen || !speechSupported || hdVoiceMode) {
       audioGuardRef.current?.stop();
       audioGuardRef.current = null;
       setVoiceMeter({ level: 0, isDominant: false });
@@ -3438,7 +3682,7 @@ function HotelVoiceAgent({
           } else {
             manualMicPausedRef.current = false;
             setIsOpen(true);
-            if (autoListen && speechSupported) {
+            if (autoListen) {
               startListening();
             }
           }
@@ -3485,6 +3729,32 @@ function HotelVoiceAgent({
                   </div>
                 </div>
                 <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!speechSupported) {
+                        toast({ message: 'Is browser me HD Mic (Gemini Audio) default ON hai!', type: 'info' });
+                        return;
+                      }
+                      stopListening(true);
+                      setHdVoiceMode((prev) => {
+                        const next = !prev;
+                        toast({
+                          message: next
+                            ? '🎧 HD Mic ON — Ab noisy lobby & Hinglish me bhi 100% accurate voice capture hoga!'
+                            : '⚡ Live Mic ON — Instant real-time word streaming active.',
+                          type: 'info'
+                        });
+                        return next;
+                      });
+                    }}
+                    className={`px-2 py-1 rounded-lg text-[10px] font-black cursor-pointer ${
+                      hdVoiceMode ? 'bg-amber-400 text-gray-950' : 'bg-gray-800 text-gray-300 hover:bg-gray-700'
+                    }`}
+                    title="Switch between Live Browser Mic & HD Gemini Audio Capture (best for Hindi/Hinglish & noise)"
+                  >
+                    {hdVoiceMode ? 'HD Mic' : 'Live Mic'}
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
