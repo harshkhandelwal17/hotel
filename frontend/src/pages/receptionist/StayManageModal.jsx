@@ -326,7 +326,18 @@ const StayManageModal = ({ stay: initialStay, onClose, onChanged, onCheckout }) 
       const res = await fn();
       const updatedDoc = res?.data?.data?.stay || (res?.data?.data?.totalAmount !== undefined ? res.data.data : null);
       if (updatedDoc && updatedDoc._id) {
-        setStay((prev) => ({ ...(prev || {}), ...updatedDoc }));
+        setStay((prev) => {
+          if (!prev) return updatedDoc;
+          return {
+            ...prev,
+            ...updatedDoc,
+            guest: typeof updatedDoc.guest === 'object' && updatedDoc.guest !== null ? updatedDoc.guest : prev.guest,
+            coGuests: Array.isArray(updatedDoc.coGuests) && typeof updatedDoc.coGuests[0] === 'object' ? updatedDoc.coGuests : prev.coGuests,
+            room: typeof updatedDoc.room === 'object' && updatedDoc.room !== null ? updatedDoc.room : prev.room,
+            hostel: typeof updatedDoc.hostel === 'object' && updatedDoc.hostel !== null ? updatedDoc.hostel : prev.hostel,
+            createdBy: typeof updatedDoc.createdBy === 'object' && updatedDoc.createdBy !== null ? updatedDoc.createdBy : prev.createdBy
+          };
+        });
       } else if (typeof optimisticPatch === 'function') {
         setStay((prev) => (prev ? optimisticPatch(prev) : prev));
       }

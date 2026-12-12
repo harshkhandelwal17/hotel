@@ -8,6 +8,7 @@ export const useAuth = () => useContext(AuthContext);
 // Prevent hung network sockets on flaky hotel Wi-Fi from locking UI spinners forever
 axios.defaults.timeout = 20000;
 
+let _resetAxiosGetCache = () => {};
 // Global concurrent GET deduplication + 6s /api/hostels micro-cache:
 // Prevents multiple mounted components (AppLayout, Dashboard, CheckIn, POS) from firing duplicate identical HTTP calls!
 if (typeof window !== 'undefined' && !axios.__nxDedupInstalled) {
@@ -15,9 +16,15 @@ if (typeof window !== 'undefined' && !axios.__nxDedupInstalled) {
   const _origGet = axios.get.bind(axios);
   const _origPost = axios.post.bind(axios);
   const _origPut = axios.put.bind(axios);
+  const _origPatch = axios.patch.bind(axios);
   const _origDelete = axios.delete.bind(axios);
   const _inflightGets = new Map();
   let _hostelsMicroCache = { data: null, expiresAt: 0 };
+
+  _resetAxiosGetCache = () => {
+    _inflightGets.clear();
+    _hostelsMicroCache = { data: null, expiresAt: 0 };
+  };
 
   axios.get = (url, config) => {
     const u = String(url || '');
@@ -53,6 +60,7 @@ if (typeof window !== 'undefined' && !axios.__nxDedupInstalled) {
   };
   axios.post = (url, data, cfg) => { clearHostelMicro(url); return _origPost(url, data, cfg); };
   axios.put = (url, data, cfg) => { clearHostelMicro(url); return _origPut(url, data, cfg); };
+  axios.patch = (url, data, cfg) => { clearHostelMicro(url); return _origPatch(url, data, cfg); };
   axios.delete = (url, cfg) => { clearHostelMicro(url); return _origDelete(url, cfg); };
 }
 
@@ -77,6 +85,7 @@ function clearAllAuthSessionState() {
     });
   } catch (_) {}
   delete axios.defaults.headers.common['Authorization'];
+  _resetAxiosGetCache();
   apiCache.clear();
 }
 
@@ -163,6 +172,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const login = async (email, password) => {
+    _resetAxiosGetCache();
     apiCache.clear();
     const res = await axios.post((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/auth/login', { email, password });
     localStorage.setItem('token', res.data.data.token);
