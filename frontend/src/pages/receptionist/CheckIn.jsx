@@ -3730,9 +3730,6 @@ const CheckIn = () => {
                               Flexible ₹
                             </div>
                           )}
-                          <div className={`text-[9px] font-bold mt-0.5 ${active ? 'text-gray-400' : 'text-gray-400'} uppercase tracking-wider`}>
-                            Cap. {room.capacity}
-                          </div>
                         </button>
                       );
                     })}

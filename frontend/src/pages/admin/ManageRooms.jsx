@@ -666,9 +666,8 @@ const ManageRooms = () => {
 
               <div className="p-4 space-y-2.5">
                 <div className="flex items-center justify-between text-xs text-gray-600">
-                  <span className="flex items-center gap-1.5 font-medium">
-                    <Users size={13} className="text-gray-400" />
-                    Capacity: {room.capacity} pax
+                  <span className="font-semibold text-gray-500">
+                    {room.roomType || 'Standard Double'}
                   </span>
                   <span
                     className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase ${
@@ -788,30 +787,16 @@ const ManageRooms = () => {
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-bold text-gray-600 uppercase tracking-wide mb-1.5">Room Type</label>
-                      <select
-                        required
-                        className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-black outline-none text-sm font-medium"
-                        value={formData.roomType}
-                        onChange={(e) => set('roomType', e.target.value)}
-                      >
-                        {ROOM_TYPES.map((t) => <option key={t}>{t}</option>)}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-gray-600 uppercase tracking-wide mb-1.5">Max Capacity (Pax)</label>
-                      <input
-                        type="number"
-                        min="1"
-                        max="20"
-                        required
-                        className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-black outline-none text-sm font-bold"
-                        value={formData.capacity}
-                        onChange={(e) => set('capacity', e.target.value)}
-                      />
-                    </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 uppercase tracking-wide mb-1.5">Room Type</label>
+                    <select
+                      required
+                      className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-black outline-none text-sm font-medium"
+                      value={formData.roomType}
+                      onChange={(e) => set('roomType', e.target.value)}
+                    >
+                      {ROOM_TYPES.map((t) => <option key={t}>{t}</option>)}
+                    </select>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
@@ -1039,7 +1024,7 @@ const ManageRooms = () => {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-2 gap-2.5">
                     <div>
                       <label className="block text-[10px] font-black uppercase text-gray-500 mb-1">Room Type</label>
                       <select
@@ -1049,17 +1034,6 @@ const ManageRooms = () => {
                       >
                         {ROOM_TYPES.map((t) => <option key={t}>{t}</option>)}
                       </select>
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-black uppercase text-gray-500 mb-1">Capacity</label>
-                      <input
-                        type="number"
-                        min="1"
-                        max="20"
-                        value={bulkForm.capacity}
-                        onChange={(e) => setBulk('capacity', e.target.value)}
-                        className="w-full px-2.5 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-black"
-                      />
                     </div>
                     <div>
                       <label className="block text-[10px] font-black uppercase text-gray-500 mb-1">GST Slab</label>

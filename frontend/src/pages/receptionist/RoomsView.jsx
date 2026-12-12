@@ -595,7 +595,7 @@ const RoomsView = () => {
                         </h3>
                       </div>
                       <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">
-                        F{room.floor || '1'} • {room.roomType || 'Standard'} • {room.capacity}P
+                        F{room.floor || '1'} • {room.roomType || 'Standard'}
                       </p>
                     </div>
 
