@@ -980,15 +980,16 @@ CHECK_IN, CHECK_OUT, EXTEND_STAY, SHIFT_ROOM, POS_ORDER, LAUNDRY_DISPATCH, RESER
 
 Entity rules (extract ONLY what is genuinely stated; never guess):
 - roomNumber: match hotel room (e.g. "12", "104", "A 001").
-- guestName: ONLY a real person's name (never put payment, room, city, "full paid", "booking", or greetings in guestName!).
+- guestName: ONLY primary guest's real person name in clean English letters (NEVER Devanagari! never put payment, room, city, "full paid", or greetings).
+- guest2Name: 2nd companion guest's real person name in clean English letters (if 2+ guests spoken, OR if flow.lastAskedSlot=="guest2Name" and user speaks a name, put it in guest2Name!).
 - mobileNumber: 10-digit Indian phone only.
 - occupants: integer guest count.
 - durationDays: integer days (default 1 only if stated or check-in).
 - totalAmount: room rate/tariff number; paidAmount: advance/paid amount number; isFullPaid: boolean; isHalfPaid: boolean; paymentMethod: "Cash"|"UPI"|"Card"|"Khata".
-- address: guest city/address; idProofType: "Aadhaar"|"PAN"|"Driving License"|"Voter ID"|"Passport"; idProofNumber: string; gender: "Male"|"Female"|"Other".
+- address: guest city/address in English letters; idProofType: "Aadhaar"|"PAN"|"Driving License"|"Voter ID"|"Passport"; idProofNumber: string; gender: "Male"|"Female"|"Other".
 - For ADD_EXPENSE: title, amount, category, paymentMethod.
 - For EXTEND_STAY: roomNumber, guestName, days.
-- For CHECK_IN follow-ups: look at flow.lastAskedSlot (e.g. if lastAskedSlot=="guestName" and user says a name, set guestName).
+- For CHECK_IN follow-ups: look closely at flow.lastAskedSlot: if lastAskedSlot=="guestName" -> set guestName; if lastAskedSlot=="guest2Name" -> set guest2Name (keep guestName untouched!).
 - ALWAYS write replyText and replyHi in clean Hinglish (Roman script, e.g. "Room 12 me 2 guests set ho gaye, ab rate bataiye") or English. NEVER output Devanagari Hindi script!
 - For HUMAN_TALK: warm 1-2 sentence reply in Hinglish/English.`;
 

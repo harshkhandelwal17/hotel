@@ -16,7 +16,7 @@ import {
   Loader2,
   ArrowRight
 } from 'lucide-react';
-import { parseHotelVoiceCommand, devanagariToHinglish } from '../../utils/voiceCommandParser';
+import { parseHotelVoiceCommand, devanagariToHinglish, toEnglishNameCase } from '../../utils/voiceCommandParser';
 import { dispatchVoiceFrontendAction } from '../../utils/voiceActionDispatcher';
 import { createVoiceAudioGuard } from '../../utils/voiceAudioGuard';
 import { apiCache } from '../../utils/apiCache';
@@ -946,8 +946,11 @@ function HotelVoiceAgent({
           pendingActionRef.current ||
           ['CHECK_IN', 'CHECK_OUT', 'EXTEND_STAY', 'COLLECT_PAYMENT', 'QUERY_GUEST_DISAMBIGUATE'].includes(agentMemoryRef.current?.lastIntent)
         );
+        const isInformationalQuestion =
+          /\?/.test(clean) ||
+          /\b(?:kaise\s*(?:kare|karu|karun|banaye|nikale|dekhe|upload|chalta|use|hota)|kahan\s*(?:hai|milega|se)|how\s*(?:to|do)|what\s*is)\b/i.test(clean);
         let llmActionOverride = null;
-        if (!inActiveLocalWriteFlow) {
+        if (!inActiveLocalWriteFlow || isInformationalQuestion) {
           try {
             const agRes = await axios.post(
               `${API}/api/voice-agent/agent`,
@@ -1065,14 +1068,22 @@ function HotelVoiceAgent({
                 const lastSlot = agentMemoryRef.current?.lastAskedSlot || '';
                 const explicitChange = /\b(?:change|badlo|badal|update|nahi|actually|galat|sorry)\b|बदलो|चेंज|गलत/i.test(clean);
                 const explicitNameSpoken = /(?:name|naam|नाम)\s*[:\-]?\s*[A-Za-z\u0900-\u097F]/i.test(clean);
+                const aiG1 = d.entities?.guestName ? toEnglishNameCase(d.entities.guestName) : '';
+                const aiG2 = d.entities?.guest2Name ? toEnglishNameCase(d.entities.guest2Name) : '';
                 const safeAiGuestName =
-                  isSameFlow && prevDraft.guestName && !explicitChange && !explicitNameSpoken && lastSlot !== 'guestName'
-                    ? ''
-                    : (d.entities?.guestName || '');
+                  lastSlot === 'guest2Name'
+                    ? (prevDraft.guestName || '')
+                    : isSameFlow && prevDraft.guestName && !explicitChange && !explicitNameSpoken && lastSlot !== 'guestName'
+                      ? ''
+                      : aiG1;
+                const safeAiGuest2Name =
+                  aiG2 || (lastSlot === 'guest2Name' ? aiG1 : '') || prevDraft.guest2Name || '';
                 const e = {
                   ...(d.entities || {}),
                   guestName: safeAiGuestName,
-                  // Preserve deterministic local regex hits if Ollama left them blank
+                  guest2Name: safeAiGuest2Name,
+                  address: d.entities?.address ? toEnglishNameCase(d.entities.address) : (pEnt.address || ''),
+                  // Preserve deterministic local regex hits if LLM left them blank
                   roomNumber: d.entities?.roomNumber || pEnt.roomNumber || '',
                   mobileNumber: d.entities?.mobileNumber || pEnt.mobileNumber || '',
                   idProofNumber: d.entities?.idProofNumber || pEnt.idProofNumber || ''
@@ -1639,17 +1650,24 @@ function HotelVoiceAgent({
           }
 
           // Auto-resolve returning guest name from hotel guest directory when 10-digit mobile is spoken!
-          let resolvedGuestName = e.guestName || '';
-          if (!resolvedGuestName && e.mobileNumber && e.mobileNumber.length === 10) {
+          let resolvedGuestName = e.guestName ? toEnglishNameCase(e.guestName) : '';
+          if (!resolvedGuestName && e.mobileNumber && e.mobileNumber.length === 10 && agentMemoryRef.current?.lastAskedSlot !== 'guest2Name') {
             try {
               const ampProp = globalProperty && globalProperty !== 'all' ? `&hostel=${encodeURIComponent(globalProperty)}` : '';
               const gRes = await axios.get(`${API}/api/guests?mobile=${e.mobileNumber}${ampProp}`);
               const hitGuest = gRes.data?.data?.[0];
               if (hitGuest?.fullName) {
-                resolvedGuestName = hitGuest.fullName;
+                resolvedGuestName = toEnglishNameCase(hitGuest.fullName);
               }
             } catch (_) {}
           }
+
+          const resolvedGuest2Name = e.guest2Name
+            ? toEnglishNameCase(e.guest2Name)
+            : (agentMemoryRef.current?.lastIntent === 'CHECK_IN' && agentMemoryRef.current?.lastDraft?.guest2Name
+                ? toEnglishNameCase(agentMemoryRef.current.lastDraft.guest2Name)
+                : '');
+          const resolvedAddress = e.address ? toEnglishNameCase(e.address) : '';
 
           const autoRate = matchedRoom?.price24h ? matchedRoom.price24h * Math.max(1, e.durationDays || 1) : null;
           const resolvedTotal = e.explicitTariff && e.totalAmount
@@ -1660,8 +1678,9 @@ function HotelVoiceAgent({
             roomId: matchedRoom?._id || '',
             roomNumber: matchedRoom?.roomNumber || '',
             guestName: resolvedGuestName,
+            guest2Name: resolvedGuest2Name,
             mobileNumber: e.mobileNumber || '',
-            address: e.address || '',
+            address: resolvedAddress,
             idProofType: e.idProofType || 'Aadhaar',
             idProofNumber: e.idProofNumber || '',
             gender: e.gender || '',
@@ -1768,16 +1787,17 @@ function HotelVoiceAgent({
               type: 'CHECK_IN_SUBMIT',
               draft,
               roomNumber: draft.roomNumber,
-              guestName: draft.guestName,
+              guestName: draft.guest2Name ? `${draft.guestName} & ${draft.guest2Name}` : draft.guestName,
               mobileNumber: draft.mobileNumber,
               totalAmount: Number(draft.totalAmount) || 0,
               paidAmount: Number(draft.paidAmount) || 0,
               paymentMethod: draft.paymentMethod || 'Cash'
             };
             setPendingAction(checkInAct);
+            const namesSummary = draft.guest2Name ? `${draft.guestName} & ${draft.guest2Name}` : draft.guestName;
             const msg = parsed.isCorrection
-              ? `✏️ Update ho gaya: Room ${draft.roomNumber}, ${draft.guestName}, ₹${draft.totalAmount}. Confirm?`
-              : `✅ Ready: Room ${draft.roomNumber}, ${draft.guestName}, ₹${draft.totalAmount}${draft.paidAmount ? ` (Paid ₹${draft.paidAmount})` : ''}. Confirm karein?`;
+              ? `✏️ Update ho gaya: Room ${draft.roomNumber}, ${namesSummary}, ₹${draft.totalAmount}. Confirm?`
+              : `✅ Ready: Room ${draft.roomNumber}, ${namesSummary}, ₹${draft.totalAmount}${draft.paidAmount ? ` (Paid ₹${draft.paidAmount})` : ''}. Confirm karein?`;
             pushMsg('agent', msg, { slots: filledSlots });
             speakReply(
               parsed.isCorrection

@@ -179,6 +179,20 @@ const DEVA_WORD_MAP = {
   'स्टाफ': 'staff', 'रिसेप्शनिस्ट': 'receptionist', 'सैलरी': 'salary', 'पगार': 'salary',
   'हाफ': 'half', 'डे': 'day', 'एब्सेंट': 'absent', 'प्रेजेंट': 'present', 'छुट्टी': 'chutti',
   'हर्ष': 'harsh', 'रजत': 'rajat', 'अभिषेक': 'abhishek', 'राहुल': 'rahul', 'अमन': 'aman', 'रोहित': 'rohit',
+  'अमित': 'amit', 'सुमित': 'sumit', 'अंकित': 'ankit', 'दीपक': 'deepak', 'संदीप': 'sandeep', 'प्रदीप': 'pradeep',
+  'कुलदीप': 'kuldeep', 'विवेक': 'vivek', 'निखिल': 'nikhil', 'नितिन': 'nitin', 'गौरव': 'gaurav', 'सौरभ': 'saurabh',
+  'विकास': 'vikas', 'आकाश': 'aakash', 'अजय': 'ajay', 'विजय': 'vijay', 'संजय': 'sanjay', 'मनीष': 'manish',
+  'राजेश': 'rajesh', 'सुरेश': 'suresh', 'रमेश': 'ramesh', 'महेश': 'mahesh', 'दिनेश': 'dinesh', 'कमलेश': 'kamlesh',
+  'राकेश': 'rakesh', 'मुकेश': 'mukesh', 'गणेश': 'ganesh', 'मोहित': 'mohit', 'रोहन': 'rohan', 'मोहन': 'mohan',
+  'सोहन': 'sohan', 'शिवम': 'shivam', 'शुभम': 'shubham', 'आयुष': 'ayush', 'पीयूष': 'piyush', 'कार्तिक': 'kartik',
+  'अर्जुन': 'arjun', 'करण': 'karan', 'वरुण': 'varun', 'सागर': 'sagar', 'आनंद': 'anand', 'गोपाल': 'gopal',
+  'प्रिया': 'priya', 'पूजा': 'pooja', 'नेहा': 'neha', 'अंजलि': 'anjali', 'काजल': 'kajal', 'कविता': 'kavita',
+  'सुनीता': 'sunita', 'अनीता': 'anita', 'सविता': 'savita', 'मीना': 'meena', 'रीना': 'reena', 'सीमा': 'seema',
+  'राधा': 'radha', 'लक्ष्मी': 'lakshmi', 'कृष्णा': 'krishna', 'रिया': 'riya', 'दीया': 'diya', 'निशा': 'nisha',
+  'शर्मा': 'sharma', 'वर्मा': 'verma', 'गुप्ता': 'gupta', 'सिंह': 'singh', 'पटेल': 'patel', 'यादव': 'yadav',
+  'जैन': 'jain', 'अग्रवाल': 'agrawal', 'खंडेलवाल': 'khandelwal', 'तिवारी': 'tiwari', 'मिश्रा': 'mishra',
+  'शुक्ला': 'shukla', 'पांडे': 'pandey', 'चौहान': 'chauhan', 'मेहता': 'mehta', 'जोशी': 'joshi', 'कुमार': 'kumar',
+  'कुमारी': 'kumari', 'देवी': 'devi', 'सोनू': 'sonu', 'मोनू': 'monu', 'रवि': 'ravi', 'इंदौर': 'indore', 'भोपाल': 'bhopal', 'जयपुर': 'jaipur', 'दिल्ली': 'delhi',
   'नहीं': 'nahi', 'हाँ': 'haan', 'हां': 'haan', 'ठीक': 'theek', 'ओके': 'ok', 'कन्फर्म': 'confirm', 'कैंसिल': 'cancel',
   'आए': 'aaye', 'आया': 'aaya', 'आई': 'aayi', 'गया': 'gaya', 'गए': 'gaye', 'हुआ': 'hua', 'चाहिए': 'chahiye'
 };
@@ -204,6 +218,14 @@ const DEVA_MATRAS = {
   'े': 'e', 'ै': 'ai', 'ो': 'o', 'ौ': 'au', 'ं': 'n', 'ँ': 'n', 'ः': 'h', '्': '', '़': ''
 };
 
+const DEVA_CONJUNCTS = {
+  'क्ष': 'ksh',
+  'त्र': 'tr',
+  'ज्ञ': 'gy',
+  'श्र': 'shr',
+  'द्य': 'dy'
+};
+
 function transliterateDevaWord(word) {
   if (!/[\u0900-\u097F]/.test(word)) return word;
   if (DEVA_WORD_MAP[word]) return DEVA_WORD_MAP[word];
@@ -212,6 +234,33 @@ function transliterateDevaWord(word) {
   for (let i = 0; i < chars.length; i++) {
     const ch = chars[i];
     const next = chars[i + 1] || '';
+    const third = chars[i + 2] || '';
+    const two = ch + next;
+    const three = ch + next + third;
+    if (DEVA_CONJUNCTS[three]) {
+      out += DEVA_CONJUNCTS[three];
+      i += 2;
+      const after = chars[i + 1] || '';
+      if (DEVA_MATRAS[after] !== undefined) {
+        out += DEVA_MATRAS[after];
+        i += 1;
+      } else if (i < chars.length - 1 && (DEVA_CONS[after] || DEVA_VOWELS[after])) {
+        out += 'a';
+      }
+      continue;
+    }
+    if (DEVA_CONJUNCTS[two]) {
+      out += DEVA_CONJUNCTS[two];
+      i += 1;
+      const after = chars[i + 1] || '';
+      if (DEVA_MATRAS[after] !== undefined) {
+        out += DEVA_MATRAS[after];
+        i += 1;
+      } else if (i < chars.length - 1 && (DEVA_CONS[after] || DEVA_VOWELS[after])) {
+        out += 'a';
+      }
+      continue;
+    }
     if (DEVA_VOWELS[ch]) {
       out += DEVA_VOWELS[ch];
     } else if (DEVA_CONS[ch]) {
@@ -244,6 +293,19 @@ export function devanagariToHinglish(text) {
     .join('')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+export function toEnglishNameCase(text) {
+  const converted = devanagariToHinglish(text || '')
+    .replace(/[^A-Za-z0-9\s.'-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!converted) return '';
+  return converted
+    .split(' ')
+    .filter(Boolean)
+    .map((w) => (/^[a-zA-Z]/.test(w) ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w))
+    .join(' ');
 }
 
 function extractPaymentMethod(norm) {
@@ -342,7 +404,10 @@ function extractStep2Details(norm, original) {
       .replace(/\s+/g, ' ')
       .trim();
     if (cleanedAddr.length >= 2) {
-      address = cleanedAddr;
+      address = devanagariToHinglish(cleanedAddr)
+        .split(' ')
+        .map((w) => (/^[a-zA-Z]/.test(w) ? w.charAt(0).toUpperCase() + w.slice(1) : w))
+        .join(' ');
       consumed = consumed.replace(addrMatch[0], ' ');
     }
   }
@@ -369,31 +434,34 @@ function extractMobile(rawNorm) {
 
 function extractGuestName(originalRaw, norm, roomNumber, mobileNumber, activeStays = [], askedSlot = '') {
   // 1. If matching an existing active stay guest name (for checkout/extend/payment/room query)
+  // Skip fuzzy substring matching when user is specifically supplying 2nd co-guest's name
   const lowerOrig = originalRaw.toLowerCase();
-  for (const st of activeStays || []) {
-    const full = (st.guest?.fullName || '').trim();
-    if (full.length >= 3) {
-      const parts = full.toLowerCase().split(/\s+/).filter((p) => p.length >= 3);
-      const escapeRe = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      if (
-        lowerOrig.includes(full.toLowerCase()) ||
-        (parts.length > 0 && parts.every((p) => lowerOrig.includes(p))) ||
-        parts.some((p) => p.length >= 4 && new RegExp(`\\b${escapeRe(p)}\\b`, 'i').test(lowerOrig))
-      ) {
-        return full;
+  if (askedSlot !== 'guest2Name') {
+    for (const st of activeStays || []) {
+      const full = (st.guest?.fullName || '').trim();
+      if (full.length >= 3) {
+        const parts = full.toLowerCase().split(/\s+/).filter((p) => p.length >= 3);
+        const escapeRe = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (
+          lowerOrig.includes(full.toLowerCase()) ||
+          (parts.length > 0 && parts.every((p) => lowerOrig.includes(p))) ||
+          parts.some((p) => p.length >= 4 && new RegExp(`\\b${escapeRe(p)}\\b`, 'i').test(lowerOrig))
+        ) {
+          return toEnglishNameCase(full);
+        }
       }
     }
   }
 
   // 2. Explicit "name <X>" or "naam <X>" or "guest name <X>" (NEVER bare "2 guest aaye hain"!)
-  const named = originalRaw.match(/(?:guest\s*(?:ka\s*)?name|guest\s*(?:ka\s*)?naam|name|naam|नाम)\s*[:\-]?\s*([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})/i);
+  const named = originalRaw.match(/(?:(?:2nd|second|dusre|dusra|doosre|doosra|other)\s+)?(?:guest\s*(?:2\s*)?(?:ka\s*)?name|guest\s*(?:2\s*)?(?:ka\s*)?naam|name|naam|नाम)\s*(?:hai|is|:|-)?\s*([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})/i);
   if (named) {
     const cand = named[1]
-      .replace(/\b(?:room|rooms|kamra|checkin|checkout|din|days|log|rupees|rupaye|cash|upi|card|advance|mobile|phone|number|karo|karna|hai|hain|ka|ko|me|se|ek|do|teen|char|paanch|one|two|three|four|five|single|couple|akela|akele|aaye|aaya|aayi|dena|chahiye)\b/gi, '')
-      .replace(/(?:एक|दो|तीन|चार|पांच|अकेला|अकेले|है|हैं|आए|आया|देना|चाहिए)/g, '')
+      .replace(/\b(?:room|rooms|kamra|checkin|checkout|din|days|log|rupees|rupaye|cash|upi|card|advance|mobile|phone|number|karo|karna|hai|hain|ka|ko|me|se|ek|do|teen|char|paanch|one|two|three|four|five|single|couple|akela|akele|aaye|aaya|aayi|dena|chahiye|2nd|second|dusra|dusre|doosra|doosre|naam|name)\b/gi, '')
+      .replace(/(?:एक|दो|तीन|चार|पांच|अकेला|अकेले|है|हैं|आए|आया|देना|चाहिए|दूसरा|दूसरे)/g, '')
       .replace(/\s+/g, ' ')
       .trim();
-    if (cand.length >= 2) return cand;
+    if (cand.length >= 2) return toEnglishNameCase(cand);
   }
 
   // 3. Only allow leftover-word name fallback when the agent explicitly asked for guestName,
@@ -417,19 +485,30 @@ function extractGuestName(originalRaw, norm, roomNumber, mobileNumber, activeSta
   if (mobileNumber) cleaned = cleaned.replace(new RegExp(mobileNumber, 'g'), ' ');
   cleaned = cleaned
     .replace(/\b\d+\b/g, ' ')
-    .replace(/\b(?:room|rooms|checkin|checkout|extend|payment|advance|days|hours|months|weeks|years|earn|backdated|occupants|rupees|cash|upi|card|khata|full|paid|half|morning|am|pm|karo|karna|kardo|kar|do|de|dena|hai|hain|ko|ka|ki|ke|me|mein|se|par|pe|for|with|and|the|a|an|please|bhai|bro|sir|madam|ji|new|walkin|walk|in|out|guest|guests|directory|page|tab|list|record|history|mobile|phone|number|no|rate|tariff|price|total|bill|jama|diya|mila|lelo|lena|batao|dikhao|kholo|check|couple|single|vacant|dues|collection|reservations|nahi|nahin|no|haan|ha|han|yes|ok|okay|confirm|done|pakka|theek|thik|proceed|submit|cancel|ruko|stop|mat|reset|sorry|actually|change|update|badlo|badal|likh|set|add|bhi|aur|ab|bas|ya|ye|yeh|iska|unka|unki|unke|unhe|usko|uska|uski|uske|him|her|reminder|bhej|send|kitna|kitni|baaki|nayi|nai|zero|koi|baad|denge|naam|name|kal|yesterday|subah|raat|baje|aaya|aaye|aayi|tha|the|ruke|rukega|rukenge|chahiye|entry|booking|mene|maine|ek|one|two|three|four|five|six|seven|eight|nine|ten|akela|akele|good|afternoon|evening|night|hello|hi|hey|bye|thanks|thank|you|welcome|app|software|system|model|voice|agent|features|date|time|address|aadhaar|pancard|drivinglicense|voterid|passport|dalo|daalo|likho|male|female)\b/gi, ' ')
-    .replace(/(?:करो|करना|करदो|देना|दो|दे|कर|है|हैं|को|का|की|के|में|से|पर|भैया|भाई|सर|जी|नया|नई|एंट्री|गेस्ट|रूम|कमरा|कमरे|मोबाइल|फोन|नंबर|रेट|किराया|बिल|टोटल|पूरा|आधा|दिया|मिला|लेलो|लेना|बताओ|दिखाओ|खोलो|बुक|आया|आए|आई|जा|रहे|रुके|रुकेंगे|छोड़|चाहिए|कितने|कितना|कौन|सा|आज|कल|और|नाम|नहीं|हाँ|हां|ठीक|कन्फर्म|कैंसिल|रुको|मत|बंद|रीसेट|बदलो|बदल|चेंज|लिख|भी|अब|बस|सॉरी|गलत|अरे|जीरो|शून्य|कोई|बाद|देंगे|एक|अकेला|अकेले|गुड|मॉर्निंग|मोर्निंग|आफ्टरनून|इवनिंग|ईवनिंग|नाइट|नाईट|हेलो|हैलो|हाय|बाय|थैंक|थैंक्स|शुक्रिया|धन्यवाद|वेलकम|बढ़िया|मस्त|अच्छा|सही|ओके|सॉफ्टवेयर|ऐप|एप्प|मॉडल|वॉइस|फीचर्स|डालो|लिखो|पता|एड्रेस|आधार|महिला|पुरुष)/g, ' ')
+    .replace(/\b(?:2nd|1st|second|first|dusra|dusre|dusri|doosra|doosre|other|room|rooms|checkin|checkout|extend|payment|advance|days|hours|months|weeks|years|earn|backdated|occupants|rupees|cash|upi|card|khata|full|paid|half|morning|am|pm|karo|karna|kardo|kar|do|de|dena|hai|hain|ko|ka|ki|ke|me|mein|se|par|pe|for|with|and|the|a|an|please|bhai|bro|sir|madam|ji|new|walkin|walk|in|out|guest|guests|directory|page|tab|list|record|history|mobile|phone|number|no|rate|tariff|price|total|bill|jama|diya|mila|lelo|lena|batao|dikhao|kholo|check|couple|single|vacant|dues|collection|reservations|nahi|nahin|no|haan|ha|han|yes|ok|okay|confirm|done|pakka|theek|thik|proceed|submit|cancel|ruko|stop|mat|reset|sorry|actually|change|update|badlo|badal|likh|set|add|bhi|aur|ab|bas|ya|ye|yeh|iska|unka|unki|unke|unhe|usko|uska|uski|uske|him|her|reminder|bhej|send|kitna|kitni|baaki|nayi|nai|zero|koi|baad|denge|naam|name|kal|yesterday|subah|raat|baje|aaya|aaye|aayi|tha|the|ruke|rukega|rukenge|chahiye|entry|booking|mene|maine|ek|one|two|three|four|five|six|seven|eight|nine|ten|akela|akele|good|afternoon|evening|night|hello|hi|hey|bye|thanks|thank|you|welcome|app|software|system|model|voice|agent|features|date|time|address|aadhaar|pancard|drivinglicense|voterid|passport|dalo|daalo|likho|male|female)\b/gi, ' ')
+    .replace(/(?:दूसरा|दूसरे|दूसरी|करो|करना|करदो|देना|दो|दे|कर|है|हैं|को|का|की|के|में|से|पर|भैया|भाई|सर|जी|नया|नई|एंट्री|गेस्ट|रूम|कमरा|कमरे|मोबाइल|फोन|नंबर|रेट|किराया|बिल|टोटल|पूरा|आधा|दिया|मिला|लेलो|लेना|बताओ|दिखाओ|खोलो|बुक|आया|आए|आई|जा|रहे|रुके|रुकेंगे|छोड़|चाहिए|कितने|कितना|कौन|सा|आज|कल|और|नाम|नहीं|हाँ|हां|ठीक|कन्फर्म|कैंसिल|रुको|मत|बंद|रीसेट|बदलो|बदल|चेंज|लिख|भी|अब|बस|सॉरी|गलत|अरे|जीरो|शून्य|कोई|बाद|देंगे|एक|अकेला|अकेले|गुड|मॉर्निंग|मोर्निंग|आफ्टरनून|इवनिंग|ईवनिंग|नाइट|नाईट|हेलो|हैलो|हाय|बाय|थैंक|थैंक्स|शुक्रिया|धन्यवाद|वेलकम|बढ़िया|मस्त|अच्छा|सही|ओके|सॉफ्टवेयर|ऐप|एप्प|मॉडल|वॉइस|फीचर्स|डालो|लिखो|पता|एड्रेस|आधार|महिला|पुरुष)/g, ' ')
     .replace(/[^A-Za-z\u0900-\u097F\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
   const words = cleaned.split(' ').filter((w) => w.length >= 2);
   if (words.length >= 1 && words.length <= 3) {
-    return words
-      .map((w) => (/^[a-zA-Z]+$/.test(w) ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w))
-      .join(' ');
+    return toEnglishNameCase(words.join(' '));
   }
   return '';
+}
+
+function extractExplicitSecondGuestName(originalRaw) {
+  const m = String(originalRaw || '').match(
+    /(?:(?:2nd|second|dusre|dusra|doosre|doosra)\s+guest(?:\s*(?:ka|ki)\s*(?:name|naam))?|(?:guest\s*(?:2|two|do|दूसरा))(?:\s*(?:ka|ki)\s*(?:name|naam))?|दूसरे\s*गेस्ट(?:\s*का\s*नाम)?)\s*(?:hai|is|:|-)?\s*([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,2})/i
+  );
+  if (!m) return '';
+  const cand = m[1]
+    .replace(/\b(?:hai|hain|ka|ki|ke|naam|name|room|mobile|phone|number)\b/gi, ' ')
+    .replace(/(?:है|हैं|का|नाम)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cand.length >= 2 ? toEnglishNameCase(cand) : '';
 }
 
 const LEARN_STOP_WORDS = new Set([
@@ -889,11 +968,15 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
   const paymentMethod = extractPaymentMethod(normWithoutMobile);
   const askedSlot = agentMemory?.lastAskedSlot || '';
   const explicitNameGiven = /(?:name|naam|नाम)\s*[:\-]?\s*[A-Za-z\u0900-\u097F]/i.test(original);
+  const explicitGuest2 = extractExplicitSecondGuestName(original);
   const rawGuestName = extractGuestName(original, normWithoutMobile, roomNumber, mobileNumber, activeStays, askedSlot);
   // Protect existing guestName: if address/ID/gender was spoken without explicitly saying "name ...", NEVER overwrite existing guestName!
   const guestName = (step2Info.address || step2Info.idProofNumber || step2Info.gender) && !explicitNameGiven
     ? ''
-    : rawGuestName;
+    : (askedSlot === 'guest2Name' ? '' : rawGuestName);
+  const guest2Name = askedSlot === 'guest2Name'
+    ? (explicitGuest2 || rawGuestName)
+    : explicitGuest2;
 
   // Contextual Pronoun Resolution ("usko", "uska", "uske", "unhe", "unka", "him", "her", "is room")
   const hasPronounRef = /\b(?:usko|uska|uski|uske|unhe|unka|unki|unke|him|her|them|this\s*room|is\s*room)\b/i.test(original)
@@ -1037,6 +1120,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     mobileNumber ||
     paymentMethod ||
     guestName ||
+    guest2Name ||
     durationDays !== null ||
     durationHours !== null ||
     occupants !== null ||
@@ -1057,6 +1141,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
     if (backdatedInfo.isBackdated) list.push(`Backdated (${backdatedInfo.backdatedLabel})`);
     if (roomNumber) list.push(`Room ${roomNumber}`);
     if (guestName) list.push(guestName);
+    if (guest2Name) list.push(`Guest 2: ${guest2Name}`);
     if (mobileNumber) list.push(mobileNumber);
     if (step2Info.address) list.push(`Address: ${step2Info.address}`);
     if (step2Info.idProofNumber) list.push(`${step2Info.idProofType || 'ID'}: ${step2Info.idProofNumber}`);
@@ -1151,7 +1236,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
             : ((prev.guestName && !explicitNameGiven && (step2Info.address || step2Info.idProofNumber || step2Info.gender))
                 ? prev.guestName
                 : (guestName || prev.guestName || '')),
-          guest2Name: askedSlot === 'guest2Name' ? (guestName || prev.guest2Name || '') : (prev.guest2Name || ''),
+          guest2Name: guest2Name || prev.guest2Name || '',
           mobileNumber: mobileNumber || prev.mobileNumber || '',
           incompleteMobile: incompleteMobile || '',
           address: step2Info.address || prev.address || '',
@@ -1871,6 +1956,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
         entities: {
           roomNumber,
           guestName,
+          guest2Name,
           mobileNumber,
           occupants,
           durationDays,
@@ -1958,6 +2044,7 @@ export function parseHotelVoiceCommand(rawTranscript, context = {}) {
         entities: {
           roomNumber,
           guestName,
+          guest2Name,
           mobileNumber,
           occupants,
           durationDays,

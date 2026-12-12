@@ -1,4 +1,4 @@
-import { parseHotelVoiceCommand, devanagariToHinglish } from '../src/utils/voiceCommandParser.js';
+import { parseHotelVoiceCommand, devanagariToHinglish, toEnglishNameCase } from '../src/utils/voiceCommandParser.js';
 
 const rooms = [
   { _id: 'r1', roomNumber: '12', status: 'vacant', isOccupied: false, price24h: 1200, roomType: { name: 'Double', basePrice: 1200 } },
@@ -391,6 +391,54 @@ const cases = [
     name: 'Cancel / Reset flow',
     run: () => parseHotelVoiceCommand('cancel kardo', { rooms, activeStays, hasPendingAction: true }),
     check: (r) => r.intent === 'CANCEL'
+  },
+  {
+    name: '2-Guest Follow-up: guest2Name Hinglish never wipes guestName',
+    run: () => parseHotelVoiceCommand('Priya Verma', {
+      rooms,
+      activeStays,
+      agentMemory: {
+        lastIntent: 'CHECK_IN',
+        lastAskedSlot: 'guest2Name',
+        lastDraft: { roomNumber: '12', occupants: 2, guestName: 'Rahul Sharma', mobileNumber: '9876543210', totalAmount: 1000 }
+      }
+    }),
+    check: (r) => r.intent === 'CHECK_IN' && r.entities?.guestName === 'Rahul Sharma' && r.entities?.guest2Name === 'Priya Verma'
+  },
+  {
+    name: '2-Guest Follow-up Hindi: प्रिया वर्मा converts to English & sets guest2Name',
+    run: () => parseHotelVoiceCommand('दूसरे गेस्ट का नाम प्रिया वर्मा है', {
+      rooms,
+      activeStays,
+      agentMemory: {
+        lastIntent: 'CHECK_IN',
+        lastAskedSlot: 'guest2Name',
+        lastDraft: { roomNumber: '12', occupants: 2, guestName: 'Rahul Sharma', mobileNumber: '9876543210', totalAmount: 1000 }
+      }
+    }),
+    check: (r) =>
+      r.intent === 'CHECK_IN' &&
+      r.entities?.guestName === 'Rahul Sharma' &&
+      r.entities?.guest2Name === 'Priya Verma' &&
+      !/[\u0900-\u097F]/.test(r.entities?.guest2Name || '')
+  },
+  {
+    name: 'Hindi Name Typing Fix: राहुल शर्मा saves in English Rahul Sharma',
+    run: () => parseHotelVoiceCommand('राहुल शर्मा', {
+      rooms,
+      activeStays,
+      agentMemory: {
+        lastIntent: 'CHECK_IN',
+        lastAskedSlot: 'guestName',
+        lastDraft: { roomNumber: '12', occupants: 1, totalAmount: 1000 }
+      }
+    }),
+    check: (r) => r.intent === 'CHECK_IN' && r.entities?.guestName === 'Rahul Sharma'
+  },
+  {
+    name: 'Hindi Conjunct Name Fix: अभिषेक खंडेलवाल -> Abhishek Khandelwal',
+    run: () => toEnglishNameCase('अभिषेक खंडेलवाल'),
+    check: (res) => res === 'Abhishek Khandelwal'
   }
 ];
 
