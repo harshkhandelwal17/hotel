@@ -280,6 +280,10 @@ const AppLayout = ({ children }) => {
                   apiCache.invalidate('stays_');
                   apiCache.invalidate('rooms_');
                   apiCache.invalidate('dashboard_');
+                } else if (payload.type === 'whatsapp_media') {
+                  window.dispatchEvent(new CustomEvent('nxWhatsappMediaArrived', { detail: payload }));
+                } else if (payload.type === 'whatsapp_status') {
+                  window.dispatchEvent(new CustomEvent('nxWhatsappStatusChanged', { detail: payload }));
                 }
                 if (payload.notificationCreated) {
                   fetchCheckInNotifications(true);

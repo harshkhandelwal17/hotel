@@ -158,6 +158,7 @@ const CheckIn = () => {
     } catch { return ''; }
   });
   const [waQr, setWaQr] = useState(null);
+  const [waLastError, setWaLastError] = useState('');
   const [waModalOpen, setWaModalOpen] = useState(false);
   const [waRecentMedia, setWaRecentMedia] = useState([]);
   const [loadingWa, setLoadingWa] = useState(false);
@@ -1012,6 +1013,9 @@ const CheckIn = () => {
           }
           setWaStatus((prev) => (prev === d.status ? prev : d.status));
           setWaPhone((prev) => (prev === (d.phone || '') ? prev : (d.phone || '')));
+          if (d.lastError !== undefined) {
+            setWaLastError((prev) => (prev === (d.lastError || '') ? prev : (d.lastError || '')));
+          }
           apiCache.set(`wa_status_${hostelId}`, { status: d.status, phone: d.phone || '' });
           setWaPairing((prev) => (prev === !!d.pairing ? prev : !!d.pairing));
           if (d.status === 'connected' || d.pairing) {
@@ -1127,6 +1131,9 @@ const CheckIn = () => {
           if (res.data.whatsappStatus) {
             setWaStatus((prev) => (prev === res.data.whatsappStatus ? prev : res.data.whatsappStatus));
           }
+          if (res.data.lastError !== undefined) {
+            setWaLastError((prev) => (prev === (res.data.lastError || '') ? prev : (res.data.lastError || '')));
+          }
           if (res.data.phone) {
             setWaPhone((prev) => (prev === res.data.phone ? prev : res.data.phone));
           }
@@ -1134,11 +1141,27 @@ const CheckIn = () => {
       } catch (_) {}
     };
 
+    const onInstantMedia = (ev) => {
+      if (!hostelId || (ev?.detail?.hostelId && String(ev.detail.hostelId) !== String(hostelId))) return;
+      fetchWaMedia();
+    };
+    const onInstantStatus = (ev) => {
+      if (!hostelId || (ev?.detail?.hostelId && String(ev.detail.hostelId) !== String(hostelId))) return;
+      const d = ev?.detail?.data || {};
+      if (d.status) setWaStatus(d.status);
+      if (d.lastError !== undefined) setWaLastError(d.lastError || '');
+      if (d.phone !== undefined) setWaPhone(d.phone || '');
+    };
+    window.addEventListener('nxWhatsappMediaArrived', onInstantMedia);
+    window.addEventListener('nxWhatsappStatusChanged', onInstantStatus);
+
     fetchWaMedia();
     const pollInterval = (waModalOpen || waStatus === 'connecting') ? 3500 : 8000;
     const interval = setInterval(fetchWaMedia, pollInterval);
     return () => {
       isMounted = false;
+      window.removeEventListener('nxWhatsappMediaArrived', onInstantMedia);
+      window.removeEventListener('nxWhatsappStatusChanged', onInstantStatus);
       clearInterval(interval);
     };
   }, [hostelId, waSyncEnabled, step, waModalOpen, waStatus]);
@@ -2043,6 +2066,9 @@ const CheckIn = () => {
         setWaRecentMedia(sorted);
         if (res.data.whatsappStatus) {
           setWaStatus(res.data.whatsappStatus);
+        }
+        if (res.data.lastError !== undefined) {
+          setWaLastError(res.data.lastError || '');
         }
         if (res.data.phone) {
           setWaPhone(res.data.phone);
@@ -4451,6 +4477,29 @@ const CheckIn = () => {
                       )}
                     </div>
                   </div>
+
+                  {/* LIVE DIAGNOSTIC / LOGOUT ALERT WHEN WHATSAPP HAS AN ISSUE */}
+                  {(waLastError || waStatus === 'disconnected') && (
+                    <div className={`mb-3 px-3 py-2 rounded-2xl border text-[11px] font-bold flex items-start justify-between gap-2 ${
+                      waStatus === 'disconnected'
+                        ? 'bg-rose-50 border-rose-200 text-rose-800'
+                        : 'bg-amber-50 border-amber-200 text-amber-800'
+                    }`}>
+                      <span className="leading-snug">
+                        {waLastError || 'WhatsApp disconnect hai — photos receive karne ke liye Connect dabakar QR scan ya Pairing Code link karein.'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setWaModalOpen(true);
+                          if (waConnectTab === 'qr' && !waQr) handleStartWhatsApp();
+                        }}
+                        className="shrink-0 px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[10px] font-black uppercase cursor-pointer"
+                      >
+                        Fix
+                      </button>
+                    </div>
+                  )}
 
                   {/* SEARCH & FILTER TABS */}
                   <div className="space-y-2 mb-3">

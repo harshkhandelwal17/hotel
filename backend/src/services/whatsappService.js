@@ -16,9 +16,13 @@ const fs = require('fs');
 const mongoose = require('mongoose');
 
 const Hostel = require('../models/Hostel');
+const User = require('../models/User');
+const Notification = require('../models/Notification');
 const WhatsAppMedia = require('../models/WhatsAppMedia');
 const { saveMediaBuffer } = require('../utils/mediaStorage');
 const { maintainHostelMediaBuffer } = require('./mediaCleanupService');
+const { sendWebPushToUsers } = require('../config/webPush');
+const { emitHotelEvent } = require('./realtimeHub');
 
 // In-memory active sockets, pending QR codes, connecting locks, pairing state, and explicit disconnects
 const sessions = new Map();             // hostelId -> socket
@@ -30,7 +34,98 @@ const connectionStates = new Map();     // hostelId -> 'connecting' | 'connected
 const reconnectTimers = new Map();      // hostelId -> Timeout
 const reconnectAttempts = new Map();    // hostelId -> number
 const replacedHistory = new Map();      // hostelId -> { count: number, firstAt: number }
+const pingFailCounts = new Map();       // hostelId -> consecutive failed XMPP ping count
+const lastActivityAt = new Map();       // hostelId -> timestamp of last live socket activity
+const issueAlertCooldown = new Map();   // hostelId -> timestamp of last disconnect notification
+const recentMsgStores = new Map();      // hostelId -> Map<msgId, { message, ts }>
 const explicitlyDisconnected = new Set(); // hostelId -> explicitly disconnected flag
+
+function toUnixSeconds(ts) {
+  if (!ts) return Math.floor(Date.now() / 1000);
+  if (typeof ts === 'number') return ts;
+  if (typeof ts?.toNumber === 'function') return ts.toNumber();
+  if (typeof ts?.low === 'number') return ts.low >>> 0;
+  const n = Number(ts);
+  return Number.isFinite(n) && n > 0 ? n : Math.floor(Date.now() / 1000);
+}
+
+function cacheIncomingProtoMsg(hostelId, msg) {
+  const id = msg?.key?.id;
+  if (!id || !msg?.message) return;
+  let store = recentMsgStores.get(hostelId);
+  if (!store) {
+    store = new Map();
+    recentMsgStores.set(hostelId, store);
+  }
+  if (store.size >= 250) {
+    const oldestKey = store.keys().next().value;
+    if (oldestKey) store.delete(oldestKey);
+  }
+  store.set(id, { message: msg.message, ts: Date.now() });
+}
+
+function lookupCachedProtoMsg(hostelId, key) {
+  const id = key?.id;
+  if (!id) return { conversation: '' };
+  const entry = recentMsgStores.get(hostelId)?.get(id);
+  return entry?.message || { conversation: '' };
+}
+
+async function notifyHostelWhatsAppIssue(hostelId, title, message, { push = true, cooldownMs = 600000 } = {}) {
+  try {
+    const lastSent = issueAlertCooldown.get(hostelId) || 0;
+    if (cooldownMs > 0 && Date.now() - lastSent < cooldownMs) {
+      emitHotelEvent({ hostelId, type: 'whatsapp_status', notificationCreated: false, data: { status: 'disconnected', lastError: message } });
+      return;
+    }
+    issueAlertCooldown.set(hostelId, Date.now());
+
+    const hostelDoc = await Hostel.findById(hostelId).select('name owner createdBy').lean();
+    if (!hostelDoc) return;
+    const recipientSet = new Set();
+    if (hostelDoc.owner) recipientSet.add(String(hostelDoc.owner));
+    if (hostelDoc.createdBy) recipientSet.add(String(hostelDoc.createdBy));
+    const staff = await User.find({ assignedHostel: hostelId, isActive: { $ne: false } }).select('_id').lean();
+    for (const s of staff) recipientSet.add(String(s._id));
+    const recipientIds = Array.from(recipientSet);
+    if (recipientIds.length === 0) return;
+
+    await Notification.insertMany(
+      recipientIds.map((recId) => ({
+        recipient: recId,
+        hostel: hostelId,
+        type: 'system',
+        title,
+        message,
+        metadata: {
+          hotelName: hostelDoc.name || 'Hotel',
+          stayId: `wa-alert-${Date.now()}`
+        }
+      })),
+      { ordered: false }
+    ).catch(() => {});
+
+    if (push) {
+      sendWebPushToUsers(recipientIds, {
+        title,
+        body: message,
+        icon: '/logo-192.png',
+        badge: '/logo-192.png',
+        tag: `wa-status-${hostelId}`,
+        data: { url: '/checkin' }
+      }).catch(() => {});
+    }
+
+    emitHotelEvent({
+      hostelId,
+      type: 'whatsapp_status',
+      notificationCreated: true,
+      data: { status: 'disconnected', lastError: message }
+    });
+  } catch (err) {
+    console.warn(`[WhatsApp] Issue alert helper warning:`, err.message);
+  }
+}
 
 // Cache WA Web version for 6 hours so reconnects don't stall or flap versions mid-session
 let cachedWaVersion = {
@@ -309,7 +404,17 @@ const downloadMediaBuffer = async (sock, msg, target) => {
  * Process single incoming WhatsApp message and ingest ID photo
  */
 const processIncomingMessage = async (sock, hostelId, msg, hostel) => {
-  if (!msg || !msg.message) return;
+  if (!msg) return;
+  lastActivityAt.set(hostelId, Date.now());
+  if (msg.message) {
+    cacheIncomingProtoMsg(hostelId, msg);
+  } else {
+    // Log decryption/stub events (e.g., Bad MAC / Signal key desync) instead of failing silently
+    if (msg.messageStubType) {
+      console.warn(`[WhatsApp] Message stub ${msg.messageStubType} for Hostel ${hostelId} [MsgID: ${msg.key?.id || 'unknown'}]`);
+    }
+    return;
+  }
 
   const target = extractTargetMedia(msg.message);
   if (!target) return;
@@ -323,7 +428,6 @@ const processIncomingMessage = async (sock, hostelId, msg, hostel) => {
   if (isFromSelf) {
     senderPhone = hostel?.whatsappPhone || (sock.user?.id ? sock.user.id.split(':')[0].split('@')[0] : 'Reception');
   } else {
-    // Strip @s.whatsapp.net or @lid
     const cleanJid = rawSender.split('@')[0].split(':')[0];
     senderPhone = cleanJid;
   }
@@ -333,7 +437,7 @@ const processIncomingMessage = async (sock, hostelId, msg, hostel) => {
 
   // Deduplicate against existing MongoDB entries
   if (messageId && typeof messageId === 'string') {
-    const existing = await WhatsAppMedia.findOne({ messageId, hostel: hostelId });
+    const existing = await WhatsAppMedia.findOne({ messageId, hostel: hostelId }).select('_id').lean();
     if (existing) {
       return;
     }
@@ -342,10 +446,18 @@ const processIncomingMessage = async (sock, hostelId, msg, hostel) => {
   console.log(`[WhatsApp] 📸 Processing incoming photo from ${senderPhone} (${senderName}, fromMe: ${isFromSelf}) [MsgID: ${messageId || 'unknown'}] for Hostel ${hostelId}`);
 
   try {
-    const buffer = await downloadMediaBuffer(sock, msg, target);
+    let buffer = await downloadMediaBuffer(sock, msg, target);
+    // Transient CDN / Signal re-upload retry once after 2.5s
+    if (!buffer || buffer.length === 0) {
+      await new Promise((r) => setTimeout(r, 2500));
+      try { await sock.updateMediaMessage?.(msg); } catch (_) {}
+      buffer = await downloadMediaBuffer(sock, msg, target);
+    }
+
     if (buffer && buffer.length > 0) {
       const mimeType = target.media.mimetype || 'image/jpeg';
       const uploadedUrl = await saveMediaBuffer(buffer, mimeType);
+      const tsSeconds = toUnixSeconds(msg.messageTimestamp);
 
       const record = await WhatsAppMedia.create({
         hostel: hostelId,
@@ -353,13 +465,39 @@ const processIncomingMessage = async (sock, hostelId, msg, hostel) => {
         senderName,
         imageUrl: uploadedUrl,
         messageId: messageId || undefined,
-        messageTimestamp: msg.messageTimestamp ? new Date(msg.messageTimestamp * 1000) : new Date(),
+        messageTimestamp: new Date(tsSeconds * 1000),
         status: 'new'
+      });
+
+      await Hostel.findByIdAndUpdate(hostelId, {
+        whatsappLastActive: new Date(),
+        whatsappLastError: ''
+      }).catch(() => {});
+
+      // Keep rolling media buffer healthy asynchronously
+      setImmediate(() => {
+        maintainHostelMediaBuffer(hostelId, 250).catch(() => {});
+      });
+
+      // Push instant real-time UI refresh to CheckIn WhatsApp Inbox
+      emitHotelEvent({
+        hostelId,
+        type: 'whatsapp_media',
+        notificationCreated: false,
+        data: { mediaId: record._id.toString(), senderPhone, senderName }
       });
 
       console.log(`[WhatsApp] ✅ Successfully ingested and saved ID photo: ${uploadedUrl} [ID: ${record._id}]`);
     } else {
+      const dlErrMsg = `WhatsApp photo (${senderName}) download nahi ho paaya (CDN/encryption timeout). Guest ko dubara send karne bolein ya Connect check karein.`;
       console.error(`[WhatsApp] ❌ Failed to extract media buffer for message ${messageId}`);
+      await Hostel.findByIdAndUpdate(hostelId, { whatsappLastError: dlErrMsg }).catch(() => {});
+      emitHotelEvent({
+        hostelId,
+        type: 'whatsapp_status',
+        notificationCreated: false,
+        data: { status: connectionStates.get(hostelId) || 'connected', lastError: dlErrMsg }
+      });
     }
   } catch (dlErr) {
     console.error(`[WhatsApp] ❌ Error saving incoming media:`, dlErr);
@@ -572,10 +710,12 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
         fireInitQueries: true,
         retryRequestDelayMs: 500,
         maxMsgRetryCount: 5,
-        getMessage: async () => ({ conversation: '' })
+        getMessage: async (key) => lookupCachedProtoMsg(hostelId, key)
       });
 
       sock._createdAt = Date.now();
+      lastActivityAt.set(hostelId, Date.now());
+      pingFailCounts.delete(hostelId);
       sessions.set(hostelId, sock);
       connectionStates.set(hostelId, 'connecting');
 
@@ -639,6 +779,9 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
           clearReconnectTimer(hostelId);
           reconnectAttempts.delete(hostelId);
           replacedHistory.delete(hostelId);
+          pingFailCounts.delete(hostelId);
+          issueAlertCooldown.delete(hostelId);
+          lastActivityAt.set(hostelId, Date.now());
           qrCodes.delete(hostelId);
           pairingStates.delete(hostelId);
           connectionStates.set(hostelId, 'connected');
@@ -647,8 +790,16 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
           await Hostel.findByIdAndUpdate(hostelId, {
             whatsappStatus: 'connected',
             whatsappPhone: phone,
-            whatsappLastActive: new Date()
+            whatsappLastActive: new Date(),
+            whatsappLastError: ''
           }).catch(() => {});
+
+          emitHotelEvent({
+            hostelId,
+            type: 'whatsapp_status',
+            notificationCreated: false,
+            data: { status: 'connected', phone, lastError: '' }
+          });
 
           console.log(`[WhatsApp] ✅ Hostel ${hostelId} successfully connected as +${phone}`);
         }
@@ -698,10 +849,12 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
           }
 
           if (isLoggedOut) {
+            const logoutReason = `WhatsApp phone se logout / unlink ho gaya hai (Code ${statusCode}). Kripya Check-In -> Connect se dubara QR scan ya Pairing Code link karein.`;
             console.log(`[WhatsApp] 🚨 Hostel ${hostelId} was logged out/unlinked from companion device (code: ${statusCode}).`);
             clearReconnectTimer(hostelId);
             reconnectAttempts.delete(hostelId);
             replacedHistory.delete(hostelId);
+            pingFailCounts.delete(hostelId);
             qrCodes.delete(hostelId);
             pairingStates.delete(hostelId);
             connectionStates.set(hostelId, 'disconnected');
@@ -711,8 +864,16 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
 
             await Hostel.findByIdAndUpdate(hostelId, {
               whatsappStatus: 'disconnected',
-              whatsappPhone: ''
+              whatsappPhone: '',
+              whatsappLastError: logoutReason
             }).catch(() => {});
+
+            await notifyHostelWhatsAppIssue(
+              hostelId,
+              '🚨 WhatsApp Disconnected / Logged Out',
+              logoutReason,
+              { push: true, cooldownMs: 0 }
+            );
             return;
           }
 
@@ -728,16 +889,29 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
             });
 
             if (recentCount >= 2) {
-              console.warn(`[WhatsApp] ⚠️ Hostel ${hostelId} received repeated 440 Connection Replaced (${recentCount}x). Another server/session holds this WhatsApp login. Stopping auto-reconnect loop.`);
-              clearReconnectTimer(hostelId);
-              connectionStates.set(hostelId, 'disconnected');
-              await Hostel.findByIdAndUpdate(hostelId, { whatsappStatus: 'disconnected' }).catch(() => {});
+              const hasCredsStill = hasSavedRegisteredSession(hostelId);
+              const errMsg = hasCredsStill
+                ? 'WhatsApp par kisi doosri jagah se session conflict (440) hua — 60s me auto-reconnect ho raha hai.'
+                : 'WhatsApp session conflict (440) — kripya Check-In se dubara Connect karein.';
+              console.warn(`[WhatsApp] ⚠️ Hostel ${hostelId} received repeated 440 Connection Replaced (${recentCount}x). Cooling down 60s before recovery...`);
+              connectionStates.set(hostelId, hasCredsStill ? 'connecting' : 'disconnected');
+              await Hostel.findByIdAndUpdate(hostelId, {
+                whatsappStatus: hasCredsStill ? 'connecting' : 'disconnected',
+                whatsappLastError: errMsg
+              }).catch(() => {});
+              await notifyHostelWhatsAppIssue(hostelId, '⚠️ WhatsApp Session Conflict (Auto-Recovering)', errMsg, { push: false });
+              if (hasCredsStill) {
+                scheduleReconnect(hostelId, 60000);
+              }
               return;
             }
 
             console.log(`[WhatsApp] Hostel ${hostelId} connection replaced (440). Retrying once cleanly in 5s...`);
             connectionStates.set(hostelId, 'connecting');
-            await Hostel.findByIdAndUpdate(hostelId, { whatsappStatus: 'connecting' }).catch(() => {});
+            await Hostel.findByIdAndUpdate(hostelId, {
+              whatsappStatus: 'connecting',
+              whatsappLastError: 'WhatsApp reconnect ho raha hai (5s)...'
+            }).catch(() => {});
             scheduleReconnect(hostelId, 5000);
             return;
           }
@@ -774,14 +948,15 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
         );
       });
 
-      // Listen for recent message history sync on socket reconnection (only recent 2 hours, max 15 items)
+      // Listen for recent message history sync on socket reconnection (only recent 6 hours, max 25 items)
       sock.ev.on('messaging-history.set', async ({ messages }) => {
         if (!isCurrentSocket() || !messages || messages.length === 0) return;
+        lastActivityAt.set(hostelId, Date.now());
         console.log(`[WhatsApp] 📜 messaging-history.set received ${messages.length} message(s)`);
-        const twoHoursAgo = Math.floor(Date.now() / 1000) - (2 * 60 * 60);
+        const sixHoursAgo = Math.floor(Date.now() / 1000) - (6 * 60 * 60);
         const recentMediaMsgs = (messages || [])
-          .filter(m => m.messageTimestamp && m.messageTimestamp >= twoHoursAgo)
-          .slice(-15);
+          .filter((m) => toUnixSeconds(m.messageTimestamp) >= sixHoursAgo)
+          .slice(-25);
         for (const msg of recentMediaMsgs) {
           await processIncomingMessage(sock, hostelId, msg, hostel).catch(() => {});
         }
@@ -866,7 +1041,9 @@ const getHostelWhatsAppStatus = async (hostelId) => {
       status: 'disconnected',
       pairing: false,
       phone: '',
-      qr: null
+      qr: null,
+      lastError: hostel.whatsappLastError || '',
+      lastActiveAt: hostel.whatsappLastActive || null
     };
   }
 
@@ -883,7 +1060,9 @@ const getHostelWhatsAppStatus = async (hostelId) => {
       status: 'connected',
       pairing: false,
       phone: activeSock.user.id.split(':')[0].split('@')[0] || hostel.whatsappPhone || '',
-      qr: null
+      qr: null,
+      lastError: hostel.whatsappLastError || '',
+      lastActiveAt: hostel.whatsappLastActive || (lastActivityAt.get(hostelId) ? new Date(lastActivityAt.get(hostelId)) : null)
     };
   }
 
@@ -900,7 +1079,9 @@ const getHostelWhatsAppStatus = async (hostelId) => {
       status: 'connecting',
       pairing: Boolean(isPairing || connectionStates.get(hostelId) === 'restarting_515'),
       phone: hostel.whatsappPhone || '',
-      qr: null
+      qr: null,
+      lastError: hostel.whatsappLastError || '',
+      lastActiveAt: hostel.whatsappLastActive || null
     };
   }
 
@@ -976,7 +1157,9 @@ const getHostelWhatsAppStatus = async (hostelId) => {
     status,
     pairing: isPairing,
     phone: isConnected ? (activeSock?.user?.id ? activeSock.user.id.split(':')[0].split('@')[0] : (hostel.whatsappPhone || '')) : '',
-    qr: isConnected ? null : (qrCodes.get(hostelId) || null)
+    qr: isConnected ? null : (qrCodes.get(hostelId) || null),
+    lastError: hostel.whatsappLastError || '',
+    lastActiveAt: hostel.whatsappLastActive || null
   };
 };
 
@@ -1044,7 +1227,8 @@ const disconnectHostelWhatsApp = async (hostelId) => {
   await Hostel.findByIdAndUpdate(hostelId, {
     whatsappStatus: 'disconnected',
     whatsappPhone: '',
-    whatsappLastActive: null
+    whatsappLastActive: null,
+    whatsappLastError: ''
   });
 
   // 5. Clean up unused/unattached incoming photos so disconnected WhatsApp leaves no ghost media
@@ -1174,12 +1358,31 @@ const checkSocketHealthAndHeartbeat = async (hostelId) => {
     return;
   }
 
-  // Healthy active socket or actively handshaking socket -> leave untouched
-  if (isSocketAlive(sock) || isSocketHandshaking(sock)) {
+  // Active XMPP IQ ping verification catches silent "half-dead" TCP/WS zombie sockets after 1-2 days idle
+  if (isSocketAlive(sock)) {
+    try {
+      await Promise.race([
+        sock.query({ tag: 'iq', attrs: { to: '@s.whatsapp.net', type: 'get', xmlns: 'w:p' } }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('XMPP ping timeout')), 6500))
+      ]);
+      pingFailCounts.delete(hostelId);
+      lastActivityAt.set(hostelId, Date.now());
+      return;
+    } catch (pingErr) {
+      const fails = (pingFailCounts.get(hostelId) || 0) + 1;
+      pingFailCounts.set(hostelId, fails);
+      if (fails < 2) {
+        console.warn(`[WhatsApp Watchdog] ⚠️ Hostel ${hostelId} missed XMPP heartbeat (${fails}/2): ${pingErr.message}`);
+        return;
+      }
+      console.warn(`[WhatsApp Watchdog] 🚨 Hostel ${hostelId} silent zombie socket detected (2 failed pings). Recycling now...`);
+    }
+  } else if (isSocketHandshaking(sock)) {
     return;
   }
 
   // Dead/zombie socket: detach safely and schedule reconnect if session is still registered
+  pingFailCounts.delete(hostelId);
   console.warn(`[WhatsApp Watchdog] ⚠️ Dead/stale socket found for Hostel ${hostelId}. Recycling connection...`);
   detachAndCloseSocket(sock);
   if (sessions.get(hostelId) === sock) {

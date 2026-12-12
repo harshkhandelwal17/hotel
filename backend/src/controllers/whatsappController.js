@@ -166,6 +166,8 @@ exports.getRecentMedia = async (req, res, next) => {
       whatsappStatus: statusInfo.status || 'disconnected',
       isLiveConnected: statusInfo.status === 'connected',
       phone: statusInfo.phone || '',
+      lastError: statusInfo.lastError || '',
+      lastActiveAt: statusInfo.lastActiveAt || null,
       data: media 
     });
   } catch (err) {

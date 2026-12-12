@@ -112,6 +112,13 @@ const hostelSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  whatsappLastActive: {
+    type: Date
+  },
+  whatsappLastError: {
+    type: String,
+    default: ''
+  },
   upiId: {
     type: String,
     trim: true,
