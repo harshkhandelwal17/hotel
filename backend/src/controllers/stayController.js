@@ -443,14 +443,19 @@ exports.getStays = async (req, res, next) => {
       return res.status(200).json({ success: true, count: reportStays.length, data: reportStays });
     }
 
-    let stays = await Stay.find(filter)
+    let stayQuery = Stay.find(filter)
       .populate('guest', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
       .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
       .populate('room', 'roomNumber price24h extraPerPerson24h')
       .populate('hostel', 'name address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix billTerms autoApplyGstOnCheckin')
       .populate('createdBy', 'name role')
-      .sort('-expectedCheckOutDate')
-      .lean();
+      .sort(req.query.status === 'Checked Out' ? '-actualCheckOutDate -expectedCheckOutDate' : '-expectedCheckOutDate');
+
+    if (req.query.status === 'Checked Out') {
+      stayQuery = stayQuery.limit(500);
+    }
+
+    let stays = await stayQuery.lean();
 
     if ((!req.query.status || req.query.status === 'Active') && stays.some(s => s.groupId)) {
       const gIds = Array.from(new Set(stays.filter(s => s.groupId).map(s => s.groupId)));

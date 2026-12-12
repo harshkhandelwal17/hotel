@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import axios from 'axios';
 import { Bed, Plus, X, Users, Clock, Building, Sparkles } from 'lucide-react';
+import { apiCache } from '../../utils/apiCache';
 
 const emptyForm = {
   roomNumber: '', hostel: '', floor: '', roomType: 'Standard Double', gstRate: '',
@@ -47,12 +48,19 @@ const ManageRooms = () => {
   useEffect(() => { fetchData(); }, []);
 
   async function fetchData() {
+    const cachedRooms = apiCache.get('rooms_all');
+    if (cachedRooms && rooms.length === 0) {
+      setRooms(cachedRooms);
+      setLoading(false);
+    }
     try {
       const [roomsRes, hostelsRes] = await Promise.all([
         axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/rooms'),
         axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/hostels')
       ]);
-      setRooms(roomsRes.data.data);
+      const nextRooms = roomsRes.data.data || [];
+      apiCache.set('rooms_all', nextRooms);
+      setRooms(nextRooms);
       setHostels(hostelsRes.data.data);
       if (hostelsRes.data.data.length > 0) {
         setFormData(prev => ({ ...prev, hostel: hostelsRes.data.data[0]._id }));

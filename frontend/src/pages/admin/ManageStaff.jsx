@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import axios from 'axios';
 import { Users, Plus, Trash2, Building, ShieldCheck, Phone, KeyRound, Eye, EyeOff, AlertCircle, CheckCircle2, X, Wallet } from 'lucide-react';
 import StaffPayrollPanel from './StaffPayrollPanel';
+import { apiCache } from '../../utils/apiCache';
 
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
 
@@ -48,13 +49,21 @@ const ManageStaff = () => {
   }, []);
 
   async function fetchData() {
-    try {
+    const cachedStaff = apiCache.get('manage_staff_list');
+    if (cachedStaff) {
+      setStaff(cachedStaff);
+      setLoading(false);
+    } else if (staff.length === 0) {
       setLoading(true);
+    }
+    try {
       const [staffRes, hostelsRes] = await Promise.all([
         axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/users'),
         axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/hostels')
       ]);
-      setStaff(staffRes.data.data);
+      const staffList = staffRes.data.data || [];
+      apiCache.set('manage_staff_list', staffList);
+      setStaff(staffList);
       setHostels(hostelsRes.data.data);
       if (hostelsRes.data.data.length > 0) {
         setFormData(prev => ({ ...prev, assignedHostel: hostelsRes.data.data[0]._id }));

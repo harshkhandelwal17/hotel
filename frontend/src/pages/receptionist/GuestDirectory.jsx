@@ -3,6 +3,7 @@ import axios from 'axios';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Search, Users, ChevronRight, Phone, ShieldCheck, ChevronLeft } from 'lucide-react';
 import { format } from 'date-fns';
+import { apiCache } from '../../utils/apiCache';
 
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
 
@@ -39,11 +40,22 @@ const GuestDirectory = () => {
   }, [debouncedSearch, page]);
 
   const fetchGuests = async () => {
-    setLoading(true);
+    const cacheKey = `guest_dir_${debouncedSearch}_${page}`;
+    const cached = apiCache.get(cacheKey);
+    if (cached) {
+      setGuests(cached.guests);
+      setPagination(cached.pagination);
+      setLoading(false);
+    } else if (guests.length === 0) {
+      setLoading(true);
+    }
     try {
-      const res = await axios.get(`${API}/api/guests?search=${debouncedSearch}&page=${page}&limit=12`);
-      setGuests(res.data.data);
-      setPagination(res.data.pagination);
+      const res = await axios.get(`${API}/api/guests?search=${encodeURIComponent(debouncedSearch)}&page=${page}&limit=12`);
+      const nextGuests = res.data.data || [];
+      const nextPagination = res.data.pagination || { pages: 1, total: 0 };
+      apiCache.set(cacheKey, { guests: nextGuests, pagination: nextPagination });
+      setGuests(nextGuests);
+      setPagination(nextPagination);
     } catch (err) {
       console.error(err);
     } finally {

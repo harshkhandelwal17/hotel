@@ -8,6 +8,54 @@ export const useAuth = () => useContext(AuthContext);
 // Prevent hung network sockets on flaky hotel Wi-Fi from locking UI spinners forever
 axios.defaults.timeout = 20000;
 
+// Global concurrent GET deduplication + 6s /api/hostels micro-cache:
+// Prevents multiple mounted components (AppLayout, Dashboard, CheckIn, POS) from firing duplicate identical HTTP calls!
+if (typeof window !== 'undefined' && !axios.__nxDedupInstalled) {
+  axios.__nxDedupInstalled = true;
+  const _origGet = axios.get.bind(axios);
+  const _origPost = axios.post.bind(axios);
+  const _origPut = axios.put.bind(axios);
+  const _origDelete = axios.delete.bind(axios);
+  const _inflightGets = new Map();
+  let _hostelsMicroCache = { data: null, expiresAt: 0 };
+
+  axios.get = (url, config) => {
+    const u = String(url || '');
+    const hasCustomHeadersOrParams = config && (config.params || config.signal || config.responseType);
+    const bypass = hasCustomHeadersOrParams || u.includes('_t=') || u.includes('/api/whatsapp/') || u.includes('/api/auth/');
+    if (!bypass) {
+      if (u.endsWith('/api/hostels') && _hostelsMicroCache.data && Date.now() < _hostelsMicroCache.expiresAt) {
+        return Promise.resolve(_hostelsMicroCache.data);
+      }
+      if (_inflightGets.has(u)) {
+        return _inflightGets.get(u);
+      }
+      const p = _origGet(url, config)
+        .then((res) => {
+          if (u.endsWith('/api/hostels') && res?.data?.success) {
+            _hostelsMicroCache = { data: res, expiresAt: Date.now() + 6000 };
+          }
+          return res;
+        })
+        .finally(() => {
+          _inflightGets.delete(u);
+        });
+      _inflightGets.set(u, p);
+      return p;
+    }
+    return _origGet(url, config);
+  };
+
+  const clearHostelMicro = (url) => {
+    if (String(url || '').includes('/hostels') || String(url || '').includes('/superadmin')) {
+      _hostelsMicroCache = { data: null, expiresAt: 0 };
+    }
+  };
+  axios.post = (url, data, cfg) => { clearHostelMicro(url); return _origPost(url, data, cfg); };
+  axios.put = (url, data, cfg) => { clearHostelMicro(url); return _origPut(url, data, cfg); };
+  axios.delete = (url, cfg) => { clearHostelMicro(url); return _origDelete(url, cfg); };
+}
+
 // Set Bearer header synchronously on module load if token exists so child useEffects never race without auth
 const initialStoredToken = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
 if (initialStoredToken) {

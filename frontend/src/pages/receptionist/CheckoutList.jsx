@@ -15,6 +15,7 @@ const CheckoutList = () => {
   const { t, isHindi } = useLanguage();
   const [stays, setStays] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [historyVisibleCount, setHistoryVisibleCount] = useState(50);
   const [selectedStay, setSelectedStay] = useState(null);
   const [managedStay, setManagedStay] = useState(null);
   const [selectedStayIdsForMerge, setSelectedStayIdsForMerge] = useState([]);
@@ -134,7 +135,7 @@ const CheckoutList = () => {
     if (cached && !forceSpinner) {
       setHistoryStays(cached);
       setLoadingHistory(false);
-    } else {
+    } else if (!cached && historyStays.length === 0) {
       setLoadingHistory(true);
     }
     try {
@@ -391,7 +392,7 @@ const CheckoutList = () => {
             </div>
           ) : (
             <div className="divide-y divide-gray-100">
-              {filteredHistory.map(item => {
+              {filteredHistory.slice(0, historyVisibleCount).map(item => {
                 const outDate = item.actualCheckOutDate || item.expectedCheckOutDate;
                 const formattedOut = outDate ? format(new Date(outDate), 'dd MMM yyyy, hh:mm a') : 'Completed';
 
@@ -620,6 +621,20 @@ const CheckoutList = () => {
                   </div>
                 );
               })}
+              {filteredHistory.length > historyVisibleCount && (
+                <div className="p-4 bg-gray-50 flex items-center justify-between gap-3">
+                  <span className="text-xs font-bold text-gray-500">
+                    Showing {historyVisibleCount} of {filteredHistory.length} completed stays
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setHistoryVisibleCount((c) => c + 50)}
+                    className="px-4 py-2 bg-slate-900 hover:bg-black text-white rounded-xl text-xs font-black cursor-pointer"
+                  >
+                    Show More (+{Math.min(50, filteredHistory.length - historyVisibleCount)})
+                  </button>
+                </div>
+              )}
             </div>
           )
         ) : filteredStays.length === 0 ? (

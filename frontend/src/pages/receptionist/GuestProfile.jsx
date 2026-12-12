@@ -10,6 +10,7 @@ import GuestRegistrationCardModal from '../../components/reception/GuestRegistra
 import MergedCorporateInvoiceModal from '../../components/MergedCorporateInvoiceModal';
 import InvoiceModal from '../../components/InvoiceModal';
 import { useLanguage } from '../../context/LanguageContext';
+import { apiCache } from '../../utils/apiCache';
 
 const GuestProfile = () => {
   const { id } = useParams();
@@ -67,8 +68,15 @@ const GuestProfile = () => {
   }, [id]);
 
   async function fetchGuest() {
+    const cacheKey = `guest_profile_${id}`;
+    const cached = apiCache.get(cacheKey);
+    if (cached) {
+      setGuest(cached);
+      setLoading(false);
+    }
     try {
       const res = await axios.get(`${import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001'}/api/guests/${id}`);
+      apiCache.set(cacheKey, res.data.data);
       setGuest(res.data.data);
     } catch (error) {
       console.error(error);
@@ -78,11 +86,20 @@ const GuestProfile = () => {
   }
 
   async function fetchLedger() {
-    try {
+    const cacheKey = `guest_ledger_${id}`;
+    const cached = apiCache.get(cacheKey);
+    if (cached) {
+      setLedgerEntries(cached);
+      setLedgerLoading(false);
+    } else if (ledgerEntries.length === 0) {
       setLedgerLoading(true);
+    }
+    try {
       const res = await axios.get(`${import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001'}/api/guests/${id}/ledger`);
       if (res.data?.success) {
-        setLedgerEntries(res.data.data.entries || []);
+        const entries = res.data.data.entries || [];
+        apiCache.set(cacheKey, entries);
+        setLedgerEntries(entries);
       }
     } catch (error) {
       console.error('Failed to fetch ledger:', error);

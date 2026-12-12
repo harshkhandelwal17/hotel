@@ -4,6 +4,7 @@ import axios from 'axios';
 import { Building, Plus, X, MapPin, Phone, Mail, CheckCircle, ShieldCheck, Sparkles, Calendar, HelpCircle, QrCode, Receipt, FileText, Globe } from 'lucide-react';
 import { AuthContext } from '../../context/AuthContext';
 import { COMPANY_SUPPORT } from '../../config/support';
+import { apiCache } from '../../utils/apiCache';
 import OtaSyncModal from '../../components/OtaSyncModal';
 
 const ManageProperties = () => {
@@ -37,9 +38,16 @@ const ManageProperties = () => {
   useEffect(() => { fetchProperties(); }, []);
 
   const fetchProperties = async () => {
+    const cached = apiCache.get('manage_hostels_list');
+    if (cached && properties.length === 0) {
+      setProperties(cached);
+      setLoading(false);
+    }
     try {
       const res = await axios.get((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + '/api/hostels');
-      setProperties(res.data.data);
+      const list = res.data.data || [];
+      apiCache.set('manage_hostels_list', list);
+      setProperties(list);
     } catch (err) { console.error(err); }
     finally { setLoading(false); }
   };

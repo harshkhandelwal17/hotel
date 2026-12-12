@@ -125,7 +125,8 @@ exports.getEmployees = async (req, res, next) => {
     const employees = await StaffEmployee.find(query)
       .populate('hostel', 'name')
       .populate('linkedUser', 'email isActive')
-      .sort({ isActive: -1, createdAt: -1 });
+      .sort({ isActive: -1, createdAt: -1 })
+      .lean();
     res.status(200).json({ success: true, count: employees.length, data: employees });
   } catch (err) {
     next(err);

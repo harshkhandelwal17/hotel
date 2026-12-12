@@ -15,6 +15,7 @@ const PaymentsList = () => {
   const [paymentsHistory, setPaymentsHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const [historyVisibleCount, setHistoryVisibleCount] = useState(50);
   const [search, setSearch] = useState('');
   const [methodFilter, setMethodFilter] = useState('All'); // 'All' | 'Cash' | 'UPI' | 'Card' | 'Mixed'
   const [selectedStay, setSelectedStay] = useState(null);
@@ -338,7 +339,7 @@ const PaymentsList = () => {
             </div>
           </div>
 
-          {loadingHistory ? (
+          {loadingHistory && paymentsHistory.length === 0 ? (
             <div className="flex justify-center items-center h-64">
               <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-black"></div>
             </div>
@@ -352,7 +353,7 @@ const PaymentsList = () => {
             </div>
           ) : (
             <div className="bg-white rounded-2xl shadow-2xs border border-slate-200/80 divide-y divide-slate-100 overflow-hidden">
-              {filteredHistory.map((p, idx) => {
+              {filteredHistory.slice(0, historyVisibleCount).map((p, idx) => {
                 const method = (p.paymentMethod || 'Cash').toUpperCase();
                 const pDate = p.paymentDate ? new Date(p.paymentDate) : null;
                 const formattedDate = pDate && !isNaN(pDate.getTime()) ? format(pDate, 'dd MMM yyyy, hh:mm a') : 'Recent';
@@ -429,6 +430,20 @@ const PaymentsList = () => {
                   </div>
                 );
               })}
+              {filteredHistory.length > historyVisibleCount && (
+                <div className="p-4 bg-slate-50 flex items-center justify-between gap-3">
+                  <span className="text-xs font-bold text-slate-500">
+                    Showing {historyVisibleCount} of {filteredHistory.length} payments
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setHistoryVisibleCount((c) => c + 50)}
+                    className="px-4 py-2 bg-slate-900 hover:bg-black text-white rounded-xl text-xs font-black cursor-pointer"
+                  >
+                    Show More (+{Math.min(50, filteredHistory.length - historyVisibleCount)})
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
