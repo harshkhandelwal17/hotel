@@ -623,3 +623,28 @@ exports.getRestaurantReport = async (req, res, next) => {
     next(err);
   }
 };
+
+// GET /api/reports/daily-briefing - Live on-demand executive briefing per authorized property
+exports.getDailyBriefing = async (req, res, next) => {
+  try {
+    const { buildHostelDailyBriefing } = require('../services/dailyBriefingScheduler');
+    const filter = await getHostelFilter(req.user, req.query.hostel);
+    let hostels = [];
+    if (filter.hostel?.$in) {
+      hostels = await Hostel.find({ _id: { $in: filter.hostel.$in }, isActive: { $ne: false } }).select('_id name').lean();
+    } else if (filter.hostel) {
+      hostels = await Hostel.find({ _id: filter.hostel, isActive: { $ne: false } }).select('_id name').lean();
+    } else if (req.user.role === 'superadmin') {
+      hostels = await Hostel.find({ isActive: { $ne: false } }).select('_id name').limit(50).lean();
+    }
+
+    const briefings = await Promise.all(hostels.map((h) => buildHostelDailyBriefing(h)));
+    res.status(200).json({
+      success: true,
+      count: briefings.length,
+      data: briefings
+    });
+  } catch (err) {
+    next(err);
+  }
+};

@@ -37,7 +37,20 @@ if (typeof window !== 'undefined' && !axios.__nxDedupInstalled) {
       if (_inflightGets.has(u)) {
         return _inflightGets.get(u);
       }
-      const p = _origGet(url, config)
+      const runGetWithTransientRetry = async () => {
+        try {
+          return await _origGet(url, config);
+        } catch (err) {
+          const status = err?.response?.status;
+          const isTransient = !err?.response || err?.code === 'ECONNABORTED' || (status >= 502 && status <= 504);
+          if (isTransient && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+            await new Promise((r) => setTimeout(r, 450));
+            return _origGet(url, config);
+          }
+          throw err;
+        }
+      };
+      const p = runGetWithTransientRetry()
         .then((res) => {
           if (u.endsWith('/api/hostels') && res?.data?.success) {
             _hostelsMicroCache = { data: res, expiresAt: Date.now() + 6000 };

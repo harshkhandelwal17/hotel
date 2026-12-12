@@ -44,7 +44,25 @@ const AppLayout = ({ children }) => {
   const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine !== false : true));
   const userMenuRef = useRef(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onOffline = () => setIsOnline(false);
+    const onOnline = () => {
+      setIsOnline(true);
+      apiCache.invalidate();
+      fetchCheckInNotifications(true);
+      checkCheckoutsRef.current?.(true);
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, []);
 
   const isMac = typeof window !== 'undefined' && navigator.platform?.toUpperCase().indexOf('MAC') >= 0;
 
@@ -804,6 +822,11 @@ const AppLayout = ({ children }) => {
 
   return (
     <div className="min-h-screen bg-[#F9FAFB] flex flex-col font-sans overflow-x-hidden w-full max-w-full">
+      {!isOnline && (
+        <div className="bg-amber-500 text-black text-center px-3 py-1.5 text-xs font-black tracking-wide sticky top-0 z-[1000] shadow-sm">
+          ⚠️ Offline Mode — Internet/Wi-Fi disconnect ho gaya hai; reconnect hote hi data sync ho jayega.
+        </div>
+      )}
       {/* 🛎️ Instant Floating Check-In Notification Banner (Responsive & Mobile Safe) */}
       {liveCheckInToast && (
         <div className="fixed top-3 inset-x-3 sm:inset-x-auto sm:top-4 sm:right-4 sm:w-[380px] z-[999] bg-gray-950/95 backdrop-blur-md text-white p-3 rounded-2xl shadow-2xl border border-emerald-500/50 flex items-start gap-2.5 animate-in fade-in slide-in-from-top-4 duration-300">

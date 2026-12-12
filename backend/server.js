@@ -33,6 +33,10 @@ connectDB().then(async () => {
     // Auto-start periodic OTA iCal sync runner
     const { initOtaScheduler } = require('./src/services/otaSyncScheduler');
     initOtaScheduler();
+
+    // Auto-start proactive 9 PM IST daily owner briefing scheduler
+    const { initDailyBriefingScheduler } = require('./src/services/dailyBriefingScheduler');
+    initDailyBriefingScheduler();
   });
 }).catch(err => {
   console.error("Failed to start server due to DB connection error", err);
