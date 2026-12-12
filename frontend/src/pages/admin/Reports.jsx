@@ -10,6 +10,7 @@ import InvoiceModal from '../../components/InvoiceModal';
 import { useToast } from '../../components/ui/Toast';
 import { apiCache } from '../../utils/apiCache';
 import { printRestaurantReceipt, printKitchenKOT } from '../../utils/restaurantReceiptPrint';
+import { printBanquetInvoice } from '../../utils/banquetInvoice';
 
 const safeFormat = (dateVal, formatStr, fallback = 'N/A') => {
   if (!dateVal) return fallback;
@@ -28,6 +29,7 @@ const Reports = () => {
   const [expenses, setExpenses] = useState([]);
   const [laundryOrders, setLaundryOrders] = useState([]);
   const [restaurantOrders, setRestaurantOrders] = useState([]);
+  const [banquetBookings, setBanquetBookings] = useState([]);
   const [hostels, setHostels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showPoliceModal, setShowPoliceModal] = useState(false);
@@ -101,6 +103,7 @@ const Reports = () => {
       setExpenses(cached.expenses || []);
       if (cached.laundryOrders) setLaundryOrders(cached.laundryOrders);
       if (cached.restaurantOrders) setRestaurantOrders(cached.restaurantOrders);
+      if (cached.banquetBookings) setBanquetBookings(cached.banquetBookings);
       if (cached.khataSummary) setKhataSummary(cached.khataSummary);
       if (cached.brokersSummary) setBrokersSummary(cached.brokersSummary);
       setLoading(false);
@@ -136,9 +139,10 @@ const Reports = () => {
         : coreHostels;
       const hasLaundry = activeScopeHostels.some(h => Boolean(h.laundryEnabled));
       const posHostels = activeScopeHostels.filter(h => Boolean(h.restaurantPosEnabled));
+      const hasBanquet = activeScopeHostels.some(h => Boolean(h.banquetEnabled));
 
-      // PHASE 2: Background secondary tabs (Khata, Brokers, Laundry, Restaurant) — NEVER blocks initial UI!
-      const [laundryRes, khataRes, brokersRes, restaurantOrdersLoaded] = await Promise.all([
+      // PHASE 2: Background secondary tabs (Khata, Brokers, Laundry, Restaurant, Banquet) — NEVER blocks initial UI!
+      const [laundryRes, khataRes, brokersRes, restaurantOrdersLoaded, banquetRes] = await Promise.all([
         hasLaundry
           ? axios.get(`${apiBase}/api/laundry${propQ}`).catch(() => ({ data: { data: [] } }))
           : Promise.resolve({ data: { data: [] } }),
@@ -153,18 +157,23 @@ const Reports = () => {
                   .catch(() => [])
               )
             ).then((lists) => lists.flat())
-          : Promise.resolve([])
+          : Promise.resolve([]),
+        hasBanquet
+          ? axios.get(`${apiBase}/api/banquet${propQ}`).catch(() => ({ data: { data: { bookings: [] } } }))
+          : Promise.resolve({ data: { data: { bookings: [] } } })
       ]);
 
       const nextLaundry = laundryRes?.data?.data || [];
       const nextKhata = khataRes?.data?.data || null;
       const nextBrokers = brokersRes?.data?.data || null;
       const nextRest = Array.isArray(restaurantOrdersLoaded) ? restaurantOrdersLoaded : [];
+      const nextBanquet = Array.isArray(banquetRes?.data?.data?.bookings) ? banquetRes.data.data.bookings : [];
 
       if (seq !== fetchSeqRef.current) return;
 
       setLaundryOrders(nextLaundry);
       setRestaurantOrders(nextRest);
+      setBanquetBookings(nextBanquet);
       if (nextKhata) setKhataSummary(nextKhata);
       if (nextBrokers) setBrokersSummary(nextBrokers);
 
@@ -175,6 +184,7 @@ const Reports = () => {
         expenses: coreExpenses,
         laundryOrders: nextLaundry,
         restaurantOrders: nextRest,
+        banquetBookings: nextBanquet,
         khataSummary: nextKhata || { totalMarketDue: 0, totalAdvanceHeld: 0, netBalance: 0, dueGuestsCount: 0, advanceGuestsCount: 0, totalCreditAccounts: 0, customers: [] },
         brokersSummary: nextBrokers || { totalBrokers: 0, totalBookings: 0, totalCommission: 0, totalHotelRevenue: 0, brokers: [] }
       });
@@ -532,6 +542,87 @@ const Reports = () => {
       ordersCount: filteredRestaurantOrders.length
     };
   }, [filteredRestaurantOrders]);
+
+  const isBanquetEnabled = useMemo(() => {
+    if (hostelFilter === 'all') {
+      return hostels.some(h => Boolean(h.banquetEnabled));
+    }
+    const found = hostels.find(h => (h._id || h) === hostelFilter);
+    return Boolean(found?.banquetEnabled);
+  }, [hostels, hostelFilter]);
+
+  useEffect(() => {
+    if (activeTab === 'banquet' && !isBanquetEnabled) {
+      setActiveTab('transactions');
+    }
+  }, [activeTab, isBanquetEnabled]);
+
+  const filteredBanquetBookings = useMemo(() => {
+    if (!isBanquetEnabled) return [];
+    return banquetBookings.filter(b => {
+      if (hostelFilter !== 'all') {
+        const bHostelId = typeof b.hostel === 'object' ? b.hostel?._id : b.hostel;
+        if (bHostelId !== hostelFilter) return false;
+      }
+      if (b.status === 'Cancelled') return false;
+
+      const q = searchQuery.toLowerCase().trim();
+      if (q) {
+        const hit = [b.bookingNumber, b.eventTitle, b.clientName, b.clientPhone, b.hallName, b.companyName]
+          .some(v => String(v || '').toLowerCase().includes(q));
+        if (!hit) return false;
+      }
+
+      if (activeDateTimeRange) {
+        const refDate = b.eventDate ? new Date(`${b.eventDate}T12:00:00+05:30`) : new Date(b.createdAt);
+        if (refDate < activeDateTimeRange.start || refDate > activeDateTimeRange.end) return false;
+      }
+
+      if (paymentMethodFilter !== 'all') {
+        const hasMode = (b.payments || []).some(p => (p.paymentMethod || '').toLowerCase() === paymentMethodFilter.toLowerCase());
+        if (!hasMode) return false;
+      }
+      return true;
+    }).sort((a, b) => String(b.eventDate || '').localeCompare(String(a.eventDate || '')));
+  }, [banquetBookings, isBanquetEnabled, hostelFilter, searchQuery, activeDateTimeRange, paymentMethodFilter]);
+
+  const banquetStats = useMemo(() => {
+    let totalBilled = 0;
+    let totalCollected = 0;
+    let totalPending = 0;
+    let totalTax = 0;
+    let cashCollected = 0;
+    let digitalCollected = 0;
+
+    filteredBanquetBookings.forEach(b => {
+      totalBilled += Number(b.grandTotal) || 0;
+      totalCollected += Number(b.paidAmount) || 0;
+      totalPending += Number(b.balanceDue) || 0;
+      totalTax += Number(b.taxAmount) || 0;
+      (b.payments || []).forEach(p => {
+        const amt = Number(p.amount) || 0;
+        const m = (p.paymentMethod || 'Cash').toLowerCase();
+        if (m === 'mixed' && p.splitBreakdown) {
+          cashCollected += Number(p.splitBreakdown.cash) || 0;
+          digitalCollected += (Number(p.splitBreakdown.upi) || 0) + (Number(p.splitBreakdown.card) || 0);
+        } else if (m === 'cash') {
+          cashCollected += amt;
+        } else {
+          digitalCollected += amt;
+        }
+      });
+    });
+
+    return {
+      totalBilled,
+      totalCollected,
+      totalPending,
+      totalTax,
+      cashCollected,
+      digitalCollected,
+      count: filteredBanquetBookings.length
+    };
+  }, [filteredBanquetBookings]);
 
   // Comprehensive Financial & Operational Stats
   const stats = useMemo(() => {
@@ -1187,6 +1278,7 @@ const Reports = () => {
             activeTab === 'laundry' ? filteredLaundryOrders.length :
             activeTab === 'khata' ? filteredKhataCustomers.length :
             activeTab === 'gst' ? gstLedgerData.records.length :
+            activeTab === 'banquet' ? filteredBanquetBookings.length :
             activeTab === 'restaurant' ? filteredRestaurantOrders.length : 0;
           if (totalActive <= visibleRows) return null;
           return (
@@ -1379,6 +1471,7 @@ const Reports = () => {
             activeTab === 'laundry' ? filteredLaundryOrders.length :
             activeTab === 'khata' ? filteredKhataCustomers.length :
             activeTab === 'gst' ? gstLedgerData.records.length :
+            activeTab === 'banquet' ? filteredBanquetBookings.length :
             activeTab === 'restaurant' ? filteredRestaurantOrders.length : 0;
           if (totalActive <= visibleRows) return null;
           return (
@@ -1427,6 +1520,14 @@ const Reports = () => {
               <UtensilsCrossed size={14} className="text-orange-500" /> Restaurant & Food ({filteredRestaurantOrders.length})
             </button>
           )}
+          {isBanquetEnabled && (
+            <button
+              onClick={() => setActiveTab('banquet')}
+              className={`px-3.5 sm:px-4 py-2 text-xs font-bold rounded-lg transition-all text-center whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 cursor-pointer ${activeTab === 'banquet' ? 'bg-white shadow-xs text-purple-950 border border-purple-300 font-black' : 'text-gray-500 hover:text-gray-900'}`}
+            >
+              <Sparkles size={14} className="text-purple-600" /> Banquet & Events ({filteredBanquetBookings.length})
+            </button>
+          )}
           <button 
             onClick={() => setActiveTab('khata')} 
             className={`px-3.5 sm:px-4 py-2 text-xs font-bold rounded-lg transition-all text-center whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 cursor-pointer ${activeTab === 'khata' ? 'bg-white shadow-xs text-gray-900' : 'text-gray-500 hover:text-gray-900'}`}
@@ -1457,6 +1558,11 @@ const Reports = () => {
         {activeTab === 'restaurant' && (
           <Link to="/pos" className="text-xs font-bold text-orange-700 hover:text-orange-900 flex items-center gap-1.5 bg-orange-50 hover:bg-orange-100 border border-orange-200 px-3 py-2 rounded-xl transition-colors">
             Open Food POS <ArrowRight size={14} />
+          </Link>
+        )}
+        {activeTab === 'banquet' && isBanquetEnabled && (
+          <Link to="/banquet" className="text-xs font-bold text-purple-700 hover:text-purple-900 flex items-center gap-1.5 bg-purple-50 hover:bg-purple-100 border border-purple-200 px-3 py-2 rounded-xl transition-colors">
+            Open Banquet & Events <ArrowRight size={14} />
           </Link>
         )}
         {activeTab === 'laundry' && isLaundryEnabled && (
@@ -2800,6 +2906,112 @@ const Reports = () => {
                 </table>
               </div>
             </div>
+          ) : activeTab === 'banquet' && isBanquetEnabled ? (
+            <div className="space-y-0">
+              <div className="p-4 sm:p-5 bg-gradient-to-r from-purple-50/80 via-indigo-50/40 to-white border-b border-purple-200/80 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="p-1.5 bg-purple-600 text-white rounded-lg">
+                      <Sparkles size={16} />
+                    </span>
+                    <h3 className="text-sm sm:text-base font-black text-gray-950">Banquet, Conference & Events Ledger</h3>
+                  </div>
+                  <p className="text-xs text-gray-500 font-medium mt-1">
+                    Hall rentals, catering plates, add-on packages & synced advance collections across events.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+                  <div className="bg-white px-3 py-2 rounded-xl border border-purple-200 shadow-2xs">
+                    <span className="text-[10px] font-bold text-gray-400 uppercase block">Total Billed</span>
+                    <span className="text-base font-black text-gray-950">₹{banquetStats.totalBilled.toLocaleString('en-IN')}</span>
+                  </div>
+                  <div className="bg-white px-3 py-2 rounded-xl border border-emerald-200 shadow-2xs">
+                    <span className="text-[10px] font-bold text-emerald-700 uppercase block">Cash Collected</span>
+                    <span className="text-base font-black text-emerald-700">₹{banquetStats.cashCollected.toLocaleString('en-IN')}</span>
+                  </div>
+                  <div className="bg-white px-3 py-2 rounded-xl border border-blue-200 shadow-2xs">
+                    <span className="text-[10px] font-bold text-blue-700 uppercase block">UPI / Card / Bank</span>
+                    <span className="text-base font-black text-blue-800">₹{banquetStats.digitalCollected.toLocaleString('en-IN')}</span>
+                  </div>
+                  <div className="bg-white px-3 py-2 rounded-xl border border-rose-200 shadow-2xs">
+                    <span className="text-[10px] font-bold text-rose-700 uppercase block">Balance Pending</span>
+                    <span className="text-base font-black text-rose-700">₹{banquetStats.totalPending.toLocaleString('en-IN')}</span>
+                  </div>
+                </div>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead className="bg-gray-50 border-b border-gray-200 text-[10px] uppercase tracking-wider text-gray-500 font-bold">
+                    <tr>
+                      <th className="px-5 py-3">Booking # & Date</th>
+                      <th className="px-5 py-3">Event & Venue</th>
+                      <th className="px-5 py-3">Client / Corporate</th>
+                      <th className="px-5 py-3 text-right">Billed (Incl. GST)</th>
+                      <th className="px-5 py-3 text-right">Paid</th>
+                      <th className="px-5 py-3 text-right">Pending Due</th>
+                      <th className="px-5 py-3 text-center">Status</th>
+                      <th className="px-5 py-3 text-center">Bill</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 text-xs">
+                    {filteredBanquetBookings.length === 0 ? (
+                      <tr>
+                        <td colSpan="8" className="px-5 py-10 text-center text-gray-400 font-bold">
+                          No banquet bookings match the current filters.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredBanquetBookings.slice(0, visibleRows).map((b) => (
+                        <tr key={b._id} className="hover:bg-purple-50/20">
+                          <td className="px-5 py-3.5">
+                            <span className="font-mono font-black text-purple-700 block">{b.bookingNumber}</span>
+                            <span className="text-[11px] text-gray-500 font-semibold">{b.eventDate} • {b.slotType}</span>
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <span className="font-black text-gray-900 block">{b.eventTitle}</span>
+                            <span className="text-[11px] text-gray-500 font-semibold">{b.hallName} • {b.expectedGuests} Pax</span>
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <span className="font-bold text-gray-900 block">{b.clientName}</span>
+                            <span className="text-[11px] text-gray-500">{b.clientPhone}{b.companyName ? ` • ${b.companyName}` : ''}</span>
+                          </td>
+                          <td className="px-5 py-3.5 text-right font-mono font-black text-gray-950">
+                            ₹{Number(b.grandTotal || 0).toLocaleString('en-IN')}
+                            {b.gstEnabled && (
+                              <span className="block text-[10px] font-normal text-gray-400">
+                                Tax ₹{Number(b.taxAmount || 0).toLocaleString('en-IN')} ({b.gstRate}%)
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-5 py-3.5 text-right font-mono font-black text-emerald-700">
+                            ₹{Number(b.paidAmount || 0).toLocaleString('en-IN')}
+                          </td>
+                          <td className="px-5 py-3.5 text-right font-mono font-black">
+                            <span className={b.balanceDue > 0 ? 'text-rose-600' : 'text-emerald-700'}>
+                              ₹{Number(b.balanceDue || 0).toLocaleString('en-IN')}
+                            </span>
+                          </td>
+                          <td className="px-5 py-3.5 text-center">
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-gray-100 text-gray-800">
+                              {b.status}
+                            </span>
+                          </td>
+                          <td className="px-5 py-3.5 text-center">
+                            <button
+                              type="button"
+                              onClick={() => printBanquetInvoice(b, 'invoice')}
+                              className="px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Printer size={12} /> Bill
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           ) : null}
         </div>
         {(() => {
@@ -2810,6 +3022,7 @@ const Reports = () => {
             activeTab === 'laundry' ? filteredLaundryOrders.length :
             activeTab === 'khata' ? filteredKhataCustomers.length :
             activeTab === 'gst' ? gstLedgerData.records.length :
+            activeTab === 'banquet' ? filteredBanquetBookings.length :
             activeTab === 'restaurant' ? filteredRestaurantOrders.length : 0;
           if (totalActive <= visibleRows) return null;
           return (

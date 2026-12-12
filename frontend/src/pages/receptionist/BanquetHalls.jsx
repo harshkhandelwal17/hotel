@@ -12,8 +12,7 @@ import { AuthContext } from '../../context/AuthContext';
 import { useToast } from '../../components/ui/Toast';
 import { apiCache } from '../../utils/apiCache';
 import { printBanquetInvoice } from '../../utils/banquetInvoice';
-import PaymentMethodSelector, { validateSplitPayment, buildSplitPayments } from '../../components/common/PaymentMethodSelector';
-import DynamicUpiQr from '../../components/DynamicUpiQr';
+import PaymentMethodSelector, { validateSplitPayment } from '../../components/common/PaymentMethodSelector';
 
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
 
@@ -54,9 +53,31 @@ function todayIst() {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 }
 
+function extractIstTimeHm(dt, fallback = '10:00') {
+  if (!dt) return fallback;
+  const d = new Date(dt);
+  if (isNaN(d.getTime())) return fallback;
+  return d.toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+function buildCustomSlotWindow(eventDate, startHm = '10:00', endHm = '16:00') {
+  const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(String(eventDate || '').trim())
+    ? String(eventDate).trim()
+    : todayIst();
+  const sHm = /^\d{2}:\d{2}$/.test(startHm) ? startHm : '10:00';
+  const eHm = /^\d{2}:\d{2}$/.test(endHm) ? endHm : '16:00';
+  const start = new Date(`${cleanDate}T${sHm}:00+05:30`);
+  let end = new Date(`${cleanDate}T${eHm}:00+05:30`);
+  if (end <= start) {
+    end = new Date(end.getTime() + 24 * 60 * 60 * 1000);
+  }
+  const hours = Math.max(1, Math.round(((end - start) / 3600000) * 10) / 10);
+  return { startDateTime: start.toISOString(), endDateTime: end.toISOString(), hours };
+}
+
 export default function BanquetHalls() {
   const { user } = useContext(AuthContext) || {};
-  const { globalProperty, activeHostel } = useOutletContext() || { globalProperty: 'all', activeHostel: null };
+  const { globalProperty, activeHostel, hostels = [] } = useOutletContext() || { globalProperty: 'all', activeHostel: null, hostels: [] };
   const toast = useToast();
 
   const cacheKey = `banquet_${globalProperty || 'all'}`;
@@ -93,6 +114,7 @@ export default function BanquetHalls() {
   // Hall Setup Modal
   const [hallModalOpen, setHallModalOpen] = useState(false);
   const [editingHallId, setEditingHallId] = useState(null);
+  const [hallHostelId, setHallHostelId] = useState('');
   const [hallForm, setHallForm] = useState({
     name: '',
     hallType: 'Banquet Hall',
@@ -110,6 +132,7 @@ export default function BanquetHalls() {
   // Package Setup Modal
   const [pkgModalOpen, setPkgModalOpen] = useState(false);
   const [editingPkgId, setEditingPkgId] = useState(null);
+  const [pkgHostelId, setPkgHostelId] = useState('');
   const [pkgForm, setPkgForm] = useState({
     name: '',
     category: 'Catering (Per Plate)',
@@ -204,14 +227,19 @@ export default function BanquetHalls() {
     if (!h) {
       toast({ message: 'Pehle "Halls Setup" tab me kam se kam 1 Hall / Lawn add karein!', type: 'info' });
       setActiveTab('halls');
+      setHallHostelId(targetHostelId || (hostels[0]?._id || ''));
       setHallModalOpen(true);
       return;
     }
+    const hHostelId = h.hostel?._id || h.hostel;
+    const hHostelObj = hostels.find((x) => (x._id || x) === hHostelId) || activeHostel;
     const defaultRent =
       presetSlot === 'Morning' || presetSlot === 'Evening'
         ? Number(h.baseRentHalfDay || h.baseRentFullDay || 0)
+        : presetSlot === 'Custom'
+        ? Number(h.baseRentHourly || 0) * 6 || Number(h.baseRentHalfDay || h.baseRentFullDay || 0)
         : Number(h.baseRentFullDay || 0);
-    const gstDef = Boolean(activeHostel?.gstEnabled);
+    const gstDef = Boolean(hHostelObj?.gstEnabled);
     setEditingBookingId(null);
     setAvailabilityStatus(null);
     setBookingForm({
@@ -226,6 +254,8 @@ export default function BanquetHalls() {
       gstin: '',
       eventDate: presetDate || todayIst(),
       slotType: presetSlot,
+      customStartTime: '10:00',
+      customEndTime: '16:00',
       seatingStyle: h.seatingStyles?.[0] || 'Theater',
       expectedGuests: Math.min(100, h.capacityMax || 100),
       status: 'Confirmed',
@@ -236,9 +266,10 @@ export default function BanquetHalls() {
       addOns: [],
       discountAmount: 0,
       gstEnabled: gstDef,
-      gstRate: 18,
+      gstRate: Number(hHostelObj?.gstRate) || 18,
       taxInclusive: false,
       notes: '',
+      payments: [],
       initialAdvance: '',
       initialMethod: 'Cash',
       initialSplit: { cash: '', upi: '', card: '' },
@@ -262,6 +293,8 @@ export default function BanquetHalls() {
       gstin: b.gstin || '',
       eventDate: b.eventDate || todayIst(),
       slotType: b.slotType || 'Full Day',
+      customStartTime: extractIstTimeHm(b.startDateTime, '10:00'),
+      customEndTime: extractIstTimeHm(b.endDateTime, '16:00'),
       seatingStyle: b.seatingStyle || 'Theater',
       expectedGuests: b.expectedGuests || 50,
       status: b.status || 'Confirmed',
@@ -275,6 +308,7 @@ export default function BanquetHalls() {
       gstRate: b.gstRate ?? 18,
       taxInclusive: Boolean(b.taxInclusive),
       notes: b.notes || '',
+      payments: Array.isArray(b.payments) ? b.payments : [],
       initialAdvance: '',
       initialMethod: 'Cash',
       initialSplit: { cash: '', upi: '', card: '' },
@@ -287,10 +321,15 @@ export default function BanquetHalls() {
   useEffect(() => {
     if (!bookingModalOpen || !bookingForm?.hall || !bookingForm?.eventDate) return;
     let cancelled = false;
+    const customWin =
+      bookingForm.slotType === 'Custom'
+        ? buildCustomSlotWindow(bookingForm.eventDate, bookingForm.customStartTime, bookingForm.customEndTime)
+        : null;
     const params = new URLSearchParams({
       hall: bookingForm.hall,
       eventDate: bookingForm.eventDate,
       slotType: bookingForm.slotType || 'Full Day',
+      ...(customWin ? { startDateTime: customWin.startDateTime, endDateTime: customWin.endDateTime } : {}),
       ...(editingBookingId ? { excludeBookingId: editingBookingId } : {})
     });
     axios
@@ -302,7 +341,15 @@ export default function BanquetHalls() {
     return () => {
       cancelled = true;
     };
-  }, [bookingModalOpen, bookingForm?.hall, bookingForm?.eventDate, bookingForm?.slotType, editingBookingId]);
+  }, [
+    bookingModalOpen,
+    bookingForm?.hall,
+    bookingForm?.eventDate,
+    bookingForm?.slotType,
+    bookingForm?.customStartTime,
+    bookingForm?.customEndTime,
+    editingBookingId
+  ]);
 
   const handleToggleAddOnPackage = (pkg) => {
     if (!bookingForm) return;
@@ -349,12 +396,17 @@ export default function BanquetHalls() {
     }
     const advAmt = Math.round(Number(bookingForm.initialAdvance) || 0);
     if (!editingBookingId && advAmt > 0 && bookingForm.initialMethod === 'Mixed') {
-      const errMsg = validateSplitPayment(bookingForm.initialSplit, advAmt);
-      if (errMsg) {
-        toast({ message: errMsg, type: 'error' });
+      const splitRes = validateSplitPayment('Mixed', advAmt, bookingForm.initialSplit);
+      if (!splitRes.isValid) {
+        toast({ message: splitRes.error || 'Mixed split total advance amount ke barabar hona chahiye', type: 'error' });
         return;
       }
     }
+
+    const customWin =
+      bookingForm.slotType === 'Custom'
+        ? buildCustomSlotWindow(bookingForm.eventDate, bookingForm.customStartTime, bookingForm.customEndTime)
+        : null;
 
     setSavingBooking(true);
     try {
@@ -370,6 +422,7 @@ export default function BanquetHalls() {
         gstin: bookingForm.gstin,
         eventDate: bookingForm.eventDate,
         slotType: bookingForm.slotType,
+        ...(customWin ? { startDateTime: customWin.startDateTime, endDateTime: customWin.endDateTime } : {}),
         seatingStyle: bookingForm.seatingStyle,
         expectedGuests: Number(bookingForm.expectedGuests) || 50,
         status: bookingForm.status,
@@ -427,9 +480,9 @@ export default function BanquetHalls() {
       return;
     }
     if (payMethod === 'Mixed') {
-      const splitErr = validateSplitPayment(paySplit, amt);
-      if (splitErr) {
-        toast({ message: splitErr, type: 'error' });
+      const splitRes = validateSplitPayment('Mixed', amt, paySplit);
+      if (!splitRes.isValid) {
+        toast({ message: splitRes.error || 'Mixed split total payment amount ke barabar hona chahiye', type: 'error' });
         return;
       }
     }
@@ -474,15 +527,27 @@ export default function BanquetHalls() {
     }
   };
 
+  const handleQuickStatusChange = async (b, nextStatus) => {
+    try {
+      await axios.put(`${API}/api/banquet/bookings/${b._id}`, { status: nextStatus });
+      toast({ message: `${b.bookingNumber} marked as ${nextStatus}`, type: 'success' });
+      apiCache.invalidate('banquet');
+      fetchOverview(true);
+    } catch (err) {
+      toast({ message: err.response?.data?.message || 'Status update failed', type: 'error' });
+    }
+  };
+
   const handleSaveHall = async (e) => {
     e.preventDefault();
-    if (!targetHostelId && !editingHallId) {
-      toast({ message: 'Top navbar se ek specific Property select karein!', type: 'error' });
+    const resolvedHostelId = hallHostelId || targetHostelId;
+    if (!resolvedHostelId && !editingHallId) {
+      toast({ message: 'Please select a Property for this Hall!', type: 'error' });
       return;
     }
     try {
       const payload = {
-        hostel: targetHostelId,
+        hostel: resolvedHostelId,
         name: hallForm.name,
         hallType: hallForm.hallType,
         floor: hallForm.floor,
@@ -511,15 +576,28 @@ export default function BanquetHalls() {
     }
   };
 
+  const handleDeleteHall = async (h) => {
+    if (!window.confirm(`Delete hall "${h.name}"?`)) return;
+    try {
+      await axios.delete(`${API}/api/banquet/halls/${h._id}`);
+      toast({ message: `Hall "${h.name}" deleted`, type: 'success' });
+      apiCache.invalidate('banquet');
+      fetchOverview(true);
+    } catch (err) {
+      toast({ message: err.response?.data?.message || 'Failed to delete hall', type: 'error' });
+    }
+  };
+
   const handleSavePackage = async (e) => {
     e.preventDefault();
-    if (!targetHostelId && !editingPkgId) {
-      toast({ message: 'Top navbar se ek specific Property select karein!', type: 'error' });
+    const resolvedHostelId = pkgHostelId || targetHostelId;
+    if (!resolvedHostelId && !editingPkgId) {
+      toast({ message: 'Please select a Property for this Package!', type: 'error' });
       return;
     }
     try {
       const payload = {
-        hostel: targetHostelId,
+        hostel: resolvedHostelId,
         name: pkgForm.name,
         category: pkgForm.category,
         pricingModel: pkgForm.pricingModel,
@@ -808,6 +886,24 @@ export default function BanquetHalls() {
                       <MessageSquare size={13} />
                       <span>WhatsApp</span>
                     </a>
+                    {b.status === 'Confirmed' && (
+                      <button
+                        type="button"
+                        onClick={() => handleQuickStatusChange(b, 'In Progress')}
+                        className="px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-[11px] font-black cursor-pointer"
+                      >
+                        Start Event
+                      </button>
+                    )}
+                    {(b.status === 'Confirmed' || b.status === 'In Progress') && (
+                      <button
+                        type="button"
+                        onClick={() => handleQuickStatusChange(b, 'Completed')}
+                        className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-black cursor-pointer"
+                      >
+                        Complete
+                      </button>
+                    )}
                     {b.status !== 'Cancelled' && b.status !== 'Completed' && (
                       <button
                         type="button"
@@ -848,12 +944,20 @@ export default function BanquetHalls() {
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {halls.map((h) => {
                 const dayList = dayScheduleByHall[h._id] || [];
-                const isBookedSlot = (slot) =>
-                  dayList.find(
-                    (b) =>
-                      ['Confirmed', 'In Progress'].includes(b.status) &&
-                      (b.slotType === 'Full Day' || slot === 'Full Day' || b.slotType === slot)
-                  );
+                const isBookedSlot = (slot) => {
+                  const slotWinStart = new Date(`${scheduleDate}T${slot === 'Evening' ? '16:00' : '08:00'}:00+05:30`);
+                  const slotWinEnd = new Date(`${scheduleDate}T${slot === 'Morning' ? '14:00' : slot === 'Evening' ? '23:30' : '23:00'}:00+05:30`);
+                  return dayList.find((b) => {
+                    if (!['Confirmed', 'In Progress'].includes(b.status)) return false;
+                    if (b.slotType === 'Full Day' || slot === 'Full Day' || b.slotType === slot) return true;
+                    if (b.slotType === 'Custom' && b.startDateTime && b.endDateTime) {
+                      const bs = new Date(b.startDateTime);
+                      const be = new Date(b.endDateTime);
+                      return bs < slotWinEnd && be > slotWinStart;
+                    }
+                    return false;
+                  });
+                };
                 return (
                   <div key={h._id} className="border border-gray-200 rounded-2xl p-4 space-y-3 bg-gray-50/40">
                     <div className="flex items-center justify-between">
@@ -924,6 +1028,7 @@ export default function BanquetHalls() {
               type="button"
               onClick={() => {
                 setEditingHallId(null);
+                setHallHostelId(targetHostelId || (hostels[0]?._id || ''));
                 setHallForm({
                   name: '',
                   hallType: 'Banquet Hall',
@@ -981,6 +1086,7 @@ export default function BanquetHalls() {
                     type="button"
                     onClick={() => {
                       setEditingHallId(h._id);
+                      setHallHostelId(h.hostel?._id || h.hostel || targetHostelId);
                       setHallForm({
                         name: h.name,
                         hallType: h.hallType,
@@ -997,8 +1103,17 @@ export default function BanquetHalls() {
                       setHallModalOpen(true);
                     }}
                     className="p-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 cursor-pointer"
+                    title="Edit Hall"
                   >
                     <Edit3 size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteHall(h)}
+                    className="p-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 cursor-pointer"
+                    title="Delete Hall"
+                  >
+                    <Trash2 size={14} />
                   </button>
                 </div>
               </div>
@@ -1016,6 +1131,7 @@ export default function BanquetHalls() {
               type="button"
               onClick={() => {
                 setEditingPkgId(null);
+                setPkgHostelId(targetHostelId || (hostels[0]?._id || ''));
                 setPkgForm({
                   name: '',
                   category: 'Catering (Per Plate)',
@@ -1164,10 +1280,17 @@ export default function BanquetHalls() {
                     onChange={(e) => {
                       const st = e.target.value;
                       const sel = halls.find((h) => h._id === bookingForm.hall);
+                      const cw = buildCustomSlotWindow(bookingForm.eventDate, bookingForm.customStartTime, bookingForm.customEndTime);
                       setBookingForm((p) => ({
                         ...p,
                         slotType: st,
-                        hallRent: sel ? (st === 'Morning' || st === 'Evening' ? sel.baseRentHalfDay : sel.baseRentFullDay) : p.hallRent
+                        hallRent: sel
+                          ? st === 'Morning' || st === 'Evening'
+                            ? sel.baseRentHalfDay
+                            : st === 'Custom'
+                            ? (Number(sel.baseRentHourly) > 0 ? Math.round(sel.baseRentHourly * cw.hours) : sel.baseRentHalfDay)
+                            : sel.baseRentFullDay
+                          : p.hallRent
                       }));
                     }}
                     className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs font-bold"
@@ -1176,6 +1299,54 @@ export default function BanquetHalls() {
                   </select>
                 </div>
               </div>
+
+              {bookingForm.slotType === 'Custom' && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-indigo-50/70 border border-indigo-200 rounded-2xl p-3 items-end">
+                  <div>
+                    <label className="block text-[10px] font-black uppercase text-indigo-900 mb-1">Start Time</label>
+                    <input
+                      type="time"
+                      value={bookingForm.customStartTime || '10:00'}
+                      onChange={(e) => setBookingForm((p) => ({ ...p, customStartTime: e.target.value }))}
+                      className="w-full px-3 py-1.5 bg-white border border-indigo-300 rounded-xl text-xs font-black"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-black uppercase text-indigo-900 mb-1">End Time</label>
+                    <input
+                      type="time"
+                      value={bookingForm.customEndTime || '16:00'}
+                      onChange={(e) => setBookingForm((p) => ({ ...p, customEndTime: e.target.value }))}
+                      className="w-full px-3 py-1.5 bg-white border border-indigo-300 rounded-xl text-xs font-black"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    {(() => {
+                      const sel = halls.find((h) => h._id === bookingForm.hall);
+                      const cw = buildCustomSlotWindow(bookingForm.eventDate, bookingForm.customStartTime, bookingForm.customEndTime);
+                      return (
+                        <>
+                          <span className="text-[11px] font-black text-indigo-900">{cw.hours} hrs</span>
+                          {Number(sel?.baseRentHourly) > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setBookingForm((p) => ({
+                                  ...p,
+                                  hallRent: Math.round(Number(sel.baseRentHourly) * cw.hours)
+                                }))
+                              }
+                              className="px-2.5 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-[10px] font-black cursor-pointer"
+                            >
+                              Apply ₹{Number(sel.baseRentHourly)}/hr
+                            </button>
+                          )}
+                        </>
+                      );
+                    })()}
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
@@ -1312,7 +1483,16 @@ export default function BanquetHalls() {
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] font-black uppercase text-gray-500 mb-1">Plates Count</label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[10px] font-black uppercase text-gray-500">Plates Count</label>
+                      <button
+                        type="button"
+                        onClick={() => setBookingForm((p) => ({ ...p, plateCount: Number(p.expectedGuests) || 0 }))}
+                        className="text-[10px] font-black text-indigo-600 hover:underline cursor-pointer"
+                      >
+                        Sync Pax ({bookingForm.expectedGuests})
+                      </button>
+                    </div>
                     <input
                       type="number"
                       min="0"
@@ -1444,13 +1624,27 @@ export default function BanquetHalls() {
                       <span>Apply GST</span>
                     </label>
                     {bookingForm.gstEnabled && (
-                      <select
-                        value={bookingForm.gstRate}
-                        onChange={(e) => setBookingForm((p) => ({ ...p, gstRate: Number(e.target.value) }))}
-                        className="w-full px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg text-xs font-black"
-                      >
-                        {[5, 12, 18].map((r) => <option key={r} value={r}>{r}% GST</option>)}
-                      </select>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={bookingForm.gstRate}
+                          onChange={(e) => setBookingForm((p) => ({ ...p, gstRate: Number(e.target.value) }))}
+                          className="flex-1 px-2 py-1.5 bg-white border border-gray-300 rounded-lg text-xs font-black"
+                        >
+                          {[5, 12, 18].map((r) => <option key={r} value={r}>{r}% GST</option>)}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => setBookingForm((p) => ({ ...p, taxInclusive: !p.taxInclusive }))}
+                          className={`px-2 py-1.5 rounded-lg text-[10px] font-black border cursor-pointer shrink-0 ${
+                            bookingForm.taxInclusive
+                              ? 'bg-indigo-600 text-white border-indigo-700'
+                              : 'bg-white text-gray-700 border-gray-300'
+                          }`}
+                          title="Toggle Exclusive (+GST) vs Inclusive (Tax inside total)"
+                        >
+                          {bookingForm.taxInclusive ? 'Incl.' : '+Excl.'}
+                        </button>
+                      </div>
                     )}
                   </div>
                   <div className="text-xs font-bold text-gray-600">
@@ -1480,16 +1674,53 @@ export default function BanquetHalls() {
                       />
                     </div>
                     <div className="sm:col-span-2">
-                      <PaymentMethodSelector
-                        value={bookingForm.initialMethod}
-                        onChange={(m) => setBookingForm((p) => ({ ...p, initialMethod: m }))}
-                        splitValues={bookingForm.initialSplit}
-                        onSplitChange={(sp) => setBookingForm((p) => ({ ...p, initialSplit: sp }))}
-                        totalAmount={Number(bookingForm.initialAdvance) || 0}
-                        options={['Cash', 'UPI', 'Card', 'Bank Transfer', 'Mixed']}
-                        compact
-                      />
+                      {(() => {
+                        const selHall = halls.find((h) => h._id === bookingForm.hall);
+                        const hId = selHall?.hostel?._id || selHall?.hostel;
+                        const hObj = hostels.find((x) => (x._id || x) === hId) || activeHostel;
+                        return (
+                          <PaymentMethodSelector
+                            paymentMethod={bookingForm.initialMethod}
+                            onChangeMethod={(m) => setBookingForm((p) => ({ ...p, initialMethod: m }))}
+                            splitBreakdown={bookingForm.initialSplit}
+                            onChangeSplit={(sp) => setBookingForm((p) => ({ ...p, initialSplit: sp }))}
+                            totalAmount={Number(bookingForm.initialAdvance) || 0}
+                            allowBankTransfer={true}
+                            qrDetails={{
+                              roomNumber: 'ADVANCE',
+                              guestName: bookingForm.clientName || 'Banquet Client',
+                              hostel: hObj
+                            }}
+                          />
+                        );
+                      })()}
                     </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Recorded Payments History (inside Edit Event Folio modal) */}
+              {editingBookingId && Array.isArray(bookingForm.payments) && bookingForm.payments.length > 0 && (
+                <div className="border border-gray-200 bg-gray-50/70 rounded-2xl p-3 space-y-2">
+                  <div className="text-[10px] font-black uppercase tracking-wider text-gray-600">
+                    Recorded Payment Receipts ({bookingForm.payments.length})
+                  </div>
+                  <div className="divide-y divide-gray-200 max-h-36 overflow-y-auto">
+                    {bookingForm.payments.map((pmt, i) => (
+                      <div key={pmt._id || i} className="py-1.5 flex items-center justify-between text-xs gap-2">
+                        <div className="min-w-0">
+                          <span className="font-black text-gray-900">{pmt.paymentMethod}</span>
+                          {pmt.referenceNo ? <span className="text-gray-500 ml-1.5">• Ref: {pmt.referenceNo}</span> : null}
+                          {pmt.notes ? <span className="text-gray-500 ml-1.5">({pmt.notes})</span> : null}
+                          <div className="text-[10px] text-gray-400">
+                            {pmt.paidAt ? format(new Date(pmt.paidAt), 'dd MMM yyyy, hh:mm a') : ''}
+                          </div>
+                        </div>
+                        <span className="font-mono font-black text-emerald-700 shrink-0">
+                          ₹{Number(pmt.amount || 0).toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
@@ -1540,24 +1771,25 @@ export default function BanquetHalls() {
                 />
               </div>
               <PaymentMethodSelector
-                value={payMethod}
-                onChange={setPayMethod}
-                splitValues={paySplit}
-                onSplitChange={setPaySplit}
+                paymentMethod={payMethod}
+                onChangeMethod={setPayMethod}
+                splitBreakdown={paySplit}
+                onChangeSplit={setPaySplit}
                 totalAmount={Number(payAmount) || 0}
-                options={['Cash', 'UPI', 'Card', 'Bank Transfer', 'Mixed']}
-                compact
+                allowBankTransfer={true}
+                qrDetails={{
+                  roomNumber: payModalBooking.bookingNumber,
+                  guestName: payModalBooking.clientName,
+                  hostel: payModalBooking.hostel || activeHostel
+                }}
               />
-              {payMethod === 'UPI' && (payModalBooking.hostel?.upiId || activeHostel?.upiId) && Number(payAmount) > 0 && (
-                <div className="flex justify-center py-2">
-                  <DynamicUpiQr
-                    upiId={payModalBooking.hostel?.upiId || activeHostel?.upiId}
-                    payeeName={payModalBooking.hostel?.upiPayeeName || activeHostel?.name}
-                    amount={Number(payAmount)}
-                    note={`Banquet ${payModalBooking.bookingNumber}`}
-                  />
-                </div>
-              )}
+              <input
+                type="text"
+                placeholder="Reference / UTR No. (Optional)"
+                value={payRef}
+                onChange={(e) => setPayRef(e.target.value)}
+                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs font-semibold"
+              />
               <input
                 type="text"
                 placeholder="Transaction / Reference Note (Optional)"
@@ -1587,6 +1819,20 @@ export default function BanquetHalls() {
               <button type="button" onClick={() => setHallModalOpen(false)} className="p-1.5 rounded-full hover:bg-gray-100 cursor-pointer"><X size={16} /></button>
             </div>
             <form onSubmit={handleSaveHall} className="space-y-3">
+              {!editingHallId && globalProperty === 'all' && hostels.length > 1 && (
+                <div>
+                  <label className="block text-[10px] font-black uppercase text-gray-500 mb-1">Property *</label>
+                  <select
+                    value={hallHostelId}
+                    onChange={(e) => setHallHostelId(e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs font-bold"
+                  >
+                    {hostels.map((h) => (
+                      <option key={h._id} value={h._id}>{h.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-black uppercase text-gray-500 mb-1">Hall Name *</label>
@@ -1653,6 +1899,20 @@ export default function BanquetHalls() {
               <button type="button" onClick={() => setPkgModalOpen(false)} className="p-1.5 rounded-full hover:bg-gray-100 cursor-pointer"><X size={16} /></button>
             </div>
             <form onSubmit={handleSavePackage} className="space-y-3">
+              {!editingPkgId && globalProperty === 'all' && hostels.length > 1 && (
+                <div>
+                  <label className="block text-[10px] font-black uppercase text-gray-500 mb-1">Property *</label>
+                  <select
+                    value={pkgHostelId}
+                    onChange={(e) => setPkgHostelId(e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs font-bold"
+                  >
+                    {hostels.map((h) => (
+                      <option key={h._id} value={h._id}>{h.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className="block text-[10px] font-black uppercase text-gray-500 mb-1">Package Name *</label>
                 <input type="text" required value={pkgForm.name} onChange={(e) => setPkgForm((p) => ({ ...p, name: e.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs font-bold" placeholder="e.g. Gold Veg Wedding Thali / Floral Stage + DJ" />
