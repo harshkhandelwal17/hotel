@@ -25,11 +25,13 @@ const liveHandles = {
 
 export const DEFAULT_PRINTER_CONFIG = {
   paperWidth: '80mm',         // '80mm' | '58mm' | 'a4'
-  billTransport: 'browser',   // 'browser' | 'usb' | 'serial' | 'bluetooth' | 'wifi_bridge' | 'wifi_server'
+  billTransport: 'browser',   // 'os_bridge' | 'wifi_bridge' | 'usb' | 'bluetooth' | 'serial' | 'wifi_server' | 'browser'
+  billPrinterName: '',        // Installed OS printer name e.g. 'POS-80', 'EPSON TM-T82'
   billPrinterIp: '',          // e.g. '192.168.1.200'
   billPrinterPort: 9100,
   serialBaudRate: 9600,       // 9600 | 19200 | 38400 | 115200
-  kotMode: 'same',            // 'same' | 'browser' | 'wifi_bridge' | 'wifi_server'
+  kotMode: 'same',            // 'same' | 'os_bridge' | 'wifi_bridge' | 'wifi_server' | 'browser'
+  kotPrinterName: '',         // Optional separate OS printer for kitchen KOT
   kotPrinterIp: '',
   kotPrinterPort: 9100,
   bridgeUrl: LOCAL_BRIDGE_URL,
@@ -37,7 +39,8 @@ export const DEFAULT_PRINTER_CONFIG = {
   autoCut: true,
   openDrawerOnCash: false,
   autoPrintOnSettle: true,
-  autoPrintKot: true
+  autoPrintKot: true,
+  skipPreviewOnSettle: false  // Turbo Mode: skip post-bill modal popup for instant Petpooja-speed next order
 };
 
 export function getPrinterConfig() {
@@ -556,6 +559,25 @@ async function sendBytesBluetooth(bytes) {
   }
 }
 
+async function sendBytesOsBridge(bytes, { bridgeUrl, printerName }) {
+  if (!String(printerName || '').trim()) {
+    throw new Error('OS Printer select nahi hai. Printer Setup me printer name chunein.');
+  }
+  const url = `${(bridgeUrl || LOCAL_BRIDGE_URL).replace(/\/$/, '')}/print-raw`;
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      printerName: String(printerName).trim(),
+      dataBase64: uint8ToBase64(bytes)
+    })
+  });
+  const json = await resp.json().catch(() => ({}));
+  if (!resp.ok || !json.success) {
+    throw new Error(json.message || 'NX Print Agent se OS printer unreachable hai.');
+  }
+}
+
 async function sendBytesWifiBridge(bytes, { bridgeUrl, host, port = 9100 }) {
   const url = `${(bridgeUrl || LOCAL_BRIDGE_URL).replace(/\/$/, '')}/print-raw`;
   const resp = await fetch(url, {
@@ -595,10 +617,12 @@ async function sendBytesWifiServer(bytes, { host, port = 9100, apiBase, token })
 export async function dispatchRawEscPos(bytes, transport, cfg = getPrinterConfig(), isKot = false) {
   const host = isKot ? (cfg.kotPrinterIp || cfg.billPrinterIp) : cfg.billPrinterIp;
   const port = isKot ? (cfg.kotPrinterPort || cfg.billPrinterPort || 9100) : (cfg.billPrinterPort || 9100);
+  const printerName = isKot ? (cfg.kotPrinterName || cfg.billPrinterName) : cfg.billPrinterName;
   const token = (() => {
     try { return localStorage.getItem('token') || ''; } catch { return ''; }
   })();
 
+  if (transport === 'os_bridge') return sendBytesOsBridge(bytes, { bridgeUrl: cfg.bridgeUrl, printerName });
   if (transport === 'usb') return sendBytesUsb(bytes);
   if (transport === 'serial') return sendBytesSerial(bytes, cfg.serialBaudRate);
   if (transport === 'bluetooth') return sendBytesBluetooth(bytes);
@@ -646,29 +670,48 @@ export async function tryDirectThermalPrint({ kind = 'receipt', order, hostel, f
 export async function pingLocalBridge(bridgeUrl = LOCAL_BRIDGE_URL) {
   try {
     const resp = await fetch(`${bridgeUrl.replace(/\/$/, '')}/health`, { method: 'GET' });
-    if (!resp.ok) return { online: false };
+    if (!resp.ok) return { online: false, printers: [] };
     const data = await resp.json().catch(() => ({}));
     return { online: true, ...data };
   } catch {
-    return { online: false };
+    return { online: false, printers: [] };
+  }
+}
+
+export async function fetchBridgePrinters(bridgeUrl = LOCAL_BRIDGE_URL) {
+  try {
+    const resp = await fetch(`${bridgeUrl.replace(/\/$/, '')}/printers`, { method: 'GET' });
+    if (!resp.ok) return [];
+    const data = await resp.json().catch(() => ({}));
+    return Array.isArray(data?.printers) ? data.printers : [];
+  } catch {
+    return [];
   }
 }
 
 // =============================================================================
-// 4. DOWNLOADABLE 1-FILE ZERO-DEPENDENCY LOCAL PRINT BRIDGE (Windows / Mac)
+// 4. DOWNLOADABLE 1-FILE ZERO-DEPENDENCY LOCAL PRINT AGENT (Windows / Mac / Linux)
+// Supports: (1) Any OS-installed USB/Driver/Shared Printer by Name + (2) Wi-Fi/LAN IP:9100
 // =============================================================================
 export function downloadLocalPrintBridgeScript() {
   const scriptContent = `#!/usr/bin/env node
 /**
- * NX Hotel Local Thermal Print Bridge (Zero dependencies)
- * Runs on Reception Counter PC (Windows / macOS / Linux)
- * Enables 100% silent instant printing to ANY Wi-Fi / Ethernet LAN Printer (IP:9100)
- * Run: node nx-print-bridge.cjs
+ * NX Hotel Print Agent (Petpooja / Enterprise Grade - Zero dependencies)
+ * Runs silently on Counter PC (Windows / macOS / Linux)
+ * Supports:
+ *   1. ANY OS-installed Thermal Printer by Name (USB, Bluetooth COM, Shared) - zero driver change!
+ *   2. ANY Wi-Fi / Ethernet LAN Printer via IP:9100
+ * Run once: node nx-print-bridge.cjs
  */
 const http = require('http');
 const net = require('net');
+const os = require('os');
+const fs = require('fs');
+const path = require('path');
+const { execFile } = require('child_process');
 
 const PORT = Number(process.env.NX_BRIDGE_PORT || 9199);
+const IS_WIN = process.platform === 'win32';
 
 function isPrivateOrLocalIp(host) {
   const h = String(host || '').trim();
@@ -682,7 +725,111 @@ function isPrivateOrLocalIp(host) {
   return false;
 }
 
-const server = http.createServer((req, res) => {
+function listOsPrinters() {
+  return new Promise((resolve) => {
+    if (IS_WIN) {
+      execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', 'Get-Printer | Select-Object -ExpandProperty Name'], { timeout: 4000 }, (err, stdout) => {
+        if (err || !stdout) return resolve([]);
+        const names = stdout.split(/\\r?\\n/).map(s => s.trim()).filter(Boolean);
+        resolve(Array.from(new Set(names)));
+      });
+    } else {
+      execFile('lpstat', ['-p'], { timeout: 4000 }, (err, stdout) => {
+        if (err || !stdout) return resolve([]);
+        const names = stdout.split(/\\r?\\n/)
+          .map(line => {
+            const m = /^printer\\s+(\\S+)/i.exec(line.trim());
+            return m ? m[1] : '';
+          })
+          .filter(Boolean);
+        resolve(Array.from(new Set(names)));
+      });
+    }
+  });
+}
+
+function printToOsSpooler(printerName, buf) {
+  return new Promise((resolve, reject) => {
+    const cleanName = String(printerName || '').trim();
+    if (!cleanName || /[\\r\\n"'\`$&|;]/.test(cleanName)) {
+      return reject(new Error('Invalid printer name'));
+    }
+    const tmpFile = path.join(os.tmpdir(), 'nx_escpos_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7) + '.bin');
+    fs.writeFile(tmpFile, buf, (wErr) => {
+      if (wErr) return reject(wErr);
+      const cleanup = () => { fs.unlink(tmpFile, () => {}); };
+
+      if (IS_WIN) {
+        // Native Win32 winspool.Drv WritePrinter (exact RAW ESC/POS spooler used by enterprise POS)
+        const escapedPrinter = cleanName.replace(/'/g, "''");
+        const escapedFile = tmpFile.replace(/'/g, "''");
+        const ps = \`
+Add-Type -TypeDefinition @"
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+public class NxRawPrint {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+  public class DOCINFOA {
+    [MarshalAs(UnmanagedType.LPStr)] public string pDocName;
+    [MarshalAs(UnmanagedType.LPStr)] public string pOutputFile;
+    [MarshalAs(UnmanagedType.LPStr)] public string pDataType;
+  }
+  [DllImport("winspool.Drv", EntryPoint = "OpenPrinterA", SetLastError = true, CharSet = CharSet.Ansi)]
+  public static extern bool OpenPrinter(string szPrinter, out IntPtr hPrinter, IntPtr pd);
+  [DllImport("winspool.Drv", EntryPoint = "ClosePrinter", SetLastError = true)]
+  public static extern bool ClosePrinter(IntPtr hPrinter);
+  [DllImport("winspool.Drv", EntryPoint = "StartDocPrinterA", SetLastError = true, CharSet = CharSet.Ansi)]
+  public static extern bool StartDocPrinter(IntPtr hPrinter, Int32 level, [In, MarshalAs(UnmanagedType.LPStruct)] DOCINFOA di);
+  [DllImport("winspool.Drv", EntryPoint = "EndDocPrinter", SetLastError = true)]
+  public static extern bool EndDocPrinter(IntPtr hPrinter);
+  [DllImport("winspool.Drv", EntryPoint = "StartPagePrinter", SetLastError = true)]
+  public static extern bool StartPagePrinter(IntPtr hPrinter);
+  [DllImport("winspool.Drv", EntryPoint = "EndPagePrinter", SetLastError = true)]
+  public static extern bool EndPagePrinter(IntPtr hPrinter);
+  [DllImport("winspool.Drv", EntryPoint = "WritePrinter", SetLastError = true)]
+  public static extern bool WritePrinter(IntPtr hPrinter, IntPtr pBytes, Int32 dwCount, out Int32 dwWritten);
+
+  public static void SendFile(string printer, string file) {
+    byte[] bytes = File.ReadAllBytes(file);
+    IntPtr hPrinter;
+    if (!OpenPrinter(printer, out hPrinter, IntPtr.Zero)) throw new Exception("OpenPrinter failed: " + Marshal.GetLastWin32Error());
+    try {
+      DOCINFOA di = new DOCINFOA { pDocName = "NX POS Receipt", pDataType = "RAW" };
+      if (!StartDocPrinter(hPrinter, 1, di)) throw new Exception("StartDocPrinter failed");
+      try {
+        StartPagePrinter(hPrinter);
+        IntPtr ptr = Marshal.AllocCoTaskMem(bytes.Length);
+        try {
+          Marshal.Copy(bytes, 0, ptr, bytes.Length);
+          int written;
+          if (!WritePrinter(hPrinter, ptr, bytes.Length, out written)) throw new Exception("WritePrinter failed");
+        } finally { Marshal.FreeCoTaskMem(ptr); }
+        EndPagePrinter(hPrinter);
+      } finally { EndDocPrinter(hPrinter); }
+    } finally { ClosePrinter(hPrinter); }
+  }
+}
+"@
+[NxRawPrint]::SendFile('\${escapedPrinter}', '\${escapedFile}')
+\`;
+        execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 6000 }, (err, _out, stderr) => {
+          cleanup();
+          if (err) return reject(new Error(stderr || err.message || 'Windows RAW spool failed'));
+          resolve({ method: 'win32_raw', bytes: buf.length });
+        });
+      } else {
+        execFile('lp', ['-d', cleanName, '-o', 'raw', tmpFile], { timeout: 5000 }, (err, _out, stderr) => {
+          cleanup();
+          if (err) return reject(new Error(stderr || err.message || 'CUPS raw print failed'));
+          resolve({ method: 'cups_raw', bytes: buf.length });
+        });
+      }
+    });
+  });
+}
+
+const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
@@ -695,7 +842,13 @@ const server = http.createServer((req, res) => {
 
   if (req.method === 'GET' && req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ success: true, service: 'nx-print-bridge', version: '1.0.0' }));
+    return res.end(JSON.stringify({ success: true, service: 'nx-print-agent', platform: process.platform, version: '2.0.0' }));
+  }
+
+  if (req.method === 'GET' && req.url === '/printers') {
+    const printers = await listOsPrinters();
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ success: true, printers }));
   }
 
   if (req.method === 'POST' && req.url === '/print-raw') {
@@ -704,14 +857,25 @@ const server = http.createServer((req, res) => {
       body += chunk;
       if (body.length > 1024 * 1024) req.destroy();
     });
-    req.on('end', () => {
+    req.on('end', async () => {
       try {
-        const { host, port = 9100, dataBase64 } = JSON.parse(body || '{}');
+        const { printerName, host, port = 9100, dataBase64 } = JSON.parse(body || '{}');
+        const buf = Buffer.from(String(dataBase64 || ''), 'base64');
+        if (!buf.length) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ success: false, message: 'Empty print buffer' }));
+        }
+
+        if (printerName) {
+          const info = await printToOsSpooler(printerName, buf);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ success: true, ...info }));
+        }
+
         if (!isPrivateOrLocalIp(host)) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
-          return res.end(JSON.stringify({ success: false, message: 'Valid local LAN Printer IP required (e.g. 192.168.1.200)' }));
+          return res.end(JSON.stringify({ success: false, message: 'Valid local LAN Printer IP or OS Printer Name required' }));
         }
-        const buf = Buffer.from(String(dataBase64 || ''), 'base64');
         const sock = new net.Socket();
         let finished = false;
         const done = (status, payload) => {
@@ -726,11 +890,11 @@ const server = http.createServer((req, res) => {
         sock.on('timeout', () => done(504, { success: false, message: 'Printer timeout (check Wi-Fi/LAN cable)' }));
         sock.connect(Number(port) || 9100, host, () => {
           sock.write(buf, () => {
-            sock.end(() => done(200, { success: true, bytes: buf.length }));
+            sock.end(() => done(200, { success: true, method: 'tcp_9100', bytes: buf.length }));
           });
         });
       } catch (e) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ success: false, message: e.message }));
       }
     });
@@ -742,8 +906,8 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log('[NX Print Bridge] Running silently on http://127.0.0.1:' + PORT);
-  console.log('[NX Print Bridge] Ready for Wi-Fi / LAN 9100 ESC/POS printers!');
+  console.log('[NX Print Agent v2] Running silently on http://127.0.0.1:' + PORT);
+  console.log('[NX Print Agent v2] Supports ALL Windows/Mac USB Printers + Wi-Fi/LAN 9100!');
 });
 `;
   const blob = new Blob([scriptContent], { type: 'application/javascript' });
@@ -751,6 +915,22 @@ server.listen(PORT, '127.0.0.1', () => {
   const a = document.createElement('a');
   a.href = url;
   a.download = 'nx-print-bridge.cjs';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function downloadBridgeStarterBatch(type = 'win') {
+  const isWin = type === 'win';
+  const content = isWin
+    ? `@echo off\r\ntitle NX Hotel Print Agent (Keep Minimized)\r\necho Starting NX Hotel Print Agent on http://127.0.0.1:9199...\r\nnode "%~dp0nx-print-bridge.cjs"\r\npause\r\n`
+    : `#!/bin/bash\ncd "$(dirname "$0")"\necho "Starting NX Hotel Print Agent..."\nnode ./nx-print-bridge.cjs\n`;
+  const blob = new Blob([content], { type: 'text/plain' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = isWin ? 'start-nx-print-agent.bat' : 'start-nx-print-agent.command';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

@@ -190,6 +190,7 @@ export default function RestaurantPos() {
   const [showUpiModal, setShowUpiModal] = useState(false);
   const [pendingOrderPayload, setPendingOrderPayload] = useState(null);
   const [completedOrder, setCompletedOrder] = useState(null);
+  const [lastSettledOrder, setLastSettledOrder] = useState(null);
   const [showFssaiModal, setShowFssaiModal] = useState(false);
   const [tempFssai, setTempFssai] = useState('');
 
@@ -917,6 +918,7 @@ export default function RestaurantPos() {
       // Refresh orders
       fetchOrders(activeHostelId);
       clearCart();
+      setTimeout(() => searchInputRef.current?.focus(), 30);
     } catch (err) {
       toast({ message: (isHindi ? 'KOT भेजने में त्रुटि: ' : 'Failed to send KOT: ') + (err.response?.data?.message || err.message), type: 'error' });
     } finally {
@@ -961,6 +963,41 @@ export default function RestaurantPos() {
     toast({ message: isHindi ? '🖨️ बिल प्रिंट हो रहा है...' : '🖨️ Printing bill receipt...', type: 'info' });
   };
 
+  // Shared helper: settle print, Turbo no-popup mode, cart reset & instant cursor focus
+  const finalizeSettledOrder = (orderDoc, { clearCartMode = 'always', targetOrderId = null, customToast = null } = {}) => {
+    if (!orderDoc) return;
+    if (printerConfig.autoPrintOnSettle !== false) {
+      if (preferredPrintFormat === '80mm' || preferredPrintFormat === '58mm') {
+        printRestaurantReceipt(orderDoc, currentHostelDoc, preferredPrintFormat);
+      } else {
+        printRestaurantGstInvoice(orderDoc, currentHostelDoc);
+      }
+    }
+    playPosSound('success', soundEnabled);
+    setLastSettledOrder(orderDoc);
+    if (!printerConfig.skipPreviewOnSettle) {
+      setCompletedOrder(orderDoc);
+    } else {
+      setTimeout(() => {
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select?.();
+      }, 30);
+    }
+    if (clearCartMode === 'always') {
+      clearCart();
+    } else if (clearCartMode === 'if_active' && targetOrderId && activeRunningOrderId === targetOrderId) {
+      clearCart();
+    } else if (clearCartMode === 'null_running') {
+      setActiveRunningOrderId(null);
+    }
+    apiCache.invalidate();
+    fetchOrders(activeHostelId);
+    toast({
+      message: customToast || (isHindi ? `⚡ बिल #${orderDoc.orderNumber} तैयार एवं प्रिंट हुआ!` : `⚡ Bill #${orderDoc.orderNumber} printed & settled!`),
+      type: 'success'
+    });
+  };
+
   // ⚡ DIRECT QUICK SETTLE FOR ANY RUNNING ORDER
   const handleDirectQuickSettle = async (order, method) => {
     if (!order?._id) return;
@@ -973,23 +1010,13 @@ export default function RestaurantPos() {
         guestPhone: order.guestPhone
       });
       const settled = res.data?.data;
-      if (printerConfig.autoPrintOnSettle !== false) {
-        if (preferredPrintFormat === '80mm' || preferredPrintFormat === '58mm') {
-          printRestaurantReceipt(settled, currentHostelDoc, preferredPrintFormat);
-        } else {
-          printRestaurantGstInvoice(settled, currentHostelDoc);
-        }
-      }
-      playPosSound('success', soundEnabled);
-      setCompletedOrder(settled);
       setSettleModalOrder(null);
       if (lastKotOrder?._id === order._id) setLastKotOrder(null);
-      if (activeRunningOrderId === order._id) {
-        clearCart();
-      }
-      apiCache.invalidate();
-      fetchOrders(activeHostelId);
-      toast({ message: isHindi ? `⚡ ऑर्डर #${settled.orderNumber} सेटल हुआ!` : `⚡ Order #${settled.orderNumber} settled successfully!`, type: 'success' });
+      finalizeSettledOrder(settled, {
+        clearCartMode: 'if_active',
+        targetOrderId: order._id,
+        customToast: isHindi ? `⚡ ऑर्डर #${settled.orderNumber} सेटल हुआ!` : `⚡ Order #${settled.orderNumber} settled!`
+      });
     } catch (err) {
       toast({ message: (isHindi ? 'सेटलमेंट में त्रुटि: ' : 'Failed to settle: ') + (err.response?.data?.message || err.message), type: 'error' });
     } finally {
@@ -1111,23 +1138,10 @@ export default function RestaurantPos() {
         createdOrder = res.data?.data;
       }
 
-      // Auto-trigger professional thermal slip print!
-      if (printerConfig.autoPrintOnSettle !== false) {
-        if (preferredPrintFormat === '80mm' || preferredPrintFormat === '58mm') {
-          printRestaurantReceipt(createdOrder, currentHostelDoc, preferredPrintFormat);
-        } else {
-          printRestaurantGstInvoice(createdOrder, currentHostelDoc);
-        }
-      }
-
-      // Open the on-screen bill success & print preview modal
-      setCompletedOrder(createdOrder);
-      toast({ message: isHindi ? '⚡ बिल सफलतापूर्वक जनरेट एवं प्रिंट हुआ!' : '⚡ Bill generated & printed successfully!', type: 'success' });
-
-      // Reset cart & invalidate shared cache so Checkout sees Room Folio charges immediately
-      clearCart();
-      apiCache.invalidate();
-      fetchOrders(activeHostelId);
+      finalizeSettledOrder(createdOrder, {
+        clearCartMode: 'always',
+        customToast: isHindi ? `⚡ बिल #${createdOrder.orderNumber} प्रिंट हुआ!` : `⚡ Bill #${createdOrder.orderNumber} generated & printed!`
+      });
     } catch (err) {
       toast({ message: (isHindi ? 'ऑर्डर में त्रुटि: ' : 'Order failed: ') + (err.response?.data?.message || err.message), type: 'error' });
     } finally {
@@ -1172,22 +1186,10 @@ export default function RestaurantPos() {
         orderDoc = res.data?.data;
       }
 
-      if (printerConfig.autoPrintOnSettle !== false) {
-        if (preferredPrintFormat === '80mm' || preferredPrintFormat === '58mm') {
-          printRestaurantReceipt(orderDoc, currentHostelDoc, preferredPrintFormat);
-        } else {
-          printRestaurantGstInvoice(orderDoc, currentHostelDoc);
-        }
-      }
-      setCompletedOrder(orderDoc);
-      toast({ message: isHindi ? 'यूपीआई भुगतान एवं बिल सफल!' : 'UPI payment & bill printed!', type: 'success' });
-      if (pendingOrderPayload.isQuickSettle) {
-        setActiveRunningOrderId(null);
-      } else {
-        clearCart();
-      }
-      apiCache.invalidate();
-      fetchOrders(activeHostelId);
+      finalizeSettledOrder(orderDoc, {
+        clearCartMode: pendingOrderPayload.isQuickSettle ? 'null_running' : 'always',
+        customToast: isHindi ? 'यूपीआई भुगतान एवं बिल सफल!' : 'UPI payment & bill printed!'
+      });
     } catch (err) {
       toast({ message: err.message, type: 'error' });
     } finally {
@@ -1427,26 +1429,52 @@ export default function RestaurantPos() {
 
         {/* Property Selector, FSSAI Badge & Tabs */}
         <div className="flex flex-wrap items-center gap-2">
+          {/* Last Settled Bill Quick Actions (Instant Reprint/Preview in Turbo Mode) */}
+          {lastSettledOrder && (
+            <div className="hidden xl:flex items-center gap-1 bg-emerald-50 border border-emerald-200 px-2 py-1 rounded-xl text-[11px] font-bold text-emerald-900">
+              <span className="font-mono">#{lastSettledOrder.orderNumber}</span>
+              <button
+                type="button"
+                onClick={() => handleDirectPrintBill(lastSettledOrder)}
+                className="px-1.5 py-0.5 bg-white hover:bg-emerald-100 rounded-lg border border-emerald-300 cursor-pointer"
+                title="Reprint Last Bill"
+              >
+                🖨️
+              </button>
+              <button
+                type="button"
+                onClick={() => setCompletedOrder(lastSettledOrder)}
+                className="px-1.5 py-0.5 bg-white hover:bg-emerald-100 rounded-lg border border-emerald-300 cursor-pointer"
+                title="Preview / WhatsApp Share"
+              >
+                👁️
+              </button>
+            </div>
+          )}
+
           {/* Printer Setup & Connection Trigger */}
           <button
             type="button"
             onClick={() => setShowPrinterModal(true)}
             className="px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-all bg-slate-900 hover:bg-black text-white border-slate-900 shadow-2xs"
-            title="Configure Wi-Fi / USB / Bluetooth Thermal Printer"
+            title="Configure OS Print Agent / Wi-Fi / USB / Bluetooth Thermal Printer"
           >
             <Printer size={13} className="text-orange-400" />
             <span>
               {preferredPrintFormat.toUpperCase()} • {
-                printerConfig.billTransport === 'wifi_bridge' || printerConfig.billTransport === 'wifi_server'
-                  ? 'Wi-Fi'
-                  : printerConfig.billTransport === 'usb'
-                    ? 'USB'
-                    : printerConfig.billTransport === 'bluetooth'
-                      ? 'BT'
-                      : printerConfig.billTransport === 'serial'
-                        ? 'COM'
-                        : 'Printer'
+                printerConfig.billTransport === 'os_bridge'
+                  ? 'Agent'
+                  : (printerConfig.billTransport === 'wifi_bridge' || printerConfig.billTransport === 'wifi_server')
+                    ? 'Wi-Fi'
+                    : printerConfig.billTransport === 'usb'
+                      ? 'USB'
+                      : printerConfig.billTransport === 'bluetooth'
+                        ? 'BT'
+                        : printerConfig.billTransport === 'serial'
+                          ? 'COM'
+                          : 'Printer'
               }
+              {printerConfig.skipPreviewOnSettle ? ' ⚡' : ''}
             </span>
           </button>
 
