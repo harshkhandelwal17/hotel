@@ -336,15 +336,14 @@ exports.createStay = async (req, res, next) => {
 const checkGroupNeedsRebalance = (items) => {
   if (!items || items.length <= 1) return false;
   const hasOverpaid = items.some(s => (Number(s.paidAmount) || 0) > (Number(s.totalAmount) || 0));
-  const singleHoldingAll = items.filter(s => (Number(s.paidAmount) || 0) > 0).length === 1 &&
-    items.some(s => (Number(s.paidAmount) || 0) === 0);
   const hasZeroTariffSkew = items.some(s => (Number(s.totalAmount) || 0) === 0) &&
     items.some(s => (Number(s.totalAmount) || 0) > 0);
-  return hasOverpaid || singleHoldingAll || hasZeroTariffSkew;
+  return hasOverpaid || hasZeroTariffSkew;
 };
 
 // ---------------------------------------------------------------------------
 // Helper: evenly & proportionately distribute advance across rooms in a group
+// Without inflating or overwriting valid multi-room Payment ledger documents
 // ---------------------------------------------------------------------------
 const autoRebalanceGroupStays = async (groupId) => {
   if (!groupId) return;
@@ -359,11 +358,17 @@ const autoRebalanceGroupStays = async (groupId) => {
     }).lean();
 
     const totalPaid = groupPayments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0);
+    const totalStaysPaid = groupStays.reduce((acc, s) => acc + (Number(s.paidAmount) || 0), 0);
     let totalTariff = groupStays.reduce((acc, s) => acc + (Number(s.totalAmount) || 0), 0);
 
-    // If some rooms in this group have totalAmount === 0 while group totalTariff > 0,
-    // rebalance totalAmount equally across all rooms so no room gets 0 tariff
+    // If stays already sum up to recorded payments and no room is overpaid or 0-tariff skewed, leave intact
+    const hasOverpaid = groupStays.some(s => (Number(s.paidAmount) || 0) > (Number(s.totalAmount) || 0));
     const hasZeroTariffSkew = groupStays.some(s => (Number(s.totalAmount) || 0) === 0) && totalTariff > 0;
+    if (!hasOverpaid && !hasZeroTariffSkew && Math.abs(totalStaysPaid - totalPaid) <= 1) {
+      return;
+    }
+
+    // Rebalance totalAmount across rooms only if some room had 0 tariff skew
     if (hasZeroTariffSkew) {
       const baseTariff = Math.floor(totalTariff / groupStays.length);
       const remTariff = totalTariff % groupStays.length;
@@ -374,36 +379,24 @@ const autoRebalanceGroupStays = async (groupId) => {
       }
     }
 
+    // Use whichever payment total is authoritative without inventing extra Payment docs
+    const effectiveTotalPaid = groupPayments.length > 0 ? totalPaid : totalStaysPaid;
     let allocated = 0;
     for (let i = 0; i < groupStays.length; i++) {
       const gs = groupStays[i];
       let newPaid = 0;
-      if (totalPaid >= totalTariff) {
+      if (effectiveTotalPaid >= totalTariff) {
         newPaid = Number(gs.totalAmount) || 0;
       } else if (totalTariff > 0) {
         if (i === groupStays.length - 1) {
-          newPaid = Math.max(0, totalPaid - allocated);
+          newPaid = Math.max(0, effectiveTotalPaid - allocated);
         } else {
-          newPaid = Math.min(Number(gs.totalAmount) || 0, Math.round(((Number(gs.totalAmount) || 0) / totalTariff) * totalPaid));
+          newPaid = Math.min(Number(gs.totalAmount) || 0, Math.round(((Number(gs.totalAmount) || 0) / totalTariff) * effectiveTotalPaid));
           allocated += newPaid;
         }
       }
-      await Stay.findByIdAndUpdate(gs._id, { $set: { paidAmount: newPaid } });
-
-      const stayPayments = await Payment.find({ stay: gs._id });
-      if (stayPayments.length === 0 && newPaid > 0) {
-        await Payment.create({
-          stay: gs._id,
-          groupId,
-          guest: gs.guest,
-          hostel: gs.hostel,
-          amount: newPaid,
-          paymentMethod: groupPayments[0]?.paymentMethod || 'Cash',
-          notes: `Group Advance (${groupStays[0].groupName || 'Group'})`,
-          createdBy: groupPayments[0]?.createdBy
-        });
-      } else if (stayPayments.length === 1 && Number(stayPayments[0].amount) !== newPaid) {
-        await Payment.findByIdAndUpdate(stayPayments[0]._id, { $set: { amount: newPaid } });
+      if (Number(gs.paidAmount) !== newPaid) {
+        await Stay.findByIdAndUpdate(gs._id, { $set: { paidAmount: newPaid } });
       }
     }
   } catch (err) {
@@ -2279,74 +2272,20 @@ exports.groupCheckout = async (req, res, next) => {
       });
     }
 
-    // 2. Record checkout settlement payment AFTER atomic status flip succeeds
+    // 2. Record checkout settlement payment AFTER atomic status flip succeeds (aligned per stay + ledger)
     if (payAmt > 0) {
-      if (Array.isArray(splitPayments) && splitPayments.length > 0) {
-        for (const sp of splitPayments) {
-          const spAmt = Number(sp.amount);
-          if (spAmt > 0) {
-            const pMethod = sp.paymentMethod || 'Cash';
-            await Payment.create({
-              stay: leaderStay._id,
-              groupId,
-              guest: leaderStay.guest,
-              hostel: hostelId,
-              amount: spAmt,
-              paymentMethod: pMethod,
-              paymentDate: checkOutTimestamp,
-              notes: sp.notes || notes || `Group Checkout Settlement (${leaderStay.groupName})`,
-              createdBy: req.user._id
-            });
-            await recordLedgerImpact({
-              guestId: leaderStay.guest,
-              hostelId,
-              stayId: leaderStay._id,
-              amount: spAmt,
-              paymentMethod: pMethod,
-              description: sp.notes || `Group Checkout payment (${pMethod}) for ${leaderStay.groupName}`,
-              userId: req.user._id
-            });
-          }
-        }
-      } else {
-        const pMethod = paymentMethod || 'Cash';
-        await Payment.create({
-          stay: leaderStay._id,
-          groupId,
-          guest: leaderStay.guest,
-          hostel: hostelId,
-          amount: payAmt,
-          paymentMethod: pMethod,
-          paymentDate: checkOutTimestamp,
-          notes: notes || `Group Checkout Settlement (${leaderStay.groupName})`,
-          createdBy: req.user._id
-        });
-        await recordLedgerImpact({
-          guestId: leaderStay.guest,
-          hostelId,
-          stayId: leaderStay._id,
-          amount: payAmt,
-          paymentMethod: pMethod,
-          description: `Group Checkout payment (${pMethod}) for ${leaderStay.groupName}`,
-          userId: req.user._id
-        });
-      }
-    }
-
-    // Distribute settlement payment across active stays to clear their pending balances
-    if (payAmt > 0) {
-      let remainingSettlement = payAmt;
-      for (const st of activeStays) {
-        const roomDue = Math.max(0, (Number(st.totalAmount) || 0) - (Number(st.paidAmount) || 0));
-        if (roomDue > 0 && remainingSettlement > 0) {
-          const alloc = Math.min(roomDue, remainingSettlement);
-          await Stay.findByIdAndUpdate(st._id, { $inc: { paidAmount: alloc } });
-          remainingSettlement -= alloc;
-        }
-      }
-      if (remainingSettlement > 0) {
-        await Stay.findByIdAndUpdate(leaderStay._id, { $inc: { paidAmount: remainingSettlement } });
-      }
+      await recordGroupPaymentsHelper({
+        stays: activeStays,
+        leaderStay,
+        groupId,
+        hostelId,
+        amount: payAmt,
+        paymentMethod,
+        splitPayments,
+        notes: notes || `Group Checkout Settlement (${leaderStay.groupName || 'Group'})`,
+        paymentDate: checkOutTimestamp,
+        userId: req.user._id
+      });
     }
 
     // 3. Dispatch Web Push & In-app Notifications (Non-blocking background dispatch)
@@ -2408,78 +2347,103 @@ exports.groupCheckout = async (req, res, next) => {
 
 /**
  * Helper: record single or split payment for group operations cleanly
+ * Allocates paidAmount across target stays and matches each Payment doc to the exact receiving stay
+ * so per-room folios, group totals, and Cash/UPI reports never go out of sync.
  */
-async function recordGroupPaymentsHelper({ stays, leaderStay, groupId, hostelId, amount, paymentMethod, splitPayments, notes, userId }) {
+async function recordGroupPaymentsHelper({ stays, leaderStay, groupId, hostelId, amount, paymentMethod, splitPayments, notes, paymentDate, userId }) {
   const payAmt = Math.max(0, Number(amount) || 0);
-  if (payAmt <= 0) return [];
-  const created = [];
-  if (Array.isArray(splitPayments) && splitPayments.length > 0) {
-    for (const sp of splitPayments) {
-      const spAmt = Number(sp.amount);
-      if (spAmt > 0) {
-        const pMethod = sp.paymentMethod || 'Cash';
-        const p = await Payment.create({
-          stay: leaderStay._id,
-          groupId,
-          guest: leaderStay.guest,
-          hostel: hostelId,
-          amount: spAmt,
-          paymentMethod: pMethod,
-          notes: sp.notes || notes || 'Group Payment',
-          createdBy: userId
-        });
-        created.push(p);
-        await recordLedgerImpact({
-          guestId: leaderStay.guest,
-          hostelId,
-          stayId: leaderStay._id,
-          amount: spAmt,
-          paymentMethod: pMethod,
-          description: sp.notes || notes || `Group payment (${pMethod})`,
-          userId
-        });
-      }
-    }
-  } else {
-    const pMethod = paymentMethod || 'Cash';
-    const p = await Payment.create({
-      stay: leaderStay._id,
-      groupId,
-      guest: leaderStay.guest,
-      hostel: hostelId,
-      amount: payAmt,
-      paymentMethod: pMethod,
-      notes: notes || 'Group Payment',
-      createdBy: userId
-    });
-    created.push(p);
-    await recordLedgerImpact({
-      guestId: leaderStay.guest,
-      hostelId,
-      stayId: leaderStay._id,
-      amount: payAmt,
-      paymentMethod: pMethod,
-      description: notes || `Group payment (${pMethod})`,
-      userId
-    });
-  }
+  if (payAmt <= 0 || !stays || stays.length === 0) return [];
 
-  // Distribute paidAmount proportionately across active stays
-  let remaining = payAmt;
+  // 1. Compute exact per-stay allocation buckets
   const openStays = stays.filter(s => OPEN_STATUSES.includes(s.status));
   const targets = openStays.length > 0 ? openStays : stays;
+  const allocations = []; // { stayDoc, alloc }
+  let remaining = payAmt;
+
   for (let i = 0; i < targets.length && remaining > 0; i++) {
     const st = targets[i];
     const roomDue = Math.max(0, (Number(st.totalAmount) || 0) - (Number(st.paidAmount) || 0));
     const alloc = i === targets.length - 1 ? remaining : Math.min(roomDue, remaining);
     if (alloc > 0) {
-      await Stay.findByIdAndUpdate(st._id, { $inc: { paidAmount: alloc } });
+      allocations.push({ stayDoc: st, alloc });
       remaining -= alloc;
     }
   }
   if (remaining > 0) {
-    await Stay.findByIdAndUpdate(leaderStay._id, { $inc: { paidAmount: remaining } });
+    const fallback = leaderStay || targets[0];
+    const existing = allocations.find(a => String(a.stayDoc._id) === String(fallback._id));
+    if (existing) existing.alloc += remaining;
+    else allocations.push({ stayDoc: fallback, alloc: remaining });
   }
+
+  // Apply $inc on Stay.paidAmount
+  for (const item of allocations) {
+    await Stay.findByIdAndUpdate(item.stayDoc._id, { $inc: { paidAmount: item.alloc } });
+  }
+
+  // 2. Build normalized method slices summing cleanly to payAmt
+  let methodSlices = [];
+  if (Array.isArray(splitPayments) && splitPayments.length > 0) {
+    methodSlices = splitPayments
+      .filter(sp => Number(sp.amount) > 0)
+      .map(sp => ({
+        paymentMethod: sp.paymentMethod || 'Cash',
+        remaining: Math.round(Number(sp.amount) * 100) / 100,
+        notes: sp.notes || notes || 'Group Payment'
+      }));
+  }
+  if (methodSlices.length === 0) {
+    methodSlices = [{
+      paymentMethod: paymentMethod || 'Cash',
+      remaining: payAmt,
+      notes: notes || 'Group Payment'
+    }];
+  }
+
+  // 3. Emit Payment records matching each stay allocation & split method
+  const created = [];
+  let sliceIdx = 0;
+  for (const item of allocations) {
+    let bucketRem = Math.round(item.alloc * 100) / 100;
+    while (bucketRem > 0.009 && sliceIdx < methodSlices.length) {
+      const slice = methodSlices[sliceIdx];
+      if (slice.remaining <= 0.009) {
+        sliceIdx++;
+        continue;
+      }
+      const portion = Math.round(Math.min(bucketRem, slice.remaining) * 100) / 100;
+      if (portion <= 0) break;
+
+      const payPayload = {
+        stay: item.stayDoc._id,
+        groupId,
+        guest: item.stayDoc.guest || leaderStay.guest,
+        hostel: hostelId,
+        amount: portion,
+        paymentMethod: slice.paymentMethod,
+        notes: slice.notes,
+        createdBy: userId
+      };
+      if (paymentDate) payPayload.paymentDate = paymentDate;
+
+      const p = await Payment.create(payPayload);
+      created.push(p);
+      await recordLedgerImpact({
+        guestId: item.stayDoc.guest || leaderStay.guest,
+        hostelId,
+        stayId: item.stayDoc._id,
+        amount: portion,
+        paymentMethod: slice.paymentMethod,
+        description: `${slice.notes} (${slice.paymentMethod})`,
+        userId
+      });
+
+      bucketRem = Math.round((bucketRem - portion) * 100) / 100;
+      slice.remaining = Math.round((slice.remaining - portion) * 100) / 100;
+      if (slice.remaining <= 0.009) sliceIdx++;
+    }
+  }
+
   return created;
 }
 
@@ -2519,15 +2483,19 @@ exports.groupExtendStay = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Valid new checkout date is required' });
     }
 
-    // Validate date & check overlap conflicts across EVERY active room in the group before applying
-    for (const st of activeStays) {
+    // Extend active rooms whose current checkout is earlier than newOutDate
+    // (allows extending remaining rooms even if one room in the group was already extended further)
+    const staysToExtend = activeStays.filter(st => newOutDate > new Date(st.expectedCheckOutDate));
+    if (staysToExtend.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'New checkout date must be after current checkout of at least one active room in the group.'
+      });
+    }
+
+    // Validate overlap and reservation conflicts across rooms being extended before mutating anything
+    for (const st of staysToExtend) {
       const oldOut = new Date(st.expectedCheckOutDate);
-      if (newOutDate <= oldOut) {
-        return res.status(400).json({
-          success: false,
-          message: `New checkout date must be after current checkout of Room ${st.room?.roomNumber || ''}`
-        });
-      }
       const roomId = st.room?._id || st.room;
       const overlap = await Stay.findOne(roomOverlapFilter(roomId, st.checkInDate, newOutDate, st._id));
       if (overlap) {
@@ -2553,18 +2521,18 @@ exports.groupExtendStay = async (req, res, next) => {
 
     const totalExtra = Math.max(0, Number(additionalRent) || 0);
     const useExplicit = explicitMap.size > 0;
-    const basePerRoom = !useExplicit && totalExtra > 0 ? Math.floor(totalExtra / activeStays.length) : 0;
-    const rem = !useExplicit && totalExtra > 0 ? (totalExtra % activeStays.length) : 0;
+    const basePerRoom = !useExplicit && totalExtra > 0 ? Math.floor(totalExtra / staysToExtend.length) : 0;
+    const rem = !useExplicit && totalExtra > 0 ? (totalExtra % staysToExtend.length) : 0;
 
     const stamp = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
     const noteLine = `[${stamp}] Group extended till ${newOutDate.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}${notes ? ` (${notes})` : ''}.`;
 
     let totalAddedRent = 0;
-    for (let i = 0; i < activeStays.length; i++) {
-      const st = activeStays[i];
+    for (let i = 0; i < staysToExtend.length; i++) {
+      const st = staysToExtend[i];
       const delta = useExplicit
         ? (explicitMap.get(String(st._id)) || 0)
-        : (i === activeStays.length - 1 ? basePerRoom + rem : basePerRoom);
+        : (i === staysToExtend.length - 1 ? basePerRoom + rem : basePerRoom);
       totalAddedRent += delta;
       st.totalAmount = (Number(st.totalAmount) || 0) + delta;
       st.expectedCheckOutDate = newOutDate;
@@ -2577,7 +2545,7 @@ exports.groupExtendStay = async (req, res, next) => {
     const payAmt = Math.max(0, Number(extensionPayment) || 0);
     if (payAmt > 0) {
       await recordGroupPaymentsHelper({
-        stays: activeStays,
+        stays: staysToExtend,
         leaderStay,
         groupId,
         hostelId,
@@ -2591,12 +2559,16 @@ exports.groupExtendStay = async (req, res, next) => {
 
     emitHotelEvent({ hostelId, type: 'stay_changed', notificationCreated: false });
 
+    const skippedCount = activeStays.length - staysToExtend.length;
     res.status(200).json({
       success: true,
-      message: `Extended all ${activeStays.length} rooms in ${activeStays[0].groupName || 'group'} successfully!`,
+      message: skippedCount > 0
+        ? `Extended ${staysToExtend.length} room(s) in ${activeStays[0].groupName || 'group'} (${skippedCount} already past this date).`
+        : `Extended all ${staysToExtend.length} rooms in ${activeStays[0].groupName || 'group'} successfully!`,
       data: {
         groupId,
-        extendedRoomsCount: activeStays.length,
+        extendedRoomsCount: staysToExtend.length,
+        skippedRoomsCount: skippedCount,
         newCheckOutDate: newOutDate,
         additionalRentAdded: totalAddedRent,
         paymentRecorded: payAmt
@@ -2801,6 +2773,13 @@ exports.updateGroupStay = async (req, res, next) => {
             message: `Room ${st.room?.roomNumber || ''} has another booking overlap for the updated checkout date`
           });
         }
+        const resConflict = await findRoomReservationConflict(roomId, st.checkInDate, parsedOut);
+        if (resConflict) {
+          return res.status(409).json({
+            success: false,
+            message: `Room ${st.room?.roomNumber || ''} has reservation (${resConflict.reservationNumber}) for ${resConflict.guestName}`
+          });
+        }
       }
     }
 
@@ -2824,10 +2803,12 @@ exports.updateGroupStay = async (req, res, next) => {
     if (companyName !== undefined) stayPatch.companyName = String(companyName || '').trim();
     if (gstin !== undefined) stayPatch.gstin = String(gstin || '').trim().toUpperCase();
     if (billingAddress !== undefined) stayPatch.billingAddress = String(billingAddress || '').trim();
-    if (notes !== undefined) stayPatch.notes = String(notes || '').trim();
 
     if (Object.keys(stayPatch).length > 0) {
       await Stay.updateMany({ groupId, status: { $ne: 'Cancelled' } }, { $set: stayPatch });
+    }
+    if (notes !== undefined && String(notes || '').trim() !== String(leaderStay.notes || '').trim()) {
+      await Stay.findByIdAndUpdate(leaderStay._id, { $set: { notes: String(notes || '').trim() } });
     }
     if (parsedOut && activeStays.length > 0) {
       await Stay.updateMany(

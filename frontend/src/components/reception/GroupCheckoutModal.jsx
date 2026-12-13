@@ -47,6 +47,8 @@ export default function GroupCheckoutModal({
     let active = true;
     setLoading(true);
     setError('');
+    setIsSuccess(false);
+    setShowInvoiceModal(false);
 
     axios.get(`${API}/api/stays/group/${groupId}`)
       .then(res => {

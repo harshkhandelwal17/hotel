@@ -71,6 +71,7 @@ export default function GroupManageModal({
     notes: '',
     expectedCheckOutDate: ''
   });
+  const [initialEditSnapshot, setInitialEditSnapshot] = useState({ expectedCheckOutDate: '', notes: '' });
 
   // Payment / Extra Charge state
   const [billingMode, setBillingMode] = useState('payment'); // 'payment' | 'charge'
@@ -103,6 +104,9 @@ export default function GroupManageModal({
         setExtNewCheckOut(toDateTimeLocal(plus1));
       }
 
+      const initOut = toDateTimeLocal(baseOut);
+      const initNotes = leader?.notes || '';
+      setInitialEditSnapshot({ expectedCheckOutDate: initOut, notes: initNotes });
       setEditForm({
         groupName: d?.groupName || leader?.groupName || '',
         groupType: d?.groupType || leader?.groupType || 'Corporate',
@@ -112,8 +116,8 @@ export default function GroupManageModal({
         companyName: leader?.companyName || '',
         gstin: leader?.gstin || '',
         billingAddress: leader?.billingAddress || '',
-        notes: leader?.notes || '',
-        expectedCheckOutDate: toDateTimeLocal(baseOut)
+        notes: initNotes,
+        expectedCheckOutDate: initOut
       });
 
       const hostelId = leader?.hostel?._id || leader?.hostel;
@@ -217,6 +221,7 @@ export default function GroupManageModal({
     }
 
     setSubmitting(true);
+    let extendSucceeded = false;
     try {
       const splitPayments = extPayMethod === 'Mixed' && payAmt > 0
         ? buildSplitPayments(extPayMethod, payAmt, extSplit, 'Group Extension')
@@ -230,6 +235,7 @@ export default function GroupManageModal({
         splitPayments,
         notes: extNotes.trim()
       });
+      extendSucceeded = true;
 
       let addedText = '';
       if (extIncludeAddRooms && selectedNewRooms.length > 0) {
@@ -247,11 +253,14 @@ export default function GroupManageModal({
       setExtRentInput('');
       setExtPayment('');
       setExtNotes('');
-      await loadGroupData();
-      notifyRefresh();
     } catch (err) {
-      setError(err.response?.data?.message || 'Group extend karne me dikkat aayi.');
+      const msg = err.response?.data?.message || 'Group extend karne me dikkat aayi.';
+      setError(extendSucceeded ? `Rooms extend ho gaye, lekin naye rooms add karne me issue aaya: ${msg}` : msg);
     } finally {
+      if (extendSucceeded) {
+        await loadGroupData();
+        notifyRefresh();
+      }
       setSubmitting(false);
     }
   };
@@ -307,20 +316,25 @@ export default function GroupManageModal({
     }
     setSubmitting(true);
     try {
-      const res = await axios.put(`${API}/api/stays/group/${groupId}`, {
+      const payload = {
         groupName: editForm.groupName.trim(),
         groupType: editForm.groupType,
         companyName: editForm.companyName,
         gstin: editForm.gstin,
         billingAddress: editForm.billingAddress,
-        notes: editForm.notes,
-        expectedCheckOutDate: editForm.expectedCheckOutDate ? new Date(editForm.expectedCheckOutDate).toISOString() : undefined,
         primaryGuest: {
           fullName: editForm.fullName.trim(),
           mobileNumber: editForm.mobileNumber.trim(),
           address: editForm.address.trim()
         }
-      });
+      };
+      if (editForm.notes !== initialEditSnapshot.notes) {
+        payload.notes = editForm.notes;
+      }
+      if (editForm.expectedCheckOutDate && editForm.expectedCheckOutDate !== initialEditSnapshot.expectedCheckOutDate) {
+        payload.expectedCheckOutDate = new Date(editForm.expectedCheckOutDate).toISOString();
+      }
+      const res = await axios.put(`${API}/api/stays/group/${groupId}`, payload);
       setSuccessMsg(res.data?.message || 'Group details update ho gayi!');
       await loadGroupData();
       notifyRefresh();
@@ -758,11 +772,10 @@ export default function GroupManageModal({
                     {Number(extPayment) > 0 && (
                       <PaymentMethodSelector
                         paymentMethod={extPayMethod}
-                        onMethodChange={setExtPayMethod}
+                        onChangeMethod={setExtPayMethod}
                         totalAmount={Number(extPayment) || 0}
                         splitBreakdown={extSplit}
-                        onSplitChange={setExtSplit}
-                        excludeMethods={['Khata']}
+                        onChangeSplit={setExtSplit}
                       />
                     )}
                     <input
@@ -877,12 +890,16 @@ export default function GroupManageModal({
                         {Number(addPaymentAmt) > 0 && (
                           <PaymentMethodSelector
                             paymentMethod={addPayMethod}
-                            onMethodChange={setAddPayMethod}
+                            onChangeMethod={setAddPayMethod}
                             totalAmount={Number(addPaymentAmt) || 0}
                             splitBreakdown={addSplit}
-                            onSplitChange={setAddSplit}
-                            excludeMethods={['Khata']}
+                            onChangeSplit={setAddSplit}
                           />
+                        )}
+                        {leaderStay?.gstApplied && Number(leaderStay?.gstRate) > 0 && (
+                          <p className="text-[11px] font-bold text-emerald-800">
+                            Note: Group ke {leaderStay.gstRate}% GST ({leaderStay.gstType}) settings naye rooms par auto-apply honge.
+                          </p>
                         )}
                       </div>
                     </div>
@@ -1033,11 +1050,10 @@ export default function GroupManageModal({
                       </div>
                       <PaymentMethodSelector
                         paymentMethod={payMethod}
-                        onMethodChange={setPayMethod}
+                        onChangeMethod={setPayMethod}
                         totalAmount={Number(payAmount) || 0}
                         splitBreakdown={paySplit}
-                        onSplitChange={setPaySplit}
-                        excludeMethods={['Khata']}
+                        onChangeSplit={setPaySplit}
                       />
                       <input
                         type="text"
