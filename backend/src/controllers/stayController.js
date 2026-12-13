@@ -2406,3 +2406,537 @@ exports.groupCheckout = async (req, res, next) => {
   }
 };
 
+/**
+ * Helper: record single or split payment for group operations cleanly
+ */
+async function recordGroupPaymentsHelper({ stays, leaderStay, groupId, hostelId, amount, paymentMethod, splitPayments, notes, userId }) {
+  const payAmt = Math.max(0, Number(amount) || 0);
+  if (payAmt <= 0) return [];
+  const created = [];
+  if (Array.isArray(splitPayments) && splitPayments.length > 0) {
+    for (const sp of splitPayments) {
+      const spAmt = Number(sp.amount);
+      if (spAmt > 0) {
+        const pMethod = sp.paymentMethod || 'Cash';
+        const p = await Payment.create({
+          stay: leaderStay._id,
+          groupId,
+          guest: leaderStay.guest,
+          hostel: hostelId,
+          amount: spAmt,
+          paymentMethod: pMethod,
+          notes: sp.notes || notes || 'Group Payment',
+          createdBy: userId
+        });
+        created.push(p);
+        await recordLedgerImpact({
+          guestId: leaderStay.guest,
+          hostelId,
+          stayId: leaderStay._id,
+          amount: spAmt,
+          paymentMethod: pMethod,
+          description: sp.notes || notes || `Group payment (${pMethod})`,
+          userId
+        });
+      }
+    }
+  } else {
+    const pMethod = paymentMethod || 'Cash';
+    const p = await Payment.create({
+      stay: leaderStay._id,
+      groupId,
+      guest: leaderStay.guest,
+      hostel: hostelId,
+      amount: payAmt,
+      paymentMethod: pMethod,
+      notes: notes || 'Group Payment',
+      createdBy: userId
+    });
+    created.push(p);
+    await recordLedgerImpact({
+      guestId: leaderStay.guest,
+      hostelId,
+      stayId: leaderStay._id,
+      amount: payAmt,
+      paymentMethod: pMethod,
+      description: notes || `Group payment (${pMethod})`,
+      userId
+    });
+  }
+
+  // Distribute paidAmount proportionately across active stays
+  let remaining = payAmt;
+  const openStays = stays.filter(s => OPEN_STATUSES.includes(s.status));
+  const targets = openStays.length > 0 ? openStays : stays;
+  for (let i = 0; i < targets.length && remaining > 0; i++) {
+    const st = targets[i];
+    const roomDue = Math.max(0, (Number(st.totalAmount) || 0) - (Number(st.paidAmount) || 0));
+    const alloc = i === targets.length - 1 ? remaining : Math.min(roomDue, remaining);
+    if (alloc > 0) {
+      await Stay.findByIdAndUpdate(st._id, { $inc: { paidAmount: alloc } });
+      remaining -= alloc;
+    }
+  }
+  if (remaining > 0) {
+    await Stay.findByIdAndUpdate(leaderStay._id, { $inc: { paidAmount: remaining } });
+  }
+  return created;
+}
+
+/**
+ * @desc    Extend all active rooms in a group simultaneously
+ * @route   POST /api/stays/group/:groupId/extend
+ * @access  Private (Receptionist, Admin, Superadmin)
+ */
+exports.groupExtendStay = async (req, res, next) => {
+  try {
+    const { groupId } = req.params;
+    const {
+      newCheckOutDate,
+      additionalRent = 0,
+      roomRentUpdates = [],
+      extensionPayment = 0,
+      paymentMethod = 'Cash',
+      splitPayments,
+      notes = ''
+    } = req.body;
+
+    const stays = await Stay.find({ groupId }).populate('room', 'roomNumber');
+    if (!stays || stays.length === 0) {
+      return res.status(404).json({ success: false, message: 'Group not found' });
+    }
+
+    const hostelId = stays[0].hostel;
+    await assertHostelAccess(req.user, hostelId, true);
+
+    const activeStays = stays.filter(s => OPEN_STATUSES.includes(s.status));
+    if (activeStays.length === 0) {
+      return res.status(400).json({ success: false, message: 'No active rooms left in this group to extend' });
+    }
+
+    const newOutDate = new Date(newCheckOutDate);
+    if (isNaN(newOutDate.getTime())) {
+      return res.status(400).json({ success: false, message: 'Valid new checkout date is required' });
+    }
+
+    // Validate date & check overlap conflicts across EVERY active room in the group before applying
+    for (const st of activeStays) {
+      const oldOut = new Date(st.expectedCheckOutDate);
+      if (newOutDate <= oldOut) {
+        return res.status(400).json({
+          success: false,
+          message: `New checkout date must be after current checkout of Room ${st.room?.roomNumber || ''}`
+        });
+      }
+      const roomId = st.room?._id || st.room;
+      const overlap = await Stay.findOne(roomOverlapFilter(roomId, st.checkInDate, newOutDate, st._id));
+      if (overlap) {
+        return res.status(409).json({
+          success: false,
+          message: `Conflict: Room ${st.room?.roomNumber || ''} is already booked by another guest for those dates.`
+        });
+      }
+      const resConflict = await findRoomReservationConflict(roomId, oldOut, newOutDate);
+      if (resConflict) {
+        return res.status(409).json({
+          success: false,
+          message: `Conflict: Room ${st.room?.roomNumber || ''} has reservation (${resConflict.reservationNumber}) for ${resConflict.guestName}.`
+        });
+      }
+    }
+
+    const explicitMap = new Map(
+      Array.isArray(roomRentUpdates)
+        ? roomRentUpdates.map(u => [String(u.stayId), Math.max(0, Number(u.additionalAmount) || 0)])
+        : []
+    );
+
+    const totalExtra = Math.max(0, Number(additionalRent) || 0);
+    const useExplicit = explicitMap.size > 0;
+    const basePerRoom = !useExplicit && totalExtra > 0 ? Math.floor(totalExtra / activeStays.length) : 0;
+    const rem = !useExplicit && totalExtra > 0 ? (totalExtra % activeStays.length) : 0;
+
+    const stamp = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
+    const noteLine = `[${stamp}] Group extended till ${newOutDate.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}${notes ? ` (${notes})` : ''}.`;
+
+    let totalAddedRent = 0;
+    for (let i = 0; i < activeStays.length; i++) {
+      const st = activeStays[i];
+      const delta = useExplicit
+        ? (explicitMap.get(String(st._id)) || 0)
+        : (i === activeStays.length - 1 ? basePerRoom + rem : basePerRoom);
+      totalAddedRent += delta;
+      st.totalAmount = (Number(st.totalAmount) || 0) + delta;
+      st.expectedCheckOutDate = newOutDate;
+      if (st.status === 'Overdue' || st.status === 'Checkout Due') st.status = 'Active';
+      st.notes = st.notes ? `${st.notes}\n${noteLine}` : noteLine;
+      await st.save();
+    }
+
+    const leaderStay = activeStays.find(s => s.isGroupLeader) || activeStays[0];
+    const payAmt = Math.max(0, Number(extensionPayment) || 0);
+    if (payAmt > 0) {
+      await recordGroupPaymentsHelper({
+        stays: activeStays,
+        leaderStay,
+        groupId,
+        hostelId,
+        amount: payAmt,
+        paymentMethod,
+        splitPayments,
+        notes: `Group Extension Payment (${activeStays[0].groupName || 'Group'})`,
+        userId: req.user._id
+      });
+    }
+
+    emitHotelEvent({ hostelId, type: 'stay_changed', notificationCreated: false });
+
+    res.status(200).json({
+      success: true,
+      message: `Extended all ${activeStays.length} rooms in ${activeStays[0].groupName || 'group'} successfully!`,
+      data: {
+        groupId,
+        extendedRoomsCount: activeStays.length,
+        newCheckOutDate: newOutDate,
+        additionalRentAdded: totalAddedRent,
+        paymentRecorded: payAmt
+      }
+    });
+  } catch (error) {
+    sendError(res, next, error);
+  }
+};
+
+/**
+ * @desc    Add one or more extra rooms to an existing group booking
+ * @route   POST /api/stays/group/:groupId/add-rooms
+ * @access  Private (Receptionist, Admin, Superadmin)
+ */
+exports.groupAddRooms = async (req, res, next) => {
+  try {
+    const { groupId } = req.params;
+    const {
+      rooms,
+      checkInDate,
+      expectedCheckOutDate,
+      paymentAmount = 0,
+      paymentMethod = 'Cash',
+      splitPayments,
+      notes = ''
+    } = req.body;
+
+    if (!Array.isArray(rooms) || rooms.length === 0) {
+      return res.status(400).json({ success: false, message: 'Select at least 1 room to add to group' });
+    }
+
+    const existingStays = await Stay.find({ groupId }).sort('createdAt');
+    if (!existingStays || existingStays.length === 0) {
+      return res.status(404).json({ success: false, message: 'Group not found' });
+    }
+
+    const leaderStay = existingStays.find(s => s.isGroupLeader && OPEN_STATUSES.includes(s.status))
+      || existingStays.find(s => OPEN_STATUSES.includes(s.status))
+      || existingStays[0];
+
+    const hostelId = leaderStay.hostel;
+    await assertHostelAccess(req.user, hostelId, true);
+
+    const parsedCheckIn = checkInDate ? new Date(checkInDate) : new Date();
+    let parsedOut = expectedCheckOutDate ? new Date(expectedCheckOutDate) : new Date(leaderStay.expectedCheckOutDate);
+    if (isNaN(parsedOut.getTime()) || parsedOut <= parsedCheckIn) {
+      parsedOut = new Date(parsedCheckIn.getTime() + 24 * 60 * 60 * 1000);
+    }
+
+    const roomIds = rooms.map(r => r.room || r.roomId);
+    const uniqueIds = new Set(roomIds.map(String));
+    if (uniqueIds.size !== roomIds.length) {
+      return res.status(400).json({ success: false, message: 'Duplicate rooms selected' });
+    }
+
+    const roomDocs = await Room.find({ _id: { $in: roomIds } });
+    if (roomDocs.length !== roomIds.length) {
+      return res.status(404).json({ success: false, message: 'One or more selected rooms not found' });
+    }
+
+    for (const rDoc of roomDocs) {
+      if (String(rDoc.hostel) !== String(hostelId)) {
+        return res.status(400).json({ success: false, message: `Room ${rDoc.roomNumber} belongs to another property` });
+      }
+      if (rDoc.status !== 'Active') {
+        return res.status(400).json({ success: false, message: `Room ${rDoc.roomNumber} is currently ${rDoc.status}` });
+      }
+      const overlap = await Stay.findOne(roomOverlapFilter(rDoc._id, parsedCheckIn, parsedOut));
+      if (overlap) {
+        return res.status(409).json({ success: false, message: `Room ${rDoc.roomNumber} is already occupied/booked for those dates` });
+      }
+      const resConflict = await findRoomReservationConflict(rDoc._id, parsedCheckIn, parsedOut);
+      if (resConflict) {
+        return res.status(409).json({
+          success: false,
+          message: `Room ${rDoc.roomNumber} has reservation (${resConflict.reservationNumber}) for ${resConflict.guestName}`
+        });
+      }
+    }
+
+    const createdNewStays = [];
+    for (const roomItem of rooms) {
+      const rId = roomItem.room || roomItem.roomId;
+      const rDoc = roomDocs.find(d => String(d._id) === String(rId));
+      const baseRate = Math.max(0, Number(roomItem.rate ?? roomItem.price ?? rDoc.price24h) || 0);
+
+      let taxAmount = 0;
+      if (leaderStay.gstApplied && Number(leaderStay.gstRate) > 0) {
+        if (leaderStay.gstType === 'inclusive') {
+          taxAmount = Math.round((baseRate - (baseRate / (1 + Number(leaderStay.gstRate) / 100))) * 100) / 100;
+        } else {
+          taxAmount = Math.round((baseRate * (Number(leaderStay.gstRate) / 100)) * 100) / 100;
+        }
+      }
+
+      const finalTotal = (leaderStay.gstApplied && leaderStay.gstType === 'exclusive')
+        ? (baseRate + taxAmount)
+        : baseRate;
+
+      const newStay = await Stay.create({
+        guest: leaderStay.guest,
+        hostel: hostelId,
+        room: rDoc._id,
+        occupants: Math.max(1, Number(roomItem.occupants) || 1),
+        checkInDate: parsedCheckIn,
+        expectedCheckOutDate: parsedOut,
+        status: 'Active',
+        durationOption: leaderStay.durationOption || '24h',
+        totalAmount: finalTotal,
+        paidAmount: 0,
+        groupId,
+        groupName: leaderStay.groupName,
+        groupType: leaderStay.groupType || 'Corporate',
+        isGroupLeader: false,
+        groupTotalRooms: existingStays.length + rooms.length,
+        billingType: 'group_master',
+        gstApplied: Boolean(leaderStay.gstApplied),
+        gstType: leaderStay.gstType || 'none',
+        gstRate: Number(leaderStay.gstRate) || 0,
+        taxAmount,
+        companyName: leaderStay.companyName || '',
+        gstin: leaderStay.gstin || '',
+        billingAddress: leaderStay.billingAddress || '',
+        notes: (notes || `Added to ${leaderStay.groupName || 'Group'}`).trim(),
+        createdBy: req.user._id
+      });
+      createdNewStays.push(newStay);
+    }
+
+    const newTotalRoomCount = await Stay.countDocuments({ groupId, status: { $ne: 'Cancelled' } });
+    await Stay.updateMany({ groupId }, { $set: { groupTotalRooms: newTotalRoomCount } });
+
+    const payAmt = Math.max(0, Number(paymentAmount) || 0);
+    if (payAmt > 0) {
+      await recordGroupPaymentsHelper({
+        stays: createdNewStays,
+        leaderStay,
+        groupId,
+        hostelId,
+        amount: payAmt,
+        paymentMethod,
+        splitPayments,
+        notes: `Additional Room Advance (${leaderStay.groupName || 'Group'})`,
+        userId: req.user._id
+      });
+    }
+
+    emitHotelEvent({ hostelId, type: 'checkin', notificationCreated: false });
+
+    res.status(201).json({
+      success: true,
+      message: `${createdNewStays.length} room(s) added to ${leaderStay.groupName || 'group'}! Total rooms: ${newTotalRoomCount}.`,
+      data: {
+        groupId,
+        addedCount: createdNewStays.length,
+        totalRooms: newTotalRoomCount
+      }
+    });
+  } catch (error) {
+    sendError(res, next, error);
+  }
+};
+
+/**
+ * @desc    Edit unified group details (group name, contact person, GST/company, optional checkout date)
+ * @route   PUT /api/stays/group/:groupId
+ * @access  Private (Receptionist, Admin, Superadmin)
+ */
+exports.updateGroupStay = async (req, res, next) => {
+  try {
+    const { groupId } = req.params;
+    const { groupName, groupType, companyName, gstin, billingAddress, notes, primaryGuest, expectedCheckOutDate } = req.body;
+
+    const stays = await Stay.find({ groupId, status: { $ne: 'Cancelled' } }).populate('room', 'roomNumber');
+    if (!stays || stays.length === 0) {
+      return res.status(404).json({ success: false, message: 'Group not found' });
+    }
+
+    const hostelId = stays[0].hostel;
+    await assertHostelAccess(req.user, hostelId, true);
+
+    const activeStays = stays.filter(s => OPEN_STATUSES.includes(s.status));
+    let parsedOut = null;
+    if (expectedCheckOutDate) {
+      parsedOut = new Date(expectedCheckOutDate);
+      if (isNaN(parsedOut.getTime())) {
+        return res.status(400).json({ success: false, message: 'Invalid checkout date' });
+      }
+      for (const st of activeStays) {
+        if (parsedOut <= new Date(st.checkInDate)) {
+          return res.status(400).json({
+            success: false,
+            message: `Checkout date must be after check-in for Room ${st.room?.roomNumber || ''}`
+          });
+        }
+        const roomId = st.room?._id || st.room;
+        const overlap = await Stay.findOne(roomOverlapFilter(roomId, st.checkInDate, parsedOut, st._id));
+        if (overlap) {
+          return res.status(409).json({
+            success: false,
+            message: `Room ${st.room?.roomNumber || ''} has another booking overlap for the updated checkout date`
+          });
+        }
+      }
+    }
+
+    const leaderStay = stays.find(s => s.isGroupLeader) || stays[0];
+    if (primaryGuest && (primaryGuest.fullName || primaryGuest.mobileNumber || primaryGuest.address !== undefined || primaryGuest.email !== undefined)) {
+      const guestPatch = {};
+      if (primaryGuest.fullName) guestPatch.fullName = String(primaryGuest.fullName).trim();
+      if (primaryGuest.mobileNumber) guestPatch.mobileNumber = String(primaryGuest.mobileNumber).trim();
+      if (primaryGuest.address !== undefined) guestPatch.address = String(primaryGuest.address || '').trim();
+      if (primaryGuest.email !== undefined) guestPatch.email = String(primaryGuest.email || '').trim();
+      if (companyName !== undefined) guestPatch.companyName = String(companyName || '').trim();
+      if (gstin !== undefined) guestPatch.gstin = String(gstin || '').trim().toUpperCase();
+      if (Object.keys(guestPatch).length > 0 && leaderStay.guest) {
+        await Guest.findByIdAndUpdate(leaderStay.guest, { $set: guestPatch });
+      }
+    }
+
+    const stayPatch = {};
+    if (groupName && String(groupName).trim()) stayPatch.groupName = String(groupName).trim();
+    if (groupType) stayPatch.groupType = String(groupType).trim();
+    if (companyName !== undefined) stayPatch.companyName = String(companyName || '').trim();
+    if (gstin !== undefined) stayPatch.gstin = String(gstin || '').trim().toUpperCase();
+    if (billingAddress !== undefined) stayPatch.billingAddress = String(billingAddress || '').trim();
+    if (notes !== undefined) stayPatch.notes = String(notes || '').trim();
+
+    if (Object.keys(stayPatch).length > 0) {
+      await Stay.updateMany({ groupId, status: { $ne: 'Cancelled' } }, { $set: stayPatch });
+    }
+    if (parsedOut && activeStays.length > 0) {
+      await Stay.updateMany(
+        { groupId, status: { $in: OPEN_STATUSES } },
+        { $set: { expectedCheckOutDate: parsedOut } }
+      );
+    }
+
+    emitHotelEvent({ hostelId, type: 'stay_changed', notificationCreated: false });
+
+    res.status(200).json({
+      success: true,
+      message: `Updated group details across all ${stays.length} rooms!`
+    });
+  } catch (error) {
+    sendError(res, next, error);
+  }
+};
+
+/**
+ * @desc    Record a lump-sum payment against the entire group
+ * @route   POST /api/stays/group/:groupId/payments
+ * @access  Private (Receptionist, Admin, Superadmin)
+ */
+exports.groupAddPayment = async (req, res, next) => {
+  try {
+    const { groupId } = req.params;
+    const { amount, paymentMethod = 'Cash', splitPayments, notes = '' } = req.body;
+    const payAmt = Number(amount) || 0;
+    if (payAmt <= 0 || !Number.isFinite(payAmt)) {
+      return res.status(400).json({ success: false, message: 'Valid positive payment amount is required' });
+    }
+
+    const stays = await Stay.find({ groupId, status: { $ne: 'Cancelled' } }).sort('createdAt');
+    if (!stays || stays.length === 0) {
+      return res.status(404).json({ success: false, message: 'Group not found' });
+    }
+
+    const hostelId = stays[0].hostel;
+    await assertHostelAccess(req.user, hostelId, true);
+
+    const leaderStay = stays.find(s => s.isGroupLeader) || stays[0];
+    const createdPayments = await recordGroupPaymentsHelper({
+      stays,
+      leaderStay,
+      groupId,
+      hostelId,
+      amount: payAmt,
+      paymentMethod,
+      splitPayments,
+      notes: notes || `Group Payment (${leaderStay.groupName || 'Group'})`,
+      userId: req.user._id
+    });
+
+    emitHotelEvent({ hostelId, type: 'payment', notificationCreated: false });
+
+    res.status(201).json({
+      success: true,
+      message: `₹${payAmt.toLocaleString('en-IN')} group payment recorded!`,
+      data: createdPayments
+    });
+  } catch (error) {
+    sendError(res, next, error);
+  }
+};
+
+/**
+ * @desc    Add a shared group extra charge (e.g. extra mattresses, tea/catering, hall/misc)
+ * @route   POST /api/stays/group/:groupId/charges
+ * @access  Private (Receptionist, Admin, Superadmin)
+ */
+exports.groupAddCharge = async (req, res, next) => {
+  try {
+    const { groupId } = req.params;
+    const { title, amount } = req.body;
+    const amt = Number(amount) || 0;
+    if (!title || !String(title).trim() || amt <= 0) {
+      return res.status(400).json({ success: false, message: 'Charge title and positive amount are required' });
+    }
+
+    const stays = await Stay.find({ groupId, status: { $ne: 'Cancelled' } }).sort('createdAt');
+    if (!stays || stays.length === 0) {
+      return res.status(404).json({ success: false, message: 'Group not found' });
+    }
+
+    const hostelId = stays[0].hostel;
+    await assertHostelAccess(req.user, hostelId, true);
+
+    const leaderStay = stays.find(s => s.isGroupLeader && OPEN_STATUSES.includes(s.status))
+      || stays.find(s => s.isGroupLeader)
+      || stays[0];
+
+    leaderStay.charges.push({
+      title: String(title).trim(),
+      amount: amt,
+      addedBy: req.user._id
+    });
+    leaderStay.additionalCharges = (Number(leaderStay.additionalCharges) || 0) + amt;
+    leaderStay.totalAmount = (Number(leaderStay.totalAmount) || 0) + amt;
+    await leaderStay.save();
+
+    emitHotelEvent({ hostelId, type: 'stay_changed', notificationCreated: false });
+
+    res.status(201).json({
+      success: true,
+      message: `Added ₹${amt.toLocaleString('en-IN')} (${String(title).trim()}) to ${leaderStay.groupName || 'group'} folio!`
+    });
+  } catch (error) {
+    sendError(res, next, error);
+  }
+};
+

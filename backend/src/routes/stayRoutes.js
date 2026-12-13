@@ -2,7 +2,8 @@ const express = require('express');
 const {
   getStays, getStay, createStay, checkout, extendStay, shiftRoom,
   addCharge, removeCharge, addPayment, deleteStay, updateStay, getBrokersSummary,
-  createGroupStay, getGroupStays, groupCheckout, cancelAndRefundStay
+  createGroupStay, getGroupStays, groupCheckout, groupExtendStay, groupAddRooms,
+  updateGroupStay, groupAddPayment, groupAddCharge, cancelAndRefundStay
 } = require('../controllers/stayController');
 const { protect, authorize } = require('../middlewares/auth');
 
@@ -19,6 +20,11 @@ router.get('/brokers/summary', getBrokersSummary);
 // Group Booking routes (Must be defined before /:id)
 router.post('/group-checkin', createGroupStay);
 router.get('/group/:groupId', getGroupStays);
+router.put('/group/:groupId', updateGroupStay);
+router.post('/group/:groupId/extend', groupExtendStay);
+router.post('/group/:groupId/add-rooms', groupAddRooms);
+router.post('/group/:groupId/payments', groupAddPayment);
+router.post('/group/:groupId/charges', groupAddCharge);
 router.post('/group/:groupId/checkout', groupCheckout);
 router.get('/:id', getStay);
 router.put('/:id', updateStay);

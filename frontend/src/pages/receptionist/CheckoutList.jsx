@@ -1,15 +1,19 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, Suspense } from 'react';
 import { useOutletContext, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { format, isPast, isToday } from 'date-fns';
 import CheckoutModal from './CheckoutModal';
 import StayManageModal from './StayManageModal';
 import MergedCorporateInvoiceModal from '../../components/MergedCorporateInvoiceModal';
-import { Users, Clock, Download, AlertTriangle, Search, ChevronRight, ChevronDown, Phone, MessageSquare, Building2, Check, CheckCircle2, Printer, Share2, X } from 'lucide-react';
+import { Users, Clock, Download, AlertTriangle, Search, ChevronRight, ChevronDown, Phone, MessageSquare, Building2, Check, CheckCircle2, Printer, Share2, X, Calendar, PlusCircle, LogOut } from 'lucide-react';
 import { printInvoice, printMergedInvoice, getMergedInvoiceWhatsAppUrl } from '../../utils/invoice';
 import { apiCache } from '../../utils/apiCache';
 import { useLanguage } from '../../context/LanguageContext';
 import { getStayWhatsAppUrl } from '../../utils/whatsapp';
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
+
+const GroupManageModal = lazyWithRetry(() => import('../../components/reception/GroupManageModal'));
+const GroupCheckoutModal = lazyWithRetry(() => import('../../components/reception/GroupCheckoutModal'));
 
 const CheckoutList = () => {
   const { t, isHindi } = useLanguage();
@@ -18,6 +22,8 @@ const CheckoutList = () => {
   const [historyVisibleCount, setHistoryVisibleCount] = useState(50);
   const [selectedStay, setSelectedStay] = useState(null);
   const [managedStay, setManagedStay] = useState(null);
+  const [groupManageState, setGroupManageState] = useState(null); // { groupId, initialTab }
+  const [groupCheckoutId, setGroupCheckoutId] = useState(null);
   const [selectedStayIdsForMerge, setSelectedStayIdsForMerge] = useState([]);
   const [showMergedModal, setShowMergedModal] = useState(false);
   const [groupModalStay, setGroupModalStay] = useState(null);
@@ -184,18 +190,86 @@ const CheckoutList = () => {
     return { label: 'Active', color: 'bg-green-100 text-green-800 border-green-200' };
   };
 
-  const filteredStays = stays.filter(stay => {
-    const checkoutDate = new Date(stay.expectedCheckOutDate);
-    const matchesSearch = !search ||
-      stay.guest?.fullName?.toLowerCase().includes(search.toLowerCase()) ||
-      stay.guest?.mobileNumber?.includes(search) ||
-      stay.room?.roomNumber?.toLowerCase().includes(search.toLowerCase());
+  // Group ACTIVE stays so multi-room bookings (Wedding / Corporate) act as 1 unified Master Group Card
+  const groupedActiveStays = useMemo(() => {
+    const groupMap = new Map();
+    const result = [];
 
-    if (!matchesSearch) return false;
-    if (filter === 'overdue') return isPast(checkoutDate);
-    if (filter === 'today') return isToday(checkoutDate) && !isPast(checkoutDate);
-    return true;
-  });
+    stays.forEach((stay) => {
+      if (stay.groupId) {
+        if (!groupMap.has(stay.groupId)) {
+          const entry = {
+            _id: `active-group-${stay.groupId}`,
+            groupId: stay.groupId,
+            isGroup: true,
+            groupName: stay.groupName || 'Group Booking',
+            groupType: stay.groupType || 'Corporate',
+            primaryGuest: stay.guest,
+            companyName: stay.companyName || stay.guest?.companyName || '',
+            stays: [],
+            roomNumbers: [],
+            totalAmount: 0,
+            paidAmount: 0,
+            expectedCheckOutDate: stay.expectedCheckOutDate,
+            primaryStay: stay
+          };
+          groupMap.set(stay.groupId, entry);
+          result.push(entry);
+        }
+        const g = groupMap.get(stay.groupId);
+        g.stays.push(stay);
+        const rn = stay.room?.roomNumber;
+        if (rn && !g.roomNumbers.includes(rn)) g.roomNumbers.push(rn);
+        g.totalAmount += Number(stay.totalAmount) || 0;
+        g.paidAmount += Number(stay.paidAmount) || 0;
+        if (stay.isGroupLeader || (stay.guest?.mobileNumber && !g.primaryGuest?.mobileNumber)) {
+          g.primaryGuest = stay.guest;
+          g.primaryStay = stay;
+        }
+        if (stay.companyName && !g.companyName) g.companyName = stay.companyName;
+        if (stay.expectedCheckOutDate && (!g.expectedCheckOutDate || new Date(stay.expectedCheckOutDate) < new Date(g.expectedCheckOutDate))) {
+          g.expectedCheckOutDate = stay.expectedCheckOutDate;
+        }
+      } else {
+        result.push({ ...stay, isGroup: false });
+      }
+    });
+
+    return result;
+  }, [stays]);
+
+  const filteredActiveItems = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return groupedActiveStays.filter((item) => {
+      if (item.isGroup) {
+        const matchesSearch = !term ||
+          item.groupName?.toLowerCase().includes(term) ||
+          item.companyName?.toLowerCase().includes(term) ||
+          item.primaryGuest?.fullName?.toLowerCase().includes(term) ||
+          item.primaryGuest?.mobileNumber?.includes(term) ||
+          item.roomNumbers.some((rn) => rn.toLowerCase().includes(term)) ||
+          item.stays.some((s) => s.guest?.fullName?.toLowerCase().includes(term) || s.guest?.mobileNumber?.includes(term));
+        if (!matchesSearch) return false;
+        if (filter === 'overdue') return item.stays.some((s) => isPast(new Date(s.expectedCheckOutDate)));
+        if (filter === 'today') {
+          return item.stays.some((s) => isToday(new Date(s.expectedCheckOutDate)) && !isPast(new Date(s.expectedCheckOutDate)));
+        }
+        return true;
+      }
+
+      const checkoutDate = new Date(item.expectedCheckOutDate);
+      const matchesSearch = !term ||
+        item.guest?.fullName?.toLowerCase().includes(term) ||
+        item.guest?.mobileNumber?.includes(term) ||
+        item.room?.roomNumber?.toLowerCase().includes(term) ||
+        item.groupName?.toLowerCase().includes(term);
+
+      if (!matchesSearch) return false;
+      if (filter === 'overdue') return isPast(checkoutDate);
+      if (filter === 'today') return isToday(checkoutDate) && !isPast(checkoutDate);
+      return true;
+    });
+  }, [groupedActiveStays, search, filter]);
 
   const overdueCt = stays.filter(s => isPast(new Date(s.expectedCheckOutDate))).length;
   const todayCt = stays.filter(s => isToday(new Date(s.expectedCheckOutDate)) && !isPast(new Date(s.expectedCheckOutDate))).length;
@@ -637,7 +711,7 @@ const CheckoutList = () => {
               )}
             </div>
           )
-        ) : filteredStays.length === 0 ? (
+        ) : filteredActiveItems.length === 0 ? (
           <div className="p-12 text-center">
             <div className="inline-flex items-center justify-center w-14 h-14 rounded-full bg-gray-50 text-gray-400 mb-3">
               <Users size={28} />
@@ -647,7 +721,153 @@ const CheckoutList = () => {
           </div>
         ) : (
           <div className="divide-y divide-gray-50">
-            {filteredStays.map(stay => {
+            {filteredActiveItems.map(item => {
+              if (item.isGroup) {
+                const isExpanded = expandedGroupIds.has(`active-${item.groupId}`);
+                const balance = item.totalAmount - item.paidAmount;
+                const anyOverdue = item.stays.some((s) => isPast(new Date(s.expectedCheckOutDate)));
+                const anyToday = !anyOverdue && item.stays.some((s) => isToday(new Date(s.expectedCheckOutDate)));
+                const roomListStr = item.roomNumbers.join(', ');
+                return (
+                  <div key={item._id} className="bg-purple-50/20">
+                    {/* MASTER UNIFIED ACTIVE GROUP ROW */}
+                    <div
+                      className="p-5 hover:bg-purple-50/50 transition-colors cursor-pointer border-l-4 border-l-purple-600"
+                      onClick={() => setGroupManageState({ groupId: item.groupId, initialTab: 'overview' })}
+                    >
+                      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                        <div className="flex items-start sm:items-center space-x-3.5">
+                          <div className="h-12 w-12 rounded-2xl bg-gradient-to-tr from-purple-600 to-indigo-600 text-white flex items-center justify-center font-black text-sm shrink-0 shadow-sm">
+                            <Building2 size={20} />
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <h4 className="font-black text-gray-900 text-base">
+                                {item.groupName || 'Group Booking'}
+                              </h4>
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-purple-100 text-purple-900 border border-purple-200">
+                                🏢 {item.stays.length} Rooms Merged
+                              </span>
+                              {anyOverdue ? (
+                                <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-red-100 text-red-800 border border-red-200">Overdue</span>
+                              ) : anyToday ? (
+                                <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-orange-100 text-orange-800 border border-orange-200">Due Today</span>
+                              ) : (
+                                <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200">Active Group</span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-gray-600 mt-1">
+                              <span className="font-bold text-gray-900">{item.primaryGuest?.fullName || 'Primary Booker'}</span>
+                              {item.primaryGuest?.mobileNumber && (
+                                <>
+                                  <span>• {item.primaryGuest.mobileNumber}</span>
+                                  <a
+                                    href={`tel:${item.primaryGuest.mobileNumber}`}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-md text-[11px] font-bold"
+                                  >
+                                    <Phone size={10} /> Call
+                                  </a>
+                                </>
+                              )}
+                              <span>•</span>
+                              <span className="text-indigo-700 font-black bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100">
+                                Rooms: {roomListStr}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between lg:justify-end gap-3 border-t lg:border-0 border-purple-100 pt-3 lg:pt-0">
+                          <div className="flex items-center gap-4">
+                            <div className="text-left sm:text-right">
+                              <div className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Group Checkout</div>
+                              <div className="text-xs sm:text-sm font-black text-gray-900">
+                                {item.expectedCheckOutDate ? format(new Date(item.expectedCheckOutDate), 'dd MMM, hh:mm a') : '—'}
+                              </div>
+                            </div>
+                            <div className="text-left sm:text-right">
+                              <div className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Group Billing</div>
+                              <div className="text-xs sm:text-sm font-black text-gray-900 font-mono">
+                                ₹{item.totalAmount.toLocaleString('en-IN')}
+                                {balance > 0 ? <span className="text-rose-600 ml-1">(-₹{balance.toLocaleString('en-IN')})</span> : <span className="text-emerald-600 ml-1">✓ Paid</span>}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() => setGroupManageState({ groupId: item.groupId, initialTab: 'extend' })}
+                              className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[11px] font-black flex items-center gap-1 cursor-pointer active:scale-95"
+                              title="Extend all rooms in group & optionally add rooms"
+                            >
+                              <Calendar size={12} /> Extend
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setGroupManageState({ groupId: item.groupId, initialTab: 'add_rooms' })}
+                              className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[11px] font-black flex items-center gap-1 cursor-pointer active:scale-95"
+                              title="Add more vacant rooms to this group"
+                            >
+                              <PlusCircle size={12} /> +Rooms
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setGroupCheckoutId(item.groupId)}
+                              className="px-2.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-[11px] font-black flex items-center gap-1 cursor-pointer active:scale-95"
+                              title="Checkout all rooms in group together"
+                            >
+                              <LogOut size={12} /> Checkout
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => toggleGroupExpand(`active-${item.groupId}`)}
+                              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 border cursor-pointer ${
+                                isExpanded ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                              }`}
+                            >
+                              <span>{isExpanded ? 'Hide' : `Rooms (${item.stays.length})`}</span>
+                              <ChevronRight size={12} className={`transition-transform ${isExpanded ? 'rotate-90' : ''}`} />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* EXPANDABLE INDIVIDUAL ROOMS INSIDE ACTIVE GROUP */}
+                    {isExpanded && (
+                      <div className="bg-slate-50 border-t border-b border-purple-200/80 px-5 sm:px-8 py-3.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+                          {item.stays.map((subStay) => {
+                            const subBal = (Number(subStay.totalAmount) || 0) - (Number(subStay.paidAmount) || 0);
+                            return (
+                              <div
+                                key={subStay._id}
+                                onClick={() => setManagedStay(subStay)}
+                                className="p-3 bg-white border border-slate-200 hover:border-purple-400 rounded-xl flex items-center justify-between cursor-pointer transition-all shadow-2xs"
+                              >
+                                <div>
+                                  <div className="font-black text-xs text-indigo-700">
+                                    Room {subStay.room?.roomNumber} • <span className="text-slate-800">{subStay.guest?.fullName}</span>
+                                  </div>
+                                  <div className="text-[11px] text-slate-500 font-semibold mt-0.5">
+                                    ₹{(Number(subStay.totalAmount) || 0).toLocaleString('en-IN')}
+                                    {subBal > 0 ? <span className="text-rose-600 ml-1">(Due ₹{subBal.toLocaleString('en-IN')})</span> : <span className="text-emerald-600 ml-1">✓</span>}
+                                  </div>
+                                </div>
+                                <ChevronRight size={14} className="text-slate-400" />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+
+              const stay = item;
               const badge = getStayBadge(stay);
               const balance = stay.totalAmount - stay.paidAmount;
               const isSelectedForMerge = selectedStayIdsForMerge.includes(stay._id);
@@ -902,6 +1122,45 @@ const CheckoutList = () => {
           }}
         />
       )}
+
+      <Suspense fallback={null}>
+        {groupManageState && (
+          <GroupManageModal
+            isOpen={Boolean(groupManageState)}
+            groupId={groupManageState.groupId}
+            initialTab={groupManageState.initialTab || 'overview'}
+            onClose={() => setGroupManageState(null)}
+            onChanged={() => {
+              fetchStays(true);
+              if (filter === 'history') fetchHistoryStays(true);
+            }}
+            onOpenMasterBill={(leader) => {
+              setGroupManageState(null);
+              if (leader) setGroupModalStay(leader);
+            }}
+            onOpenGroupCheckout={(gId) => {
+              setGroupManageState(null);
+              setGroupCheckoutId(gId);
+            }}
+            onManageSingleStay={(subStay) => {
+              setGroupManageState(null);
+              setManagedStay(subStay);
+            }}
+          />
+        )}
+
+        {groupCheckoutId && (
+          <GroupCheckoutModal
+            isOpen={Boolean(groupCheckoutId)}
+            groupId={groupCheckoutId}
+            onClose={() => setGroupCheckoutId(null)}
+            onSuccess={() => {
+              fetchStays(true);
+              if (filter === 'history') fetchHistoryStays(true);
+            }}
+          />
+        )}
+      </Suspense>
     </div>
   );
 };

@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import axios from 'axios';
 import { format, addDays, addHours } from 'date-fns';
-import { X, Receipt, Plus, Wallet, ArrowRightLeft, CalendarPlus, Printer, Trash2, LogOut, AlertCircle, CheckCircle2, Phone, Edit3, Image as ImageIcon, Eye, FileText, MessageSquare, Building2, RotateCw, RotateCcw, Sparkles, Crop } from 'lucide-react';
+import { X, Receipt, Plus, Wallet, ArrowRightLeft, CalendarPlus, Printer, Trash2, LogOut, AlertCircle, CheckCircle2, Phone, Edit3, Image as ImageIcon, Eye, FileText, MessageSquare, Building2, RotateCw, RotateCcw, Sparkles, Crop, PlusCircle } from 'lucide-react';
 import { printInvoice } from '../../utils/invoice';
 import { printCancellationVoucher } from '../../utils/cancellationVoucherPrint';
 import { getStayWhatsAppUrl } from '../../utils/whatsapp';
@@ -19,6 +19,9 @@ import { getFullImageUrl } from '../../utils/imageUrl';
 import { apiCache } from '../../utils/apiCache';
 import { autoEnhanceIdDocument, rotateCanvas, loadImage, canvasToFile } from '../../utils/documentEnhancer';
 import DocumentCropModal from '../../components/common/DocumentCropModal';
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
+
+const GroupManageModal = lazyWithRetry(() => import('../../components/reception/GroupManageModal'));
 
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
 
@@ -53,6 +56,7 @@ const StayManageModal = ({ stay: initialStay, onClose, onChanged, onCheckout }) 
   const [isInvoiceModalOpen, setIsInvoiceModalOpen] = useState(false);
   const [isMergedModalOpen, setIsMergedModalOpen] = useState(false);
   const [isGroupCheckoutOpen, setIsGroupCheckoutOpen] = useState(false);
+  const [groupManageTab, setGroupManageTab] = useState(null);
   const [activeStaysList, setActiveStaysList] = useState([]);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteMode, setDeleteMode] = useState('full');
@@ -785,7 +789,35 @@ const StayManageModal = ({ stay: initialStay, onClose, onChanged, onCheckout }) 
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {isOpen && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setGroupManageTab('extend')}
+                        className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-xl transition-all shadow-xs flex items-center gap-1.5 cursor-pointer active:scale-95"
+                      >
+                        <CalendarPlus size={13} />
+                        <span>Extend All</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setGroupManageTab('add_rooms')}
+                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl transition-all shadow-xs flex items-center gap-1.5 cursor-pointer active:scale-95"
+                      >
+                        <PlusCircle size={13} />
+                        <span>+ Add Rooms</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setGroupManageTab('edit')}
+                        className="px-3 py-1.5 bg-slate-900 hover:bg-black text-white text-xs font-black rounded-xl transition-all shadow-xs flex items-center gap-1.5 cursor-pointer active:scale-95"
+                      >
+                        <Edit3 size={13} />
+                        <span>Edit Group</span>
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() => setIsMergedModalOpen(true)}
@@ -1929,6 +1961,30 @@ const StayManageModal = ({ stay: initialStay, onClose, onChanged, onCheckout }) 
           if (onCheckout) onCheckout();
         }}
       />
+    )}
+    {groupManageTab && stay.groupId && (
+      <Suspense fallback={null}>
+        <GroupManageModal
+          isOpen={Boolean(groupManageTab)}
+          groupId={stay.groupId}
+          initialTab={groupManageTab}
+          onClose={() => setGroupManageTab(null)}
+          onChanged={() => {
+            reload();
+            fetchGroupSummary(stay.groupId);
+            if (onChanged) onChanged();
+          }}
+          onOpenMasterBill={() => {
+            setGroupManageTab(null);
+            setIsMergedModalOpen(true);
+          }}
+          onOpenGroupCheckout={() => {
+            setGroupManageTab(null);
+            setIsGroupCheckoutOpen(true);
+          }}
+          onManageSingleStay={() => setGroupManageTab(null)}
+        />
+      </Suspense>
     )}
     {showGrcModal && (
       <GuestRegistrationCardModal
