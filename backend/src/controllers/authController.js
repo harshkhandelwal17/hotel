@@ -17,7 +17,7 @@ exports.login = async (req, res, next) => {
   try {
     const { email, password } = req.body;
 
-    if (!email || !password) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
       return res.status(400).json({ success: false, message: 'Please provide an email and password' });
     }
 
@@ -80,11 +80,11 @@ exports.updatePassword = async (req, res, next) => {
   try {
     const { currentPassword, newPassword } = req.body;
 
-    if (!currentPassword || !newPassword) {
+    if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || !currentPassword || !newPassword.trim()) {
       return res.status(400).json({ success: false, message: 'Please provide both current and new password' });
     }
 
-    if (newPassword.length < 6) {
+    if (newPassword.trim().length < 6) {
       return res.status(400).json({ success: false, message: 'New password must be at least 6 characters' });
     }
 

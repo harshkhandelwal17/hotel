@@ -94,7 +94,7 @@ export const getStayWhatsAppUrl = (stay, type = 'bill', options = {}) => {
 
 /** Alias for backward compatibility */
 export const getInvoiceWhatsAppUrl = (stay, payments = [], options = {}) => {
-  return getStayWhatsAppUrl(stay, 'bill');
+  return getStayWhatsAppUrl(stay, 'bill', options);
 };
 
 export const getWelcomeWhatsAppUrl = (stay) => {

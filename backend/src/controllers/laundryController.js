@@ -30,7 +30,18 @@ exports.getLaundryOrders = async (req, res, next) => {
 
     if (filter.hostel && mongoose.isValidObjectId(filter.hostel)) {
       await ensureLaundryModuleAccess(req.user, filter.hostel, false);
+    } else if (req.user.role === 'admin') {
+      const enabledHostels = await Hostel.find({ owner: req.user.id, laundryEnabled: true }).select('_id').lean();
+      if (enabledHostels.length === 0) {
+        return res.status(403).json({
+          success: false,
+          message: 'Laundry Management module is currently not enabled for your properties.'
+        });
+      }
+      filter.hostel = { $in: enabledHostels.map(h => h._id) };
     }
+
+    const baseScopeFilter = { ...filter };
 
     if (req.query.status && req.query.status !== 'all') {
       filter.status = req.query.status;
@@ -61,14 +72,21 @@ exports.getLaundryOrders = async (req, res, next) => {
       }
     }
 
-    const orders = await LaundryOrder.find(filter)
-      .populate('hostel', 'name address laundryEnabled upiId upiPayeeName')
-      .populate('dispatchedBy', 'name role')
-      .populate('receivedBy', 'name role')
-      .sort('-sentDate')
-      .limit(1000);
+    const [orders, allUnfilteredOrders] = await Promise.all([
+      LaundryOrder.find(filter)
+        .populate('hostel', 'name address laundryEnabled upiId upiPayeeName')
+        .populate('dispatchedBy', 'name role')
+        .populate('receivedBy', 'name role')
+        .sort('-sentDate')
+        .limit(1000),
+      LaundryOrder.find(baseScopeFilter)
+        .select('status vendorName vendorPhone totalPiecesSent totalPiecesReceived totalPiecesMissing totalAmount paidAmount sentDate paymentDate items')
+        .sort('-sentDate')
+        .limit(1500)
+        .lean()
+    ]);
 
-    // Compute live summary stats for the active filter & extract recent vendors/rates
+    // Compute live summary stats, vendor khata & linen stock from UNFILTERED property batches so filters never corrupt stock/dues
     const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 
@@ -80,9 +98,10 @@ exports.getLaundryOrders = async (req, res, next) => {
     const vendorMap = new Map();
     const vendorLedgersMap = new Map();
     const withDhobiCounts = {};
+    const damagedLossCounts = {};
     const ratesMap = {};
 
-    orders.forEach(o => {
+    allUnfilteredOrders.forEach(o => {
       if (o.status === 'Cancelled') return;
       const vName = (o.vendorName || 'General Dhobi').trim();
       const vKey = vName.toLowerCase();
@@ -119,16 +138,25 @@ exports.getLaundryOrders = async (req, res, next) => {
         ledger.lastPaymentDate = o.paymentDate;
       }
 
-      if (o.status === 'Sent') {
-        clothesAtLaundry += (o.totalPiecesSent || 0) - (o.totalPiecesReceived || 0);
-        // Track dirty pieces with dhobi per item
+      if (o.status === 'Sent' || o.status === 'Partially Returned') {
+        const batchMissing = Number(o.totalPiecesMissing) || 0;
+        clothesAtLaundry += Math.max(0, (o.totalPiecesSent || 0) - (o.totalPiecesReceived || 0) - batchMissing);
+        // Track unreturned dirty pieces with dhobi per item (excluding damaged/missing losses)
         if (Array.isArray(o.items)) {
           o.items.forEach(it => {
             const name = it.itemName;
-            const pendingPieces = Math.max(0, (Number(it.sentCount) || 0) - (Number(it.receivedCount) || 0));
+            const pendingPieces = Math.max(0, (Number(it.sentCount) || 0) - (Number(it.receivedCount) || 0) - (Number(it.damagedOrMissingCount) || 0));
             withDhobiCounts[name] = (withDhobiCounts[name] || 0) + pendingPieces;
           });
         }
+      }
+      if (Array.isArray(o.items)) {
+        o.items.forEach(it => {
+          const loss = Number(it.damagedOrMissingCount) || 0;
+          if (loss > 0 && it.itemName) {
+            damagedLossCounts[it.itemName] = (damagedLossCounts[it.itemName] || 0) + loss;
+          }
+        });
       }
 
       totalPaidOverall += paid;
@@ -209,10 +237,11 @@ exports.getLaundryOrders = async (req, res, next) => {
       'Curtains': 20
     };
 
-    // Use items from configured linenItems or defaults
-    const itemsToTrack = (linenItems && linenItems.length > 0)
+    // Use items from configured linenItems or defaults, plus any custom items currently with dhobi
+    const baseItemsToTrack = (linenItems && linenItems.length > 0)
       ? linenItems.map(it => it.itemName)
       : Object.keys(DEFAULT_PRESET_INVENTORY);
+    const itemsToTrack = Array.from(new Set([...baseItemsToTrack, ...Object.keys(withDhobiCounts)]));
 
     let totalLinenPieces = 0;
     let totalWithDhobiPieces = 0;
@@ -220,9 +249,10 @@ exports.getLaundryOrders = async (req, res, next) => {
     let lowStockAlertCount = 0;
 
     const linenRotation = itemsToTrack.map(itemName => {
-      const totalStock = (savedInventory && savedInventory[itemName] !== undefined)
+      const configuredStock = (savedInventory && savedInventory[itemName] !== undefined)
         ? Math.max(0, Number(savedInventory[itemName]))
         : (DEFAULT_PRESET_INVENTORY[itemName] || 25);
+      const totalStock = Math.max(0, configuredStock - (damagedLossCounts[itemName] || 0));
 
       const withDhobi = withDhobiCounts[itemName] || 0;
       const availableInHotel = Math.max(0, totalStock - withDhobi);
@@ -443,6 +473,9 @@ exports.receiveLaundryOrder = async (req, res, next) => {
     if (!order) {
       return res.status(404).json({ success: false, message: 'Laundry order not found' });
     }
+    if (order.status === 'Cancelled') {
+      return res.status(400).json({ success: false, message: 'Cannot receive a cancelled laundry batch' });
+    }
 
     await ensureLaundryModuleAccess(req.user, order.hostel, true);
 
@@ -471,7 +504,8 @@ exports.receiveLaundryOrder = async (req, res, next) => {
 
     order.totalPiecesReceived = totalRecv;
     order.totalPiecesMissing = totalMissing;
-    order.status = 'Received';
+    const totalSent = Number(order.totalPiecesSent) || order.items.reduce((sum, it) => sum + (Number(it.sentCount) || 0), 0);
+    order.status = (totalRecv + totalMissing >= totalSent) ? 'Received' : 'Partially Returned';
     order.receivedDate = receivedDate ? new Date(receivedDate) : new Date();
     order.receivedBy = req.user._id;
 
@@ -642,6 +676,10 @@ exports.updateLaundryOrder = async (req, res, next) => {
       order.totalPiecesSent = order.items.reduce((s, it) => s + (Number(it.sentCount) || 0), 0);
       order.totalPiecesReceived = order.items.reduce((s, it) => s + (Number(it.receivedCount) || 0), 0);
       order.totalPiecesMissing = order.items.reduce((s, it) => s + (Number(it.damagedOrMissingCount) || 0), 0);
+    }
+
+    if (order.status === 'Cancelled' && paidAmount !== undefined) {
+      return res.status(400).json({ success: false, message: 'Cannot record payment on a cancelled laundry batch' });
     }
 
     if (totalAmount !== undefined && totalAmount !== '') {

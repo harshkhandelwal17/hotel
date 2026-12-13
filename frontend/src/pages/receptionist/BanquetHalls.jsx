@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback, useContext } from 're
 import { createPortal } from 'react-dom';
 import axios from 'axios';
 import { format } from 'date-fns';
-import { useOutletContext } from 'react-router-dom';
+import { useOutletContext, useSearchParams } from 'react-router-dom';
 import {
   Building2, Calendar, Plus, Search, Printer, CreditCard, Users, Sparkles,
   CheckCircle2, AlertTriangle, Clock, Trash2, Edit3, X, RefreshCw,
@@ -78,12 +78,21 @@ function buildCustomSlotWindow(eventDate, startHm = '10:00', endHm = '16:00') {
 export default function BanquetHalls() {
   const { user } = useContext(AuthContext) || {};
   const { globalProperty, activeHostel, hostels = [] } = useOutletContext() || { globalProperty: 'all', activeHostel: null, hostels: [] };
+  const [searchParams] = useSearchParams();
   const toast = useToast();
 
   const cacheKey = `banquet_${globalProperty || 'all'}`;
   const initialCached = apiCache.get(cacheKey);
 
-  const [activeTab, setActiveTab] = useState('bookings'); // 'bookings' | 'calendar' | 'halls' | 'packages'
+  const [activeTab, setActiveTab] = useState(() => {
+    const t = searchParams.get('tab');
+    return ['bookings', 'calendar', 'halls', 'packages'].includes(t) ? t : 'bookings';
+  }); // 'bookings' | 'calendar' | 'halls' | 'packages'
+
+  useEffect(() => {
+    const t = searchParams.get('tab');
+    if (t && ['bookings', 'calendar', 'halls', 'packages'].includes(t)) setActiveTab(t);
+  }, [searchParams]);
   const [halls, setHalls] = useState(() => initialCached?.halls || []);
   const [packages, setPackages] = useState(() => initialCached?.packages || []);
   const [bookings, setBookings] = useState(() => initialCached?.bookings || []);
@@ -1197,9 +1206,13 @@ export default function BanquetHalls() {
                     type="button"
                     onClick={async () => {
                       if (!window.confirm(`Delete package "${pkg.name}"?`)) return;
-                      await axios.delete(`${API}/api/banquet/packages/${pkg._id}`);
-                      apiCache.invalidate('banquet');
-                      fetchOverview(true);
+                      try {
+                        await axios.delete(`${API}/api/banquet/packages/${pkg._id}`);
+                        apiCache.invalidate('banquet');
+                        fetchOverview(true);
+                      } catch (err) {
+                        window.alert(err.response?.data?.message || 'Failed to delete package');
+                      }
                     }}
                     className="px-3 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold cursor-pointer"
                   >

@@ -161,8 +161,9 @@ exports.getKhataSummary = async (req, res, next) => {
     const search = req.query.search;
     const guestQuery = { ...filter };
 
-    if (search && search.trim() !== '') {
-      const regex = new RegExp(search.trim(), 'i');
+    if (search && String(search).trim() !== '') {
+      const escapedSearch = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(escapedSearch, 'i');
       guestQuery.$or = [
         { fullName: regex },
         { mobileNumber: regex },

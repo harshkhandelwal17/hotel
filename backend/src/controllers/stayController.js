@@ -14,6 +14,33 @@ const { recordLedgerImpact } = require('../utils/ledgerHelper');
 const { emitHotelEvent } = require('../services/realtimeHub');
 
 const OPEN_STATUSES = ['Upcoming', 'Active', 'Checkout Due', 'Overdue'];
+const VALID_SPLIT_METHODS = ['Cash', 'UPI', 'Card', 'Bank Transfer', 'Wallet', 'Khata', 'Other'];
+
+const getTodayIST = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+
+const createHttpError = (message, statusCode = 400) => {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+};
+
+const validateSplitPaymentsTotal = (splitPayments, expectedTotal) => {
+  if (!Array.isArray(splitPayments) || splitPayments.length === 0) return;
+  let sum = 0;
+  for (const sp of splitPayments) {
+    const amt = Number(sp?.amount);
+    if (!Number.isFinite(amt) || amt < 0) {
+      throw createHttpError('Invalid split payment amount', 400);
+    }
+    if (amt > 0 && sp.paymentMethod && !VALID_SPLIT_METHODS.includes(sp.paymentMethod)) {
+      throw createHttpError(`Invalid split payment method: ${sp.paymentMethod}`, 400);
+    }
+    if (amt > 0) sum += amt;
+  }
+  if (Math.abs(sum - expectedTotal) > 1) {
+    throw createHttpError(`Split payment sum (₹${Math.round(sum * 100) / 100}) must match payment amount (₹${expectedTotal})`, 400);
+  }
+};
 
 const roomOverlapFilter = (roomId, checkInDate, expectedCheckOutDate, excludeStayId) => {
   const filter = {
@@ -116,11 +143,10 @@ exports.createStay = async (req, res, next) => {
     }
 
     const isPastCheckout = Boolean(isAlreadyCheckedOut);
-    const parsedActualOut = isPastCheckout 
-      ? new Date(actualCheckOutDate || expectedCheckOutDate) 
-      : undefined;
-
-    if (isPastCheckout && parsedActualOut && !isNaN(parsedActualOut.getTime())) {
+    let parsedActualOut;
+    if (isPastCheckout) {
+      const candidateOut = actualCheckOutDate ? new Date(actualCheckOutDate) : parsedExpectedOut;
+      parsedActualOut = (!isNaN(candidateOut.getTime()) && candidateOut > parsedCheckIn) ? candidateOut : parsedExpectedOut;
       parsedExpectedOut = parsedActualOut;
     }
 
@@ -129,7 +155,7 @@ exports.createStay = async (req, res, next) => {
       roomOverlapFilter(room, parsedCheckIn, overlapEnd)
     );
     if (overlapping) {
-      throw new Error('The selected room is already booked for the requested dates.');
+      throw createHttpError('The selected room is already booked for the requested dates.', 409);
     }
 
     const resConflict = await findRoomReservationConflict(room, parsedCheckIn, overlapEnd, req.body.reservationId);
@@ -154,10 +180,13 @@ exports.createStay = async (req, res, next) => {
     totalAmount = Math.max(0, totalAmount);
     const advance = Number(initialPaymentAmount) || 0;
     if (advance < 0 || !Number.isFinite(advance)) {
-      throw new Error('Advance payment cannot be negative');
+      throw createHttpError('Advance payment cannot be negative', 400);
     }
     if (advance > totalAmount + 0.01) {
-      throw new Error('Advance payment cannot be more than the total amount');
+      throw createHttpError('Advance payment cannot be more than the total amount', 400);
+    }
+    if (advance > 0) {
+      validateSplitPaymentsTotal(splitPayments, advance);
     }
 
     const stay = await Stay.create({
@@ -309,7 +338,7 @@ exports.createStay = async (req, res, next) => {
 
     if (req.body.reservationId && mongoose.Types.ObjectId.isValid(req.body.reservationId)) {
       await Reservation.findOneAndUpdate(
-        { _id: req.body.reservationId, hostel },
+        { _id: req.body.reservationId, hostel, status: { $in: ['Confirmed', 'Tentative'] } },
         {
           $set: {
             status: 'Checked-In',
@@ -353,8 +382,9 @@ const autoRebalanceGroupStays = async (groupId) => {
 
     if (!checkGroupNeedsRebalance(groupStays)) return;
 
+    const stayIds = groupStays.map(s => s._id);
     const groupPayments = await Payment.find({
-      $or: [{ groupId }, { stay: { $in: groupStays.map(s => s._id) } }]
+      stay: { $in: stayIds }
     }).lean();
 
     const totalPaid = groupPayments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0);
@@ -1037,13 +1067,21 @@ exports.shiftRoom = async (req, res, next) => {
       throw new Error(`Room ${newRoom.roomNumber} is not available (${newRoom.status})`);
     }
 
-    const shiftRangeStart = stay.status === 'Upcoming' ? stay.checkInDate : new Date(Math.min(Date.now(), new Date(stay.expectedCheckOutDate).getTime() - 1000));
-    const overlapping = await Stay.findOne(
-      roomOverlapFilter(newRoomId, shiftRangeStart, stay.expectedCheckOutDate, stay._id)
-    );
-    if (overlapping) throw new Error('New room is already booked for these dates');
+    const nowMs = Date.now();
+    const outMs = new Date(stay.expectedCheckOutDate).getTime();
+    const shiftRangeStart = stay.status === 'Upcoming'
+      ? stay.checkInDate
+      : new Date(Math.min(nowMs, outMs));
+    const shiftRangeEnd = stay.status === 'Upcoming'
+      ? stay.expectedCheckOutDate
+      : new Date(Math.max(outMs, nowMs + 60 * 60 * 1000));
 
-    const shiftResConflict = await findRoomReservationConflict(newRoomId, shiftRangeStart, stay.expectedCheckOutDate);
+    const overlapping = await Stay.findOne(
+      roomOverlapFilter(newRoomId, shiftRangeStart, shiftRangeEnd, stay._id)
+    );
+    if (overlapping) throw createHttpError('New room is already booked for these dates', 409);
+
+    const shiftResConflict = await findRoomReservationConflict(newRoomId, shiftRangeStart, shiftRangeEnd);
     if (shiftResConflict) {
       const err = new Error(
         `New room is reserved (${shiftResConflict.reservationNumber}) for ${shiftResConflict.guestName} during these dates.`
@@ -1189,9 +1227,7 @@ exports.cancelAndRefundStay = async (req, res, next) => {
         // 4. Record to today's Daily Register (रोकड़ बही) immediately
         try {
           const DailyRegister = require('../models/DailyRegister');
-          const d = new Date();
-          const utc = d.getTime() + (d.getTimezoneOffset() * 60000);
-          const istToday = new Date(utc + (3600000 * 5.5)).toISOString().split('T')[0];
+          const istToday = getTodayIST();
 
           let reg = await DailyRegister.findOne({ hostel: stay.hostel, date: istToday });
           if (reg) {
@@ -1423,8 +1459,12 @@ exports.deleteStay = async (req, res, next) => {
       ).catch(() => {});
     } catch (_) {}
 
-    // 4. Delete notifications tied to this stay
+    // 4. Delete notifications & revert any linked Reservation back to Confirmed
     await Notification.deleteMany({ stay: stay._id }).catch(() => {});
+    await Reservation.updateMany(
+      { linkedStay: stay._id, status: 'Checked-In' },
+      { $set: { status: 'Confirmed' }, $unset: { linkedStay: '', checkedInAt: '' } }
+    ).catch(() => {});
 
     // 5. Delete the stay document itself
     await stay.deleteOne();
@@ -1471,18 +1511,36 @@ exports.updateStay = async (req, res, next) => {
       newPayment
     } = req.body;
 
-    // 1. Update Stay Fields
+    // 1. Validate Dates & Room Overlap BEFORE mutating any documents
+    const prevCheckInMs = new Date(stay.checkInDate).getTime();
+    const prevOutMs = new Date(stay.expectedCheckOutDate).getTime();
+
     if (checkInDate) {
       const parsedIn = new Date(checkInDate);
-      if (!isNaN(parsedIn.getTime())) {
-        stay.checkInDate = parsedIn;
-      }
+      if (isNaN(parsedIn.getTime())) throw createHttpError('Invalid check-in date', 400);
+      stay.checkInDate = parsedIn;
     }
 
     if (expectedCheckOutDate) {
       const parsedOut = new Date(expectedCheckOutDate);
-      if (!isNaN(parsedOut.getTime()) && parsedOut > stay.checkInDate) {
-        stay.expectedCheckOutDate = parsedOut;
+      if (isNaN(parsedOut.getTime())) throw createHttpError('Invalid expected check-out date', 400);
+      stay.expectedCheckOutDate = parsedOut;
+    }
+
+    if (new Date(stay.expectedCheckOutDate) <= new Date(stay.checkInDate)) {
+      throw createHttpError('Expected check-out date must be after check-in date', 400);
+    }
+
+    if (
+      OPEN_STATUSES.includes(stay.status) &&
+      (new Date(stay.checkInDate).getTime() !== prevCheckInMs || new Date(stay.expectedCheckOutDate).getTime() !== prevOutMs)
+    ) {
+      const roomId = stay.room?._id || stay.room;
+      const overlap = await Stay.findOne(roomOverlapFilter(roomId, stay.checkInDate, stay.expectedCheckOutDate, stay._id));
+      if (overlap) throw createHttpError('Selected room is already booked for the updated dates', 409);
+      const resConflict = await findRoomReservationConflict(roomId, stay.checkInDate, stay.expectedCheckOutDate);
+      if (resConflict) {
+        throw createHttpError(`Selected room has reservation (${resConflict.reservationNumber}) for ${resConflict.guestName}`, 409);
       }
     }
 
@@ -1523,6 +1581,31 @@ exports.updateStay = async (req, res, next) => {
     if (req.body.gstType !== undefined) stay.gstType = req.body.gstType;
     if (req.body.taxAmount !== undefined) stay.taxAmount = Number(req.body.taxAmount) || 0;
 
+    // Pre-validate payment changes so we never leave partial Payment mutations if paidAmount > totalAmount
+    const existingStayPayments = await Payment.find({ stay: stay._id }).lean();
+    let projectedPaidTotal = existingStayPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    if (Array.isArray(editedPayments)) {
+      for (const ep of editedPayments) {
+        if (!ep._id) continue;
+        const orig = existingStayPayments.find(x => String(x._id) === String(ep._id));
+        if (orig && ep.amount !== undefined) {
+          const nextAmt = Number(ep.amount);
+          if (!Number.isFinite(nextAmt) || nextAmt < 0) throw createHttpError('Invalid edited payment amount', 400);
+          projectedPaidTotal += (nextAmt - (Number(orig.amount) || 0));
+        }
+      }
+    }
+    if (newPayment && Number(newPayment.amount) > 0) {
+      validateSplitPaymentsTotal(newPayment.splitPayments, Number(newPayment.amount));
+      projectedPaidTotal += Number(newPayment.amount);
+    }
+    const checkPaid = (existingStayPayments.length > 0 || (Array.isArray(editedPayments) && editedPayments.length > 0) || (newPayment && Number(newPayment.amount) > 0))
+      ? projectedPaidTotal
+      : (Number(stay.paidAmount) || 0);
+    if (checkPaid > stay.totalAmount + 0.01) {
+      throw createHttpError(`Paid amount (₹${checkPaid}) cannot exceed stay total (₹${stay.totalAmount})`, 400);
+    }
+
     await stay.save();
 
     // Sync corporate company details with Guest profile if provided
@@ -1554,19 +1637,44 @@ exports.updateStay = async (req, res, next) => {
       }
     }
 
-    // 3. Update Payments & Mode (Cash, UPI, Card)
+    // 3. Update Payments & Mode (with Wallet/Khata ledger reconciliation)
     if (Array.isArray(editedPayments)) {
       for (const p of editedPayments) {
         if (!p._id) continue;
         const existing = await Payment.findOne({ _id: p._id, stay: stay._id });
         if (existing) {
-          if (p.amount !== undefined) {
-            const amt = Number(p.amount);
-            if (Number.isFinite(amt) && amt >= 0) existing.amount = amt;
+          const oldAmt = Number(existing.amount) || 0;
+          const oldMethod = existing.paymentMethod || 'Cash';
+          const newAmt = p.amount !== undefined && Number.isFinite(Number(p.amount)) && Number(p.amount) >= 0 ? Number(p.amount) : oldAmt;
+          const newMethod = p.paymentMethod || oldMethod;
+
+          if ((oldMethod === 'Wallet' || oldMethod === 'Khata' || newMethod === 'Wallet' || newMethod === 'Khata') && (oldAmt !== newAmt || oldMethod !== newMethod)) {
+            if (oldMethod === 'Wallet' || oldMethod === 'Khata') {
+              await recordLedgerImpact({
+                guestId: stay.guest,
+                hostelId: stay.hostel,
+                stayId: stay._id,
+                amount: -oldAmt,
+                paymentMethod: oldMethod,
+                description: `Reversed ${oldMethod} payment via Edit Stay`,
+                userId: req.user._id
+              });
+            }
+            if (newMethod === 'Wallet' || newMethod === 'Khata') {
+              await recordLedgerImpact({
+                guestId: stay.guest,
+                hostelId: stay.hostel,
+                stayId: stay._id,
+                amount: newAmt,
+                paymentMethod: newMethod,
+                description: `Updated ${newMethod} payment via Edit Stay`,
+                userId: req.user._id
+              });
+            }
           }
-          if (p.paymentMethod) {
-            existing.paymentMethod = p.paymentMethod;
-          }
+
+          existing.amount = newAmt;
+          existing.paymentMethod = newMethod;
           if (p.notes !== undefined) existing.notes = p.notes;
           await existing.save();
         }
@@ -1578,26 +1686,46 @@ exports.updateStay = async (req, res, next) => {
         for (const sp of newPayment.splitPayments) {
           const spAmt = Number(sp.amount);
           if (spAmt > 0) {
+            const spMethod = sp.paymentMethod || 'Cash';
             await Payment.create({
               stay: stay._id,
               guest: stay.guest,
               hostel: stay.hostel,
               amount: spAmt,
-              paymentMethod: sp.paymentMethod || 'Cash',
+              paymentMethod: spMethod,
               notes: sp.notes || newPayment.notes || 'Recorded via Edit (Mixed)',
               createdBy: req.user._id
+            });
+            await recordLedgerImpact({
+              guestId: stay.guest,
+              hostelId: stay.hostel,
+              stayId: stay._id,
+              amount: spAmt,
+              paymentMethod: spMethod,
+              description: sp.notes || newPayment.notes || `Edit Stay payment (${spMethod})`,
+              userId: req.user._id
             });
           }
         }
       } else {
+        const pMethod = newPayment.paymentMethod || 'Cash';
         await Payment.create({
           stay: stay._id,
           guest: stay.guest,
           hostel: stay.hostel,
           amount: Number(newPayment.amount),
-          paymentMethod: newPayment.paymentMethod || 'Cash',
+          paymentMethod: pMethod,
           notes: newPayment.notes || 'Recorded via Edit',
           createdBy: req.user._id
+        });
+        await recordLedgerImpact({
+          guestId: stay.guest,
+          hostelId: stay.hostel,
+          stayId: stay._id,
+          amount: Number(newPayment.amount),
+          paymentMethod: pMethod,
+          description: newPayment.notes || `Edit Stay payment (${pMethod})`,
+          userId: req.user._id
         });
       }
     }
@@ -1609,9 +1737,6 @@ exports.updateStay = async (req, res, next) => {
     ]);
     if (payTotal.length > 0 || (Array.isArray(editedPayments) && editedPayments.length > 0) || (newPayment && Number(newPayment.amount) > 0)) {
       stay.paidAmount = payTotal.length > 0 ? payTotal[0].total : 0;
-    }
-    if (stay.paidAmount > stay.totalAmount + 0.01) {
-      throw new Error(`Paid amount (₹${stay.paidAmount}) cannot exceed stay total (₹${stay.totalAmount})`);
     }
     await stay.save();
 
@@ -1796,11 +1921,10 @@ exports.createGroupStay = async (req, res, next) => {
     }
 
     const isPastCheckout = Boolean(isAlreadyCheckedOut);
-    const parsedActualOut = isPastCheckout 
-      ? new Date(actualCheckOutDate || expectedCheckOutDate) 
-      : undefined;
-
-    if (isPastCheckout && parsedActualOut && !isNaN(parsedActualOut.getTime())) {
+    let parsedActualOut;
+    if (isPastCheckout) {
+      const candidateOut = actualCheckOutDate ? new Date(actualCheckOutDate) : parsedExpectedOut;
+      parsedActualOut = (!isNaN(candidateOut.getTime()) && candidateOut > parsedCheckIn) ? candidateOut : parsedExpectedOut;
       parsedExpectedOut = parsedActualOut;
     }
 
@@ -1870,7 +1994,18 @@ exports.createGroupStay = async (req, res, next) => {
     };
 
     if (primaryGuestDoc) {
-      Object.assign(primaryGuestDoc, primaryGuestPayload);
+      if (primaryGuest.fullName) primaryGuestDoc.fullName = primaryGuest.fullName.trim();
+      if (primaryGuest.mobileNumber) primaryGuestDoc.mobileNumber = String(primaryGuest.mobileNumber).trim();
+      if (primaryGuest.email) primaryGuestDoc.email = primaryGuest.email.trim();
+      if (primaryGuest.idProofType) primaryGuestDoc.idProofType = primaryGuest.idProofType;
+      if (primaryGuest.idProofNumber) primaryGuestDoc.idProofNumber = primaryGuest.idProofNumber.trim();
+      if (primaryGuest.idProofImage) primaryGuestDoc.idProofImage = primaryGuest.idProofImage;
+      if (primaryGuest.idProofImageBack) primaryGuestDoc.idProofImageBack = primaryGuest.idProofImageBack;
+      if (primaryGuest.address || billingAddress) primaryGuestDoc.address = (primaryGuest.address || billingAddress).trim();
+      if (primaryGuest.gender) primaryGuestDoc.gender = primaryGuest.gender;
+      if (primaryGuest.dateOfBirth) primaryGuestDoc.dateOfBirth = primaryGuest.dateOfBirth;
+      if (companyName || primaryGuest.companyName) primaryGuestDoc.companyName = (companyName || primaryGuest.companyName).trim();
+      if (gstin || primaryGuest.gstin) primaryGuestDoc.gstin = (gstin || primaryGuest.gstin).trim().toUpperCase();
       await primaryGuestDoc.save();
     } else {
       primaryGuestDoc = await Guest.create(primaryGuestPayload);
@@ -1882,24 +2017,43 @@ exports.createGroupStay = async (req, res, next) => {
     const groupId = `GRP-${timestampStr}-${randSuffix}`;
     const resolvedGroupName = (groupName && groupName.trim()) || `${primaryGuestDoc.fullName}'s Group`;
 
-    // 4. Calculate tariffs & distribute advance proportionately across all rooms
+    // 4. Calculate tariffs (GST-aware so exclusive GST advances pass) & distribute advance proportionately
     const advance = Math.max(0, Number(initialPaymentAmount) || 0);
+    if (advance > 0) {
+      validateSplitPaymentsTotal(splitPayments, advance);
+    }
+
     let roomRates = rooms.map(roomItem => {
       const rId = roomItem.room || roomItem.roomId;
       const rDoc = roomDocs.find(d => d._id.toString() === rId.toString());
       return Math.max(0, Number(roomItem.rate ?? roomItem.price ?? rDoc?.price24h) || 0);
     });
-    const groupGrandTotal = roomRates.reduce((sum, r) => sum + r, 0);
-    if (advance > groupGrandTotal + 0.01) {
-      throw new Error('Advance payment cannot exceed total group tariff');
-    }
+    const baseRatesTotal = roomRates.reduce((sum, r) => sum + r, 0);
 
     // If total tariff > 0, but any room is 0 (unconfigured price or skewed allocation),
     // rebalance rates equally so no room receives 0 tariff
-    if (groupGrandTotal > 0 && roomRates.some(r => r === 0) && rooms.length > 1) {
-      const basePerRoom = Math.floor(groupGrandTotal / rooms.length);
-      const rem = groupGrandTotal % rooms.length;
+    if (baseRatesTotal > 0 && roomRates.some(r => r === 0) && rooms.length > 1) {
+      const basePerRoom = Math.floor(baseRatesTotal / rooms.length);
+      const rem = baseRatesTotal % rooms.length;
       roomRates = roomRates.map((_, idx) => (idx === rooms.length - 1 ? basePerRoom + rem : basePerRoom));
+    }
+
+    const roomTaxes = roomRates.map((roomRate) => {
+      if (gstApplied && Number(gstRate) > 0) {
+        if (gstType === 'inclusive') {
+          return Math.round((roomRate - (roomRate / (1 + Number(gstRate) / 100))) * 100) / 100;
+        }
+        return Math.round((roomRate * (Number(gstRate) / 100)) * 100) / 100;
+      }
+      return 0;
+    });
+    const finalRoomTotals = roomRates.map((roomRate, idx) =>
+      (gstApplied && gstType === 'exclusive') ? Math.round((roomRate + roomTaxes[idx]) * 100) / 100 : roomRate
+    );
+    const groupGrandTotal = Math.round(finalRoomTotals.reduce((sum, r) => sum + r, 0) * 100) / 100;
+
+    if (advance > groupGrandTotal + 0.01) {
+      throw createHttpError(`Advance payment (₹${advance}) cannot exceed total group bill (₹${groupGrandTotal})`, 400);
     }
 
     let allocatedAdvance = 0;
@@ -1932,31 +2086,22 @@ exports.createGroupStay = async (req, res, next) => {
         roomGuestId = subGuest._id;
       }
 
-      const roomRate = roomRates[i];
+      const finalTotal = finalRoomTotals[i];
+      const taxAmount = roomTaxes[i];
 
-      // Distribute group advance proportionately across each room
+      // Distribute group advance proportionately across each room's tax-inclusive bill total
       let stayPaid = 0;
       if (advance > 0) {
         if (groupGrandTotal > 0) {
           if (i === rooms.length - 1) {
-            stayPaid = Math.max(0, advance - allocatedAdvance);
+            stayPaid = Math.max(0, Math.round((advance - allocatedAdvance) * 100) / 100);
           } else {
-            stayPaid = Math.min(roomRate, Math.round((roomRate / groupGrandTotal) * advance));
+            stayPaid = Math.min(finalTotal, Math.round(((finalTotal / groupGrandTotal) * advance) * 100) / 100);
             allocatedAdvance += stayPaid;
           }
         } else {
           stayPaid = i === rooms.length - 1 ? (advance - allocatedAdvance) : Math.floor(advance / rooms.length);
           allocatedAdvance += stayPaid;
-        }
-      }
-
-      // Calculate GST if applied
-      let taxAmount = 0;
-      if (gstApplied && Number(gstRate) > 0) {
-        if (gstType === 'inclusive') {
-          taxAmount = Math.round((roomRate - (roomRate / (1 + Number(gstRate) / 100))) * 100) / 100;
-        } else {
-          taxAmount = Math.round((roomRate * (Number(gstRate) / 100)) * 100) / 100;
         }
       }
 
@@ -1973,7 +2118,7 @@ exports.createGroupStay = async (req, res, next) => {
         actualCheckOutDate: parsedActualOut,
         status: isPastCheckout ? 'Checked Out' : 'Active',
         durationOption: durationOption || '24h',
-        totalAmount: (gstApplied && gstType === 'exclusive') ? (roomRate + taxAmount) : roomRate,
+        totalAmount: finalTotal,
         paidAmount: stayPaid,
         // Group linkage
         groupId,
@@ -2002,32 +2147,61 @@ exports.createGroupStay = async (req, res, next) => {
 
     const leaderStay = createdStays[0];
 
-    // 5. Record Advance Payment for each room
+    // 5. Record Advance Payment for each room (handles single + Mixed splitPayments cleanly)
     if (advance > 0) {
-      const pMethod = paymentMethod === 'Mixed' ? 'Mixed' : (paymentMethod || 'Cash');
       const payDate = isPastCheckout && parsedActualOut ? parsedActualOut : new Date();
+      let methodSlices = [];
+      if (Array.isArray(splitPayments) && splitPayments.length > 0) {
+        methodSlices = splitPayments
+          .filter(sp => Number(sp.amount) > 0)
+          .map(sp => ({
+            paymentMethod: sp.paymentMethod || 'Cash',
+            remaining: Math.round(Number(sp.amount) * 100) / 100,
+            notes: sp.notes || `Group Advance (${resolvedGroupName})`
+          }));
+      }
+      if (methodSlices.length === 0) {
+        methodSlices = [{
+          paymentMethod: paymentMethod || 'Cash',
+          remaining: advance,
+          notes: `Group Advance (${resolvedGroupName})`
+        }];
+      }
+
+      let sliceIdx = 0;
       for (const st of createdStays) {
-        if (st.paidAmount > 0) {
+        let remForStay = Math.round((Number(st.paidAmount) || 0) * 100) / 100;
+        while (remForStay > 0.009 && sliceIdx < methodSlices.length) {
+          const sl = methodSlices[sliceIdx];
+          if (sl.remaining <= 0.009) {
+            sliceIdx++;
+            continue;
+          }
+          const portion = Math.round(Math.min(remForStay, sl.remaining) * 100) / 100;
+          if (portion <= 0) break;
           await Payment.create({
             stay: st._id,
             groupId,
             guest: st.guest,
             hostel,
-            amount: st.paidAmount,
-            paymentMethod: pMethod,
+            amount: portion,
+            paymentMethod: sl.paymentMethod,
             paymentDate: payDate,
-            notes: `Group Advance (${resolvedGroupName})`,
+            notes: sl.notes,
             createdBy: req.user._id
           });
           await recordLedgerImpact({
             guestId: st.guest,
             hostelId: hostel,
             stayId: st._id,
-            amount: st.paidAmount,
-            paymentMethod: pMethod,
-            description: `Group Advance payment (${pMethod}) for ${resolvedGroupName}`,
+            amount: portion,
+            paymentMethod: sl.paymentMethod,
+            description: `Group Advance payment (${sl.paymentMethod}) for ${resolvedGroupName}`,
             userId: req.user._id
           });
+          remForStay = Math.round((remForStay - portion) * 100) / 100;
+          sl.remaining = Math.round((sl.remaining - portion) * 100) / 100;
+          if (sl.remaining <= 0.009) sliceIdx++;
         }
       }
     }
@@ -2079,7 +2253,7 @@ exports.createGroupStay = async (req, res, next) => {
 
     if (req.body.reservationId && mongoose.Types.ObjectId.isValid(req.body.reservationId)) {
       await Reservation.findOneAndUpdate(
-        { _id: req.body.reservationId, hostel },
+        { _id: req.body.reservationId, hostel, status: { $in: ['Confirmed', 'Tentative'] } },
         {
           $set: {
             status: 'Checked-In',
@@ -2133,7 +2307,7 @@ exports.getGroupStays = async (req, res, next) => {
 
     await autoRebalanceGroupStays(groupId);
 
-    const stays = await Stay.find({ groupId })
+    const stays = await Stay.find({ groupId, status: { $ne: 'Cancelled' } })
       .populate('guest', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
       .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
       .populate('room', 'roomNumber price24h extraPerPerson24h')
@@ -2850,6 +3024,15 @@ exports.groupAddPayment = async (req, res, next) => {
     const hostelId = stays[0].hostel;
     await assertHostelAccess(req.user, hostelId, true);
 
+    const groupBalanceDue = stays.reduce((sum, s) => sum + Math.max(0, (Number(s.totalAmount) || 0) - (Number(s.paidAmount) || 0)), 0);
+    if (payAmt > groupBalanceDue + 0.01) {
+      return res.status(400).json({
+        success: false,
+        message: `Group payment (₹${payAmt}) cannot exceed remaining group balance due (₹${Math.round(groupBalanceDue * 100) / 100})`
+      });
+    }
+    validateSplitPaymentsTotal(splitPayments, payAmt);
+
     const leaderStay = stays.find(s => s.isGroupLeader) || stays[0];
     const createdPayments = await recordGroupPaymentsHelper({
       stays,
@@ -2897,18 +3080,20 @@ exports.groupAddCharge = async (req, res, next) => {
     const hostelId = stays[0].hostel;
     await assertHostelAccess(req.user, hostelId, true);
 
-    const leaderStay = stays.find(s => s.isGroupLeader && OPEN_STATUSES.includes(s.status))
-      || stays.find(s => s.isGroupLeader)
-      || stays[0];
+    const openLeader = stays.find(s => s.isGroupLeader && OPEN_STATUSES.includes(s.status))
+      || stays.find(s => OPEN_STATUSES.includes(s.status));
+    if (!openLeader) {
+      return res.status(400).json({ success: false, message: 'All rooms in this group are already checked out' });
+    }
 
-    leaderStay.charges.push({
-      title: String(title).trim(),
+    openLeader.charges.push({
+      description: String(title).trim(),
       amount: amt,
       addedBy: req.user._id
     });
-    leaderStay.additionalCharges = (Number(leaderStay.additionalCharges) || 0) + amt;
-    leaderStay.totalAmount = (Number(leaderStay.totalAmount) || 0) + amt;
-    await leaderStay.save();
+    openLeader.additionalCharges = (Number(openLeader.additionalCharges) || 0) + amt;
+    openLeader.totalAmount = (Number(openLeader.totalAmount) || 0) + amt;
+    await openLeader.save();
 
     emitHotelEvent({ hostelId, type: 'stay_changed', notificationCreated: false });
 

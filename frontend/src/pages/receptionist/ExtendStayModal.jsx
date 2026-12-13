@@ -25,13 +25,15 @@ const ExtendStayModal = ({ stay, onClose, onSuccess }) => {
   const currentOut = new Date(stay.expectedCheckOutDate);
   const newOut = new Date(newCheckOutDate);
   
-  // Calculate additional nights safely
+  const nightlyRate = Number(stay?.room?.price24h) || Number(stay?.totalAmount) || 0;
   let additionalNights = 0;
   if (!isNaN(newOut.getTime()) && !isNaN(currentOut.getTime())) {
     additionalNights = Math.ceil((newOut.getTime() - currentOut.getTime()) / (1000 * 60 * 60 * 24));
   }
-  
-  const additionalCost = additionalNights > 0 ? additionalNights * stay.pricePerNight : 0;
+
+  const [manualRent, setManualRent] = useState(null);
+  const defaultAdditionalCost = additionalNights > 0 ? Math.round(additionalNights * nightlyRate) : 0;
+  const additionalCost = manualRent !== null ? Math.max(0, Number(manualRent) || 0) : defaultAdditionalCost;
 
   const handleExtend = async (e) => {
     e.preventDefault();
@@ -56,6 +58,7 @@ const ExtendStayModal = ({ stay, onClose, onSuccess }) => {
     try {
       await axios.post(`${apiUrl}/api/stays/${stay._id}/extend`, {
         newCheckOutDate,
+        additionalRent: additionalCost,
         extensionPayment: payAmt,
         paymentMethod,
         splitPayments: buildSplitPayments(paymentMethod, payAmt, splitBreakdown, 'Extension Payment')
@@ -92,7 +95,7 @@ const ExtendStayModal = ({ stay, onClose, onSuccess }) => {
               </p>
               <p className="flex justify-between mt-1">
                 <span className="text-blue-700 font-semibold">Room Rate:</span>
-                <span className="font-bold">₹{stay.pricePerNight} / night</span>
+                <span className="font-bold">₹{nightlyRate.toLocaleString('en-IN')} / night</span>
               </p>
             </div>
 
@@ -114,9 +117,15 @@ const ExtendStayModal = ({ stay, onClose, onSuccess }) => {
                   <span className="text-gray-600 font-medium">Additional Nights:</span>
                   <span className="font-black text-gray-900">{additionalNights}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-gray-600 font-medium">Additional Cost:</span>
-                  <span className="font-black text-gray-900">₹{additionalCost}</span>
+                <div className="flex justify-between items-center gap-2">
+                  <span className="text-gray-600 font-medium">Additional Rent (₹):</span>
+                  <input
+                    type="number"
+                    min="0"
+                    value={manualRent !== null ? manualRent : defaultAdditionalCost}
+                    onChange={(e) => setManualRent(e.target.value)}
+                    className="w-28 px-2.5 py-1 bg-white border border-gray-300 rounded-lg font-black text-gray-900 text-right text-sm"
+                  />
                 </div>
               </div>
             )}

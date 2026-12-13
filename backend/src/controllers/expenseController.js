@@ -1,6 +1,6 @@
 const Expense = require('../models/Expense');
 const Hostel = require('../models/Hostel');
-const { assertHostelAccess } = require('../utils/hostelAccess');
+const { assertHostelAccess, getHostelFilter } = require('../utils/hostelAccess');
 const mongoose = require('mongoose');
 
 // @desc    Get all expenses with filters (hostel, date range, paymentMethod, category)
@@ -8,27 +8,7 @@ const mongoose = require('mongoose');
 // @access  Private
 exports.getExpenses = async (req, res, next) => {
   try {
-    let filter = {};
-
-    if (req.user.role !== 'admin' && req.user.role !== 'superadmin') {
-      filter.hostel = req.user.assignedHostel;
-    } else if (req.user.role === 'admin') {
-      const myHostels = await Hostel.find({ owner: req.user.id }).select('_id');
-      const hostelIds = myHostels.map(h => h._id);
-
-      if (req.query.hostel && req.query.hostel !== 'all') {
-        if (!hostelIds.some(id => id.toString() === req.query.hostel)) {
-          return res.status(403).json({ success: false, message: 'Not authorized for this property' });
-        }
-        filter.hostel = new mongoose.Types.ObjectId(req.query.hostel);
-      } else {
-        filter.hostel = { $in: hostelIds };
-      }
-    } else if (req.user.role === 'superadmin') {
-      if (req.query.hostel && req.query.hostel !== 'all') {
-        filter.hostel = new mongoose.Types.ObjectId(req.query.hostel);
-      }
-    }
+    const filter = await getHostelFilter(req.user, req.query.hostel);
 
     if (req.query.paymentMethod && req.query.paymentMethod !== 'all') {
       filter.paymentMethod = req.query.paymentMethod;
@@ -40,8 +20,19 @@ exports.getExpenses = async (req, res, next) => {
 
     if (req.query.startDate || req.query.endDate) {
       filter.expenseDate = {};
-      if (req.query.startDate) filter.expenseDate.$gte = new Date(req.query.startDate);
-      if (req.query.endDate) filter.expenseDate.$lte = new Date(req.query.endDate);
+      if (req.query.startDate) {
+        const s = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.startDate))
+          ? new Date(`${req.query.startDate}T00:00:00.000+05:30`)
+          : new Date(req.query.startDate);
+        if (!isNaN(s.getTime())) filter.expenseDate.$gte = s;
+      }
+      if (req.query.endDate) {
+        const e = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.endDate))
+          ? new Date(`${req.query.endDate}T23:59:59.999+05:30`)
+          : new Date(req.query.endDate);
+        if (!isNaN(e.getTime())) filter.expenseDate.$lte = e;
+      }
+      if (Object.keys(filter.expenseDate).length === 0) delete filter.expenseDate;
     }
 
     const expenses = await Expense.find(filter)
@@ -114,7 +105,7 @@ exports.updateExpense = async (req, res, next) => {
 
     const { title, amount, category, paymentMethod, expenseDate, notes, receiptUrl } = req.body;
 
-    if (title !== undefined) expense.title = title.trim();
+    if (typeof title === 'string') expense.title = title.trim();
     if (amount !== undefined) expense.amount = Number(amount) || 0;
     if (category !== undefined) expense.category = category;
     if (paymentMethod !== undefined) expense.paymentMethod = paymentMethod;

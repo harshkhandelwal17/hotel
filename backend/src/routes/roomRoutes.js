@@ -16,7 +16,7 @@ router.put('/bulk-update', authorize('admin', 'superadmin'), bulkUpdateRooms);
 
 router.route('/')
   .get(getRooms)
-  .post(authorize('admin'), createRoom);
+  .post(authorize('admin', 'superadmin'), createRoom);
 
 // Housekeeping status update (Staff & Admin)
 router.patch('/:id/housekeeping', updateHousekeepingStatus);
@@ -27,7 +27,7 @@ router.post('/:id/maintenance/resolve', endMaintenance);
 
 router.route('/:id')
   .get(getRoom)
-  .put(authorize('admin'), updateRoom)
-  .delete(authorize('admin'), deleteRoom);
+  .put(authorize('admin', 'superadmin'), updateRoom)
+  .delete(authorize('admin', 'superadmin'), deleteRoom);
 
 module.exports = router;

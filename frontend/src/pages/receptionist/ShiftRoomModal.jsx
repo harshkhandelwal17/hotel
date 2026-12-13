@@ -20,21 +20,24 @@ const ShiftRoomModal = ({ stay, onClose, onSuccess }) => {
 
   const fetchAvailableRooms = async () => {
     try {
-      const hostelId = stay.hostel._id || stay.hostel;
+      const hostelId = stay?.hostel?._id || stay?.hostel;
+      if (!hostelId) return;
       const [roomsRes, staysRes] = await Promise.all([
         axios.get(`${import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001'}/api/rooms?status=Active&hostel=${hostelId}`),
         axios.get(`${import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001'}/api/stays?status=Active&hostel=${hostelId}`)
       ]);
       
-      const allRooms = roomsRes.data.data;
-      const activeStays = staysRes.data.data;
+      const allRooms = roomsRes.data.data || [];
+      const activeStays = staysRes.data.data || [];
+      const currentRoomId = stay?.room?._id || stay?.room;
       
       const availableRooms = allRooms.filter(r => {
-        if (r._id === (stay.room._id || stay.room)) return false; // Filter out current room
+        if (currentRoomId && r._id === currentRoomId) return false; // Filter out current room
         
         // Check if any other active stay is using this room right now
         const isOccupied = activeStays.some(s => {
-          if (s.room._id !== r._id) return false;
+          const sRoomId = s.room?._id || s.room;
+          if (!sRoomId || sRoomId !== r._id) return false;
           // Check date overlap
           const sOut = new Date(s.expectedCheckOutDate);
           const sIn = new Date(s.checkInDate);

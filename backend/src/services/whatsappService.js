@@ -816,7 +816,9 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
           console.log(`[WhatsApp] Hostel ${hostelId} connection closed. Code: ${statusCode}, Restart: ${isRestart}, LoggedOut: ${isLoggedOut}`);
 
           // Only remove THIS socket if it is still the active entry (never delete a newer replacement socket!)
-          sessions.delete(hostelId);
+          if (sessions.get(hostelId) === sock) {
+            sessions.delete(hostelId);
+          }
           connectionLocks.delete(hostelId);
 
           // If explicitly disconnected by user, do not attempt to reconnect or restart!
@@ -1282,43 +1284,49 @@ const requestHostelPairingCode = async (hostelId, phoneNumber) => {
     }
   }
 
-  // Start or resume socket in pairing mode (skips waiting for QR)
-  await startHostelWhatsApp(hostelId, { isPairingRequest: true });
-  const sock = sessions.get(hostelId);
-  if (!sock) throw new Error('WhatsApp service could not be initialized');
+  try {
+    // Start or resume socket in pairing mode (skips waiting for QR)
+    await startHostelWhatsApp(hostelId, { isPairingRequest: true });
+    const sock = sessions.get(hostelId);
+    if (!sock) throw new Error('WhatsApp service could not be initialized');
 
-  if (sock.user) {
-    const phone = sock.user.id.split(':')[0].split('@')[0];
-    return { alreadyConnected: true, phone };
-  }
-
-  // Wait for WebSocket connection to open (max 8s)
-  for (let i = 0; i < 40; i++) {
-    if (sock.ws?.isOpen || sock.ws?.socket?.readyState === 1 || sock.ws?.readyState === 1) break;
-    await new Promise((r) => setTimeout(r, 200));
-  }
-
-  let rawCode = null;
-  let lastErr = null;
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    try {
-      rawCode = await sock.requestPairingCode(cleanPhone);
-      if (rawCode) break;
-    } catch (err) {
-      lastErr = err;
-      console.warn(`[WhatsApp] Pairing code attempt ${attempt} warning for ${cleanPhone}:`, err.message);
-      if (attempt < 2) await new Promise((r) => setTimeout(r, 600));
+    if (sock.user) {
+      pairingStates.delete(hostelId);
+      const phone = sock.user.id.split(':')[0].split('@')[0];
+      return { alreadyConnected: true, phone };
     }
-  }
 
-  if (!rawCode) {
-    console.error(`[WhatsApp] Failed to request pairing code for ${cleanPhone}:`, lastErr);
-    throw new Error('Could not generate pairing code. Please verify phone number (e.g. 9876543210) and try again.');
-  }
+    // Wait for WebSocket connection to open (max 8s)
+    for (let i = 0; i < 40; i++) {
+      if (sock.ws?.isOpen || sock.ws?.socket?.readyState === 1 || sock.ws?.readyState === 1) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
 
-  const formattedCode = rawCode ? (rawCode.slice(0, 4) + '-' + rawCode.slice(4)) : rawCode;
-  console.log(`[WhatsApp] 🔑 Pairing code generated for Hostel ${hostelId} (${cleanPhone}): ${formattedCode}`);
-  return { success: true, pairingCode: formattedCode, rawCode, phone: cleanPhone };
+    let rawCode = null;
+    let lastErr = null;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        rawCode = await sock.requestPairingCode(cleanPhone);
+        if (rawCode) break;
+      } catch (err) {
+        lastErr = err;
+        console.warn(`[WhatsApp] Pairing code attempt ${attempt} warning for ${cleanPhone}:`, err.message);
+        if (attempt < 2) await new Promise((r) => setTimeout(r, 600));
+      }
+    }
+
+    if (!rawCode) {
+      console.error(`[WhatsApp] Failed to request pairing code for ${cleanPhone}:`, lastErr);
+      throw new Error('Could not generate pairing code. Please verify phone number (e.g. 9876543210) and try again.');
+    }
+
+    const formattedCode = rawCode ? (rawCode.slice(0, 4) + '-' + rawCode.slice(4)) : rawCode;
+    console.log(`[WhatsApp] 🔑 Pairing code generated for Hostel ${hostelId} (${cleanPhone}): ${formattedCode}`);
+    return { success: true, pairingCode: formattedCode, rawCode, phone: cleanPhone };
+  } catch (err) {
+    pairingStates.delete(hostelId);
+    throw err;
+  }
 };
 
 /**

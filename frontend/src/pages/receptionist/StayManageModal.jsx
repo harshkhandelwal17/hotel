@@ -1955,10 +1955,9 @@ const StayManageModal = ({ stay: initialStay, onClose, onChanged, onCheckout }) 
         groupId={stay.groupId}
         onClose={() => setIsGroupCheckoutOpen(false)}
         onSuccess={() => {
-          setIsGroupCheckoutOpen(false);
           reload();
+          fetchGroupSummary(stay.groupId);
           if (onChanged) onChanged();
-          if (onCheckout) onCheckout();
         }}
       />
     )}
@@ -1982,7 +1981,16 @@ const StayManageModal = ({ stay: initialStay, onClose, onChanged, onCheckout }) 
             setGroupManageTab(null);
             setIsGroupCheckoutOpen(true);
           }}
-          onManageSingleStay={() => setGroupManageTab(null)}
+          onManageSingleStay={(subStay) => {
+            setGroupManageTab(null);
+            if (subStay && subStay._id) {
+              setStay(subStay);
+              setTab('bill');
+              axios.get(`${API}/api/stays/${subStay._id}`).then((res) => {
+                if (res.data?.data) setStay(res.data.data);
+              }).catch(() => {});
+            }
+          }}
         />
       </Suspense>
     )}

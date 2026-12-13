@@ -64,6 +64,7 @@ const salesLeadSchema = new mongoose.Schema({
     note: { type: String, required: true },
     followUpDate: { type: Date },
     status: { type: String },
+    by: { type: String },
     createdAt: { type: Date, default: Date.now }
   }],
   estimatedValue: {

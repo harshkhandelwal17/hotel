@@ -254,9 +254,15 @@ async function planWithFreeLlm({ transcript, role, session }) {
       }
     }
 
+    const ALLOWED_LLM_ACTION_INTENTS = new Set([
+      'CHECK_IN', 'CHECK_OUT', 'EXTEND_STAY', 'COLLECT_PAYMENT', 'ADD_EXPENSE',
+      'CREATE_RESERVATION', 'RESERVATION_ACTION', 'SHIFT_ROOM', 'ROOM_MAINTENANCE',
+      'ROOM_ACTIVATE', 'ROOM_HOUSEKEEPING', 'STAFF_MARK_ATTENDANCE', 'POS_ORDER',
+      'LAUNDRY_DISPATCH', 'SHARE_BILL', 'SEND_REMINDER'
+    ]);
     if (
       parsed?.mode === 'action' &&
-      ['CHECK_IN', 'CHECK_OUT', 'EXTEND_STAY', 'COLLECT_PAYMENT', 'ADD_EXPENSE'].includes(parsed.intent)
+      ALLOWED_LLM_ACTION_INTENTS.has(parsed.intent)
     ) {
       return {
         mode: 'action',

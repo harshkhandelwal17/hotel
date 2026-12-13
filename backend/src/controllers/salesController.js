@@ -764,7 +764,7 @@ exports.salesImpersonate = async (req, res, next) => {
     if (hostel && targetUser && req.user.role !== 'superadmin') {
       const belongsToHostel =
         hostel.owner?.toString() === targetUser._id.toString() ||
-        targetUser.hostel?.toString() === hostel._id.toString();
+        targetUser.assignedHostel?.toString() === hostel._id.toString();
       if (!belongsToHostel) {
         return res.status(403).json({ success: false, message: 'Target user does not belong to this property' });
       }
@@ -805,7 +805,7 @@ exports.salesImpersonate = async (req, res, next) => {
     if (!targetUser) {
       targetUser = await User.create({
         name: `Demo Staff (${hostel.name})`,
-        email: `demo.${Date.now()}@${hostel._id}.internal`,
+        email: `demo.${Date.now()}@${hostel._id}.com`,
         password: `Demo@${crypto.randomBytes(12).toString('hex')}`,
         role: 'receptionist',
         assignedHostel: hostel._id,
@@ -1003,7 +1003,7 @@ exports.updateSalesLead = async (req, res, next) => {
     }
 
     const allowedLeadFields = {};
-    const leadFields = ['hotelName', 'contactPerson', 'phone', 'email', 'city', 'propertyType', 'estimatedRooms', 'status', 'priority', 'nextFollowUpDate', 'notes', 'source'];
+    const leadFields = ['hotelName', 'contactPerson', 'phone', 'email', 'city', 'address', 'roomCount', 'currentSystem', 'estimatedValue', 'status', 'priority', 'nextFollowUpDate', 'notes'];
     for (const f of leadFields) {
       if (req.body[f] !== undefined) allowedLeadFields[f] = req.body[f];
     }
@@ -1101,15 +1101,19 @@ exports.updateSalesPropertyPlan = async (req, res, next) => {
       hostel.planStatus = 'active';
     }
 
-    if (planStartDate !== undefined) {
+    if (planStartDate) {
       const s = new Date(planStartDate);
-      s.setHours(0, 0, 0, 0);
-      hostel.planStartDate = s;
+      if (!isNaN(s.getTime())) {
+        s.setHours(0, 0, 0, 0);
+        hostel.planStartDate = s;
+      }
     }
-    if (planEndDate !== undefined) {
+    if (planEndDate) {
       const e = new Date(planEndDate);
-      e.setHours(23, 59, 59, 999);
-      hostel.planEndDate = e;
+      if (!isNaN(e.getTime())) {
+        e.setHours(23, 59, 59, 999);
+        hostel.planEndDate = e;
+      }
     }
 
     if (planPrice !== undefined) hostel.planPrice = Number(planPrice) || 0;
@@ -1128,24 +1132,26 @@ exports.updateSalesPropertyPlan = async (req, res, next) => {
       ? Number(req.body.finalAmount) 
       : (isAdjustment ? 0 : Math.max(0, (Number(hostel.planPrice) || 0) - (Number(hostel.discountAmount) || 0) + (Number(hostel.extraCharges) || 0)));
 
-    hostel.subscriptionHistory.push({
-      plan: hostel.plan,
-      billingCycle: hostel.billingCycle,
-      planPrice: hostel.planPrice,
-      discountAmount: hostel.discountAmount || 0,
-      extraCharges: hostel.extraCharges || 0,
-      finalAmount: resolvedFinalAmount,
-      paymentMethod: paymentMethod || 'UPI',
-      paymentReference: paymentReference || '',
-      startDate: hostel.planStartDate,
-      endDate: hostel.planEndDate,
-      durationDays,
-      actionType: actionType || 'renewal',
-      notes: planNotes || '',
-      recordedBy: req.user?._id,
-      recordedByName: req.user?.name || 'Sales Representative',
-      createdAt: new Date()
-    });
+    if (!isAdjustment || resolvedFinalAmount > 0) {
+      hostel.subscriptionHistory.push({
+        plan: hostel.plan,
+        billingCycle: hostel.billingCycle,
+        planPrice: hostel.planPrice,
+        discountAmount: hostel.discountAmount || 0,
+        extraCharges: hostel.extraCharges || 0,
+        finalAmount: resolvedFinalAmount,
+        paymentMethod: paymentMethod || 'UPI',
+        paymentReference: paymentReference || '',
+        startDate: hostel.planStartDate,
+        endDate: hostel.planEndDate,
+        durationDays,
+        actionType: actionType || 'renewal',
+        notes: planNotes || '',
+        recordedBy: req.user?._id,
+        recordedByName: req.user?.name || 'Sales Representative',
+        createdAt: new Date()
+      });
+    }
 
     await hostel.save();
 

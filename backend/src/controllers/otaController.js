@@ -369,7 +369,7 @@ exports.handleInboundEmailWebhook = async (req, res, next) => {
           expectedCheckOutDate: { $gt: parsed.checkInDate }
         });
         if (!conflict) {
-          targetRoom = await Room.findById(rId);
+          targetRoom = await Room.findOne({ _id: rId, status: 'Active' });
           if (targetRoom) break;
         }
       }
@@ -597,10 +597,19 @@ exports.testParseEmail = async (req, res, next) => {
   }
 };
 
+// Per-hostel concurrency lock to prevent parallel cron & manual iCal sync duplicates
+const activeIcalLocks = new Set();
+
 // Core engine to sync external iCal URLs for a hostel config
 const syncHostelExternalIcal = async (config) => {
   if (!config || !config.enabled) return { syncedCount: 0, createdCount: 0, errors: [] };
+  const lockKey = String(config.hostel);
+  if (activeIcalLocks.has(lockKey)) {
+    return { syncedCount: 0, createdCount: 0, errors: ['Sync already in progress for this property'] };
+  }
+  activeIcalLocks.add(lockKey);
 
+  try {
   const hostel = await Hostel.findById(config.hostel).select('otaSyncEnabled');
   if (!hostel || !hostel.otaSyncEnabled) {
     return { syncedCount: 0, createdCount: 0, errors: ['OTA sync disabled by Super Admin for this property'] };
@@ -639,8 +648,8 @@ const syncHostelExternalIcal = async (config) => {
 
       // Import events into reservations
       for (const ev of events) {
-        if (!ev.uid || ev.uid.startsWith('stay-') || ev.uid.includes('@hotelpms.com')) {
-          continue; // skip self-generated stays to prevent loop
+        if (!ev.uid || ev.uid.startsWith('stay-') || ev.uid.includes('@hotelpms.com') || ev.cancelled) {
+          continue; // skip self-generated stays or cancelled iCal blocks
         }
 
         const existingStay = await Stay.findOne({
@@ -704,10 +713,21 @@ const syncHostelExternalIcal = async (config) => {
           });
         }
 
-        // Room allocation: find available Active room with no conflicting stay (never double-book)
+        // Room allocation: honor roomMappings first if summary/description matches mapped category, else pick any Active vacant room
         const allRooms = await Room.find({ hostel: config.hostel, status: 'Active' });
+        const summaryLower = `${ev.summary || ''} ${ev.description || ''}`.toLowerCase();
+        const matchedMapping = (config.roomMappings || []).find(m =>
+          m.assignedRooms?.length > 0 &&
+          ((m.category && summaryLower.includes(m.category.toLowerCase())) ||
+           (m.channelRoomId && summaryLower.includes(String(m.channelRoomId).toLowerCase())))
+        );
+        const mappedIds = matchedMapping ? new Set(matchedMapping.assignedRooms.map(id => String(id))) : null;
+        const prioritizedRooms = mappedIds
+          ? [...allRooms.filter(r => mappedIds.has(String(r._id))), ...allRooms.filter(r => !mappedIds.has(String(r._id)))]
+          : allRooms;
+
         let targetRoom = null;
-        for (const rm of allRooms) {
+        for (const rm of prioritizedRooms) {
           const conflict = await Stay.findOne({
             room: rm._id,
             status: { $in: ['Upcoming', 'Active', 'Checkout Due', 'Overdue'] },
@@ -733,7 +753,8 @@ const syncHostelExternalIcal = async (config) => {
         }
 
         const now = new Date();
-        const isToday = ev.startDate <= now && ev.endDate >= now;
+        const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const isToday = ev.startDate <= now && ev.endDate >= todayStart;
         const initialStatus = isToday ? 'Active' : 'Upcoming';
 
         const stay = await Stay.create({
@@ -784,6 +805,9 @@ const syncHostelExternalIcal = async (config) => {
   await config.save();
 
   return { syncedCount, createdCount, errors: syncErrors };
+  } finally {
+    activeIcalLocks.delete(lockKey);
+  }
 };
 
 exports.syncHostelExternalIcal = syncHostelExternalIcal;

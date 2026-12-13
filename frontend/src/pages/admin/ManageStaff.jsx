@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import axios from 'axios';
 import { Users, Plus, Trash2, Building, ShieldCheck, Phone, KeyRound, Eye, EyeOff, AlertCircle, CheckCircle2, X, Wallet } from 'lucide-react';
@@ -8,7 +9,16 @@ import { apiCache } from '../../utils/apiCache';
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
 
 const ManageStaff = () => {
-  const [activeTab, setActiveTab] = useState('payroll'); // 'payroll' | 'logins'
+  const [searchParams] = useSearchParams();
+  const [activeTab, setActiveTab] = useState(() => {
+    const t = searchParams.get('tab');
+    return ['payroll', 'logins'].includes(t) ? t : 'payroll';
+  }); // 'payroll' | 'logins'
+
+  useEffect(() => {
+    const t = searchParams.get('tab');
+    if (t && ['payroll', 'logins'].includes(t)) setActiveTab(t);
+  }, [searchParams]);
   const [staff, setStaff] = useState([]);
   const [hostels, setHostels] = useState([]);
   const [loading, setLoading] = useState(true);

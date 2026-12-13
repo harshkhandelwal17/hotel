@@ -443,7 +443,7 @@ exports.createReservation = async (req, res, next) => {
     });
 
     const cleanAdvance = Math.max(0, Number(advancePaid) || 0);
-    if (cleanAdvance > fin.totalAmount + 0.01 && fin.totalAmount > 0) {
+    if (cleanAdvance > fin.totalAmount + 0.01) {
       return res.status(400).json({ success: false, message: 'Advance paid cannot exceed total booking amount' });
     }
 
@@ -624,7 +624,7 @@ exports.updateReservation = async (req, res, next) => {
       gstRate: req.body.gstRate !== undefined ? req.body.gstRate : existing.gstRate
     });
 
-    if (existing.advancePaid > fin.totalAmount + 0.01 && fin.totalAmount > 0) {
+    if (existing.advancePaid > fin.totalAmount + 0.01) {
       return res.status(400).json({
         success: false,
         message: `New total (₹${fin.totalAmount}) cannot be lower than advance already received (₹${existing.advancePaid})`
@@ -696,7 +696,7 @@ exports.addReservationAdvance = async (req, res, next) => {
     }
 
     const remaining = Math.max(0, (Number(reservation.totalAmount) || 0) - (Number(reservation.advancePaid) || 0));
-    if (reservation.totalAmount > 0 && amt > remaining + 0.01) {
+    if (amt > remaining + 0.01) {
       return res.status(400).json({
         success: false,
         message: `Advance exceeds remaining balance of ₹${remaining}`
@@ -786,7 +786,14 @@ exports.updateReservationStatus = async (req, res, next) => {
         reservation.cancellationReason = String(cancellationReason).trim();
       }
       if (refundAmount !== undefined) {
-        reservation.refundAmount = Math.max(0, Number(refundAmount) || 0);
+        const cleanRefund = Math.max(0, Number(refundAmount) || 0);
+        if (cleanRefund > (Number(reservation.advancePaid) || 0) + 0.01) {
+          return res.status(400).json({
+            success: false,
+            message: `Refund amount (₹${cleanRefund}) cannot exceed advance paid (₹${reservation.advancePaid || 0})`
+          });
+        }
+        reservation.refundAmount = cleanRefund;
       }
     } else if (status === 'Checked-In') {
       reservation.checkedInAt = new Date();

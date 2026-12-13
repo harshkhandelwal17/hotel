@@ -20,14 +20,16 @@ exports.createRoom = async (req, res, next) => {
       }
     }
 
-    // 🔒 Enforce subscription plan room limit!
-    const currentRoomCount = await Room.countDocuments({ hostel });
-    const maxAllowedRooms = targetHostel.maxRooms || 20;
-    if (currentRoomCount >= maxAllowedRooms) {
-      return res.status(403).json({
-        success: false,
-        message: `Plan room limit reached! Your active plan allows up to ${maxAllowedRooms} rooms (Currently: ${currentRoomCount}). Please contact administrator to upgrade your plan.`
-      });
+    // 🔒 Enforce subscription plan room limit (superadmin exempt)
+    if (req.user.role !== 'superadmin') {
+      const currentRoomCount = await Room.countDocuments({ hostel });
+      const maxAllowedRooms = targetHostel.maxRooms || 20;
+      if (currentRoomCount >= maxAllowedRooms) {
+        return res.status(403).json({
+          success: false,
+          message: `Plan room limit reached! Your active plan allows up to ${maxAllowedRooms} rooms (Currently: ${currentRoomCount}). Please contact administrator to upgrade your plan.`
+        });
+      }
     }
 
     const cap = Math.max(1, Math.min(20, Number(capacity) || 2));
@@ -172,6 +174,7 @@ exports.deleteRoom = async (req, res, next) => {
     if (busy) {
       return res.status(400).json({ success: false, message: 'This room has a guest or booking. Check out / shift the guest first.' });
     }
+    await Bed.deleteMany({ room: room._id });
     await room.deleteOne();
     res.status(200).json({ success: true, data: {} });
   } catch (error) {
@@ -391,7 +394,14 @@ exports.bulkUpdateRooms = async (req, res, next) => {
     if (updates.roomType !== undefined && updates.roomType !== '') safeSet.roomType = updates.roomType;
     if (updates.floor !== undefined && String(updates.floor).trim() !== '') safeSet.floor = String(updates.floor).trim();
     if (updates.gstRate !== undefined) {
-      safeSet.gstRate = updates.gstRate === '' || updates.gstRate === null ? null : Number(updates.gstRate);
+      if (updates.gstRate === '' || updates.gstRate === null) {
+        safeSet.gstRate = null;
+      } else {
+        const parsedRate = Number(updates.gstRate);
+        if (Number.isFinite(parsedRate) && parsedRate >= 0 && parsedRate <= 100) {
+          safeSet.gstRate = parsedRate;
+        }
+      }
     }
 
     if (Object.keys(safeSet).length === 0) {

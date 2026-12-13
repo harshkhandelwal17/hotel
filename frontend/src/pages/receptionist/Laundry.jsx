@@ -381,7 +381,7 @@ const Laundry = () => {
     setDispatchForm(prev => ({
       ...prev,
       items: arr,
-      totalAmount: calculatedTotal > 0 ? calculatedTotal : prev.totalAmount
+      totalAmount: calculatedTotal
     }));
   };
 
@@ -399,7 +399,7 @@ const Laundry = () => {
     setDispatchForm(prev => ({
       ...prev,
       items: arr,
-      totalAmount: calculatedTotal > 0 ? calculatedTotal : prev.totalAmount
+      totalAmount: calculatedTotal
     }));
   };
 
@@ -1419,7 +1419,7 @@ Hotel me *${item.itemName}* ka stock critically low hai:
               <div className="px-4 py-2.5 bg-white/10 backdrop-blur-md rounded-2xl border border-white/10 text-center">
                 <p className="text-[10px] uppercase font-bold text-gray-400">Total Paid (Lifetime)</p>
                 <p className="text-xl font-black text-emerald-400">
-                  ₹{(orders.reduce((s, o) => s + (Number(o.paidAmount) || 0), 0)).toLocaleString('en-IN')}
+                  ₹{(vendorLedgers.reduce((s, v) => s + (Number(v.totalPaid) || 0), 0)).toLocaleString('en-IN')}
                 </p>
               </div>
             </div>

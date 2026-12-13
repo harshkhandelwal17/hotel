@@ -642,8 +642,8 @@ function HotelVoiceAgent({
               if (done) return;
               done = true;
               window.removeEventListener('voiceCheckInSubmitResult', onRes);
-              resolve({ success: true });
-            }, 4500);
+              resolve({ success: false, message: 'Check-In form did not respond in time. Please click Confirm & Check-In on the screen.' });
+            }, 6000);
             const onRes = (ev) => {
               if (done) return;
               done = true;
@@ -737,12 +737,21 @@ function HotelVoiceAgent({
           toast({ message: msg, type: 'success' });
           clearActiveFlow();
         } else if (act.type === 'ADD_EXPENSE') {
+          let expHostelId = (globalProperty && globalProperty !== 'all') ? globalProperty : (user?.assignedHostel?._id || user?.assignedHostel);
+          if (!expHostelId && user?.role === 'admin') {
+            const hRes = await axios.get(`${API}/api/hostels`).catch(() => null);
+            const hList = hRes?.data?.data || [];
+            if (hList.length === 1) expHostelId = hList[0]._id;
+            else if (hList.length > 1) {
+              throw new Error('Multiple properties hain — pehle upar Property dropdown se ek hotel select karein.');
+            }
+          }
           const expRes = await axios.post(`${API}/api/expenses`, {
             title: act.title,
             category: act.category,
             amount: act.amount,
             paymentMethod: act.paymentMethod,
-            hostel: globalProperty && globalProperty !== 'all' ? globalProperty : undefined,
+            hostel: expHostelId || undefined,
             notes: 'Recorded via NX Voice OS'
           });
           apiCache.invalidate();
@@ -766,10 +775,10 @@ function HotelVoiceAgent({
             rooms: act.roomId ? [act.roomId] : undefined,
             checkInDate: act.checkInDate,
             checkOutDate: outDt.toISOString(),
-            advanceAmount: act.advanceAmount || 0,
+            advancePaid: act.advanceAmount || 0,
             paymentMethod: act.paymentMethod || 'Cash',
             hostel: globalProperty && globalProperty !== 'all' ? globalProperty : undefined,
-            source: 'Voice OS'
+            bookingSource: 'Voice OS'
           });
           apiCache.invalidate();
           const rNum = resvRes.data?.data?.reservationNumber || '';
@@ -867,8 +876,17 @@ function HotelVoiceAgent({
           toast({ message: msg, type: 'success' });
           clearActiveFlow();
         } else if (act.type === 'LAUNDRY_DISPATCH') {
+          let launHostelId = (globalProperty && globalProperty !== 'all') ? globalProperty : (user?.assignedHostel?._id || user?.assignedHostel);
+          if (!launHostelId && user?.role === 'admin') {
+            const hRes = await axios.get(`${API}/api/hostels`).catch(() => null);
+            const hList = hRes?.data?.data || [];
+            if (hList.length === 1) launHostelId = hList[0]._id;
+            else if (hList.length > 1) {
+              throw new Error('Multiple properties hain — pehle upar Property dropdown se ek hotel select karein.');
+            }
+          }
           const launRes = await axios.post(`${API}/api/laundry`, {
-            hostel: globalProperty && globalProperty !== 'all' ? globalProperty : undefined,
+            hostel: launHostelId || undefined,
             vendorName: act.vendorName || 'Hotel Dhobi',
             items: act.items.map((i) => ({ itemName: i.itemName, sentCount: i.sentCount, ratePerPiece: 0, totalCost: 0 })),
             totalAmount: 0,
@@ -2530,12 +2548,12 @@ function HotelVoiceAgent({
           const snapRes = await axios.get(`${API}/api/voice-agent/snapshot${propQuery}`);
           const list = snapRes.data?.data?.staff?.list || [];
           if (list.length === 0) {
-            pushMsg('agent', 'Abhi koi active receptionist ya staff member add nahi hai.', { quickLink: { label: 'Manage Staff →', to: '/staff' } });
+            pushMsg('agent', 'Abhi koi active receptionist ya staff member add nahi hai.', { quickLink: { label: 'Manage Staff →', to: '/admin/staff' } });
             speakReply('Abhi koi active receptionist add nahi hai.', 'No active receptionist or staff found.', voiceLang, voiceSpeakEnabled);
           } else {
             const names = list.map((u) => `${u.name} (${u.role})`).join(', ');
             const msg = `👥 Active Staff (${list.length}): ${names}`;
-            pushMsg('agent', msg, { quickLink: { label: 'Manage Staff →', to: '/staff' } });
+            pushMsg('agent', msg, { quickLink: { label: 'Manage Staff →', to: '/admin/staff' } });
             speakReply(
               `Aapke hotel me ${list.length} active staff hain: ${list.map((u) => u.name).join(', ')}.`,
               `You have ${list.length} active staff members: ${list.map((u) => u.name).join(', ')}.`,
@@ -2923,7 +2941,7 @@ function HotelVoiceAgent({
               `Aaj Collection ₹${(sn.collection?.todayTotalCollected || 0).toLocaleString('en-IN')} • ` +
               `Pending Dues ₹${(sn.dues?.totalPendingDues || 0).toLocaleString('en-IN')}.\n` +
               `Aap seedhe bol sakte hain: "Check-In karo", "Room 104 checkout", "Aaj ka cash batao", ya "Harsh ki detail batao".`;
-            pushMsg('agent', msg, { quickLink: { label: 'Reports & Dashboard →', to: '/reports' } });
+            pushMsg('agent', msg, { quickLink: { label: 'Reports & Dashboard →', to: '/admin/reports' } });
             speakReply(
               `होटल में अभी ${sn.rooms?.vacantRooms ?? 0} रूम खाली हैं और आज का कलेक्शन ${sn.collection?.todayTotalCollected || 0} रुपये है।`,
               `Hotel has ${sn.rooms?.vacantRooms ?? 0} vacant rooms and today's collection is ${sn.collection?.todayTotalCollected || 0} rupees.`,

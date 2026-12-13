@@ -39,26 +39,33 @@ export default function PoliceReportModal({
   const fallbackNonceRef = useRef(0);
   const lastFilterSigRef = useRef('');
 
+  const hasExternalStays = Array.isArray(stays) && stays.length > 0;
   useEffect(() => {
-    if (isOpen && (!stays || stays.length === 0)) {
-      setLoadingInternal(true);
-      const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
-      Promise.all([
-        axios.get(`${API}/api/stays`),
-        axios.get(`${API}/api/hostels`)
-      ]).then(([sRes, hRes]) => {
-        setInternalStays(sRes.data?.data || []);
-        setInternalHostels(hRes.data?.data || []);
-      }).catch(err => {
-        console.error('Failed to load stays for police report:', err);
-      }).finally(() => {
+    if (!isOpen) return;
+    if (hasExternalStays) {
+      setInternalLoadedOnce(true);
+      return;
+    }
+    let cancelled = false;
+    setLoadingInternal(true);
+    const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
+    Promise.all([
+      axios.get(`${API}/api/stays`),
+      axios.get(`${API}/api/hostels`)
+    ]).then(([sRes, hRes]) => {
+      if (cancelled) return;
+      setInternalStays(sRes.data?.data || []);
+      setInternalHostels(hRes.data?.data || []);
+    }).catch(err => {
+      console.error('Failed to load stays for police report:', err);
+    }).finally(() => {
+      if (!cancelled) {
         setLoadingInternal(false);
         setInternalLoadedOnce(true);
-      });
-    } else if (isOpen && stays && stays.length > 0) {
-      setInternalLoadedOnce(true);
-    }
-  }, [isOpen, stays]);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [isOpen, hasExternalStays]);
 
   const effectiveStays = stays && stays.length > 0 ? stays : internalStays;
   const effectiveHostels = hostels && hostels.length > 0 ? hostels : internalHostels;
@@ -483,7 +490,15 @@ export default function PoliceReportModal({
               guestType: 'Co-Guest',
               mobileNumber: cg.mobileNumber || 'N/A',
               idProofType: cg.idProofType || 'Aadhaar',
+              idProofNumber: cg.idProofNumber || 'N/A',
               address: cg.address || (stay.guest?.address || 'N/A'),
+              isForeignGuest: Boolean(cg.isForeignGuest || stay.guest?.isForeignGuest || cg.passportNumber),
+              nationality: cg.nationality || stay.guest?.nationality || '',
+              passportNumber: cg.passportNumber || '',
+              visaNumber: cg.visaNumber || '',
+              visaType: cg.visaType || '',
+              visaExpiry: cg.visaExpiry || null,
+              arrivedFrom: cg.arrivedFrom || stay.guest?.arrivedFrom || '',
               checkInDate: checkInFormatted,
               checkInRaw: stay.checkInDate,
               checkOutDate: checkOutFormatted,
@@ -810,7 +825,7 @@ export default function PoliceReportModal({
 
           {/* Secondary Filters */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            {hostels.length > 1 && (
+            {effectiveHostels.length > 1 && (
               <div>
                 <label className="block text-[9px] font-black uppercase tracking-wider text-gray-400 mb-1 flex items-center gap-1">
                   <Building size={10} /> Property

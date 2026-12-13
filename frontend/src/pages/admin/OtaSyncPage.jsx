@@ -1,11 +1,12 @@
 import React, { useContext, useMemo } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import { useOutletContext, useNavigate } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
 import { Globe, AlertCircle, Building, ShieldCheck, MessageSquare, ExternalLink } from 'lucide-react';
 import OtaSyncModal from '../../components/OtaSyncModal';
 
 const OtaSyncPage = () => {
   const { user } = useContext(AuthContext);
+  const navigate = useNavigate();
   const context = useOutletContext() || {};
   const { activeHostel, hostels = [], globalProperty, setGlobalProperty } = context;
 
@@ -140,6 +141,7 @@ const OtaSyncPage = () => {
         hostel={targetHostel}
         isOpen={true}
         embedded={true}
+        onClose={() => navigate(-1)}
       />
     </div>
   );

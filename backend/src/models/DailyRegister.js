@@ -71,7 +71,7 @@ const registerEntrySchema = new mongoose.Schema({
   },
   paymentMode: {
     type: String,
-    enum: ['Cash', 'UPI', 'Card', 'Bank Transfer', 'Wallet', 'Other'],
+    enum: ['Cash', 'UPI', 'Card', 'Bank Transfer', 'Wallet', 'Split (Cash)', 'Other'],
     default: 'Cash'
   },
   notes: {

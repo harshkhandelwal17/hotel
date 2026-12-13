@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { useOutletContext } from 'react-router-dom';
+import { useOutletContext, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { format } from 'date-fns';
 import { CreditCard, Plus, Search, ArrowUpRight, History, Wallet, Banknote, QrCode, CheckCircle2, Clock, Printer, FileText, ChevronRight } from 'lucide-react';
@@ -10,14 +10,25 @@ import { apiCache } from '../../utils/apiCache';
 import { printInvoice } from '../../utils/invoice';
 
 const PaymentsList = () => {
-  const [activeTab, setActiveTab] = useState('pending'); // 'pending' | 'history'
+  const [searchParams] = useSearchParams();
+  const [activeTab, setActiveTab] = useState(() => searchParams.get('tab') || (searchParams.get('method') ? 'history' : 'pending')); // 'pending' | 'history'
   const [stays, setStays] = useState([]);
   const [paymentsHistory, setPaymentsHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [historyVisibleCount, setHistoryVisibleCount] = useState(50);
-  const [search, setSearch] = useState('');
-  const [methodFilter, setMethodFilter] = useState('All'); // 'All' | 'Cash' | 'UPI' | 'Card' | 'Mixed'
+  const [search, setSearch] = useState(() => searchParams.get('search') || '');
+  const [methodFilter, setMethodFilter] = useState(() => searchParams.get('method') || 'All'); // 'All' | 'Cash' | 'UPI' | 'Card' | 'Mixed'
+
+  useEffect(() => {
+    const m = searchParams.get('method');
+    const t = searchParams.get('tab');
+    const s = searchParams.get('search');
+    if (t && ['pending', 'history'].includes(t)) setActiveTab(t);
+    else if (m) setActiveTab('history');
+    if (m) setMethodFilter(m);
+    if (s !== null) setSearch(s);
+  }, [searchParams]);
   const [selectedStay, setSelectedStay] = useState(null);
   const [payAmount, setPayAmount] = useState('');
   const [payMethod, setPayMethod] = useState('Cash');
@@ -296,7 +307,14 @@ const PaymentsList = () => {
                         <p className="text-[10px] text-gray-400 font-medium">Paid: ₹{stay.paidAmount} / ₹{stay.totalAmount}</p>
                       </div>
                       <button
-                        onClick={() => { setSelectedStay(stay); setPayAmount(balance); }}
+                        onClick={() => {
+                          setSelectedStay(stay);
+                          setPayAmount(balance);
+                          setPayMethod('Cash');
+                          setSplitBreakdown({ cash: '', upi: '', card: '' });
+                          setPayNotes('');
+                          setPayError('');
+                        }}
                         className="flex items-center gap-1.5 bg-black text-white text-xs font-bold px-4 py-2.5 rounded-xl hover:bg-gray-800 transition-colors shadow-sm active:scale-95 shrink-0 cursor-pointer"
                       >
                         <Plus size={14} /> Collect

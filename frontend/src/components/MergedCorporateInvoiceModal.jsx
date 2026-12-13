@@ -293,8 +293,8 @@ export default function MergedCorporateInvoiceModal({
 
   const waShareUrl = useMemo(() => {
     if (!inv) return '';
-    return getMergedInvoiceWhatsAppUrl(selectedStays, invoiceOptions);
-  }, [selectedStays, invoiceOptions, inv]);
+    return getMergedInvoiceWhatsAppUrl(selectedStays, { ...invoiceOptions, payments: groupPayments });
+  }, [selectedStays, invoiceOptions, groupPayments, inv]);
 
   if (!inv) return null;
 
@@ -743,7 +743,7 @@ export default function MergedCorporateInvoiceModal({
                   {rateDisplayMode === 'package' && (
                     <tr className="bg-slate-50 border-t border-slate-200 font-bold">
                       <td className="py-2 px-3 text-center text-slate-400">&bull;</td>
-                      <td colSpan={3} className="py-2 px-3 text-slate-800">
+                      <td colSpan={2} className="py-2 px-3 text-slate-800">
                         Consolidated Room Accommodation Package ({inv.roomBreakdown.length} Rooms Total)
                       </td>
                       <td className="py-2 px-3 text-right font-mono font-bold text-slate-900">

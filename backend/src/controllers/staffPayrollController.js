@@ -84,32 +84,41 @@ async function userOwnsHostel(reqUser, hostelId) {
 }
 
 function getCurrentMonthStr() {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7);
 }
 
-// Ensure every receptionist User in owner's hostels also has a StaffEmployee payroll profile
+function getTodayISTStr() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+}
+
+// Ensure every receptionist User in owner's hostels also has a StaffEmployee payroll profile (race-safe & syncs hostel/status)
 async function syncLoginReceptionists(hostelIds, actorId) {
   if (!hostelIds.length) return;
   const receptionists = await User.find({
     role: 'receptionist',
-    assignedHostel: { $in: hostelIds },
-    isActive: true
-  }).select('_id name phone assignedHostel').lean();
+    assignedHostel: { $in: hostelIds }
+  }).select('_id name phone assignedHostel isActive').lean();
 
   for (const r of receptionists) {
-    const exists = await StaffEmployee.exists({ linkedUser: r._id });
-    if (!exists && r.assignedHostel) {
-      await StaffEmployee.create({
-        hostel: r.assignedHostel,
-        linkedUser: r._id,
-        name: r.name,
-        phone: r.phone || '',
-        designation: 'Receptionist',
-        baseSalary: 0,
-        createdBy: actorId
-      });
-    }
+    if (!r.assignedHostel) continue;
+    await StaffEmployee.findOneAndUpdate(
+      { linkedUser: r._id },
+      {
+        $set: {
+          hostel: r.assignedHostel,
+          isActive: r.isActive !== false
+        },
+        $setOnInsert: {
+          linkedUser: r._id,
+          name: r.name,
+          phone: r.phone || '',
+          designation: 'Receptionist',
+          baseSalary: 0,
+          createdBy: actorId
+        }
+      },
+      { upsert: true }
+    );
   }
 }
 
@@ -221,13 +230,15 @@ exports.getMonthlyPayroll = async (req, res, next) => {
     const hostelIds = await getOwnedHostelIds(req.user);
     await syncLoginReceptionists(hostelIds, userId(req.user));
 
-    const empQuery = { hostel: { $in: hostelIds }, isActive: true };
-    if (req.query.hostel && req.query.hostel !== 'all') {
-      const allowed = hostelIds.some((id) => String(id) === String(req.query.hostel));
-      if (allowed) empQuery.hostel = req.query.hostel;
-    }
-
-    const employees = await StaffEmployee.find(empQuery).populate('hostel', 'name').sort({ name: 1 }).lean();
+    // Include active staff plus any deactivated staff who already have payroll/payments in this month
+    const scopedHostelIds = (req.query.hostel && req.query.hostel !== 'all' && hostelIds.some((id) => String(id) === String(req.query.hostel)))
+      ? [req.query.hostel]
+      : hostelIds;
+    const existingPayrollEmpIds = await StaffPayroll.distinct('employee', { hostel: { $in: scopedHostelIds }, month });
+    const employees = await StaffEmployee.find({
+      hostel: { $in: scopedHostelIds },
+      $or: [{ isActive: true }, { _id: { $in: existingPayrollEmpIds } }]
+    }).populate('hostel', 'name').sort({ name: 1 }).lean();
     const rows = [];
     for (const emp of employees) {
       const sheetDoc = await syncSheetWithAttendanceAndProRata(emp, month);
@@ -266,7 +277,10 @@ exports.getMonthlyPayroll = async (req, res, next) => {
 exports.addAdjustment = async (req, res, next) => {
   try {
     const { employeeId } = req.params;
-    const { month = getCurrentMonthStr(), type, title, category, amount, notes } = req.body;
+    const rawMonth = req.body.month || getCurrentMonthStr();
+    const month = /^\d{4}-\d{2}$/.test(String(rawMonth)) ? String(rawMonth) : null;
+    if (!month) return res.status(400).json({ success: false, message: 'Valid month (YYYY-MM) required' });
+    const { type, title, category, amount, notes } = req.body;
     const emp = await StaffEmployee.findById(employeeId);
     if (!emp) return res.status(404).json({ success: false, message: 'Employee not found' });
     const owned = await userOwnsHostel(req.user, emp.hostel);
@@ -299,7 +313,9 @@ exports.addAdjustment = async (req, res, next) => {
 exports.removeAdjustment = async (req, res, next) => {
   try {
     const { employeeId, type, itemId } = req.params;
-    const month = req.query.month || getCurrentMonthStr();
+    const rawMonth = req.query.month || getCurrentMonthStr();
+    const month = /^\d{4}-\d{2}$/.test(String(rawMonth)) ? String(rawMonth) : null;
+    if (!month) return res.status(400).json({ success: false, message: 'Valid month (YYYY-MM) required' });
     const emp = await StaffEmployee.findById(employeeId);
     if (!emp) return res.status(404).json({ success: false, message: 'Employee not found' });
     const owned = await userOwnsHostel(req.user, emp.hostel);
@@ -324,7 +340,10 @@ exports.removeAdjustment = async (req, res, next) => {
 exports.paySalary = async (req, res, next) => {
   try {
     const { employeeId } = req.params;
-    const { month = getCurrentMonthStr(), amount, paymentMethod = 'Cash', notes = '' } = req.body;
+    const rawMonth = req.body.month || getCurrentMonthStr();
+    const month = /^\d{4}-\d{2}$/.test(String(rawMonth)) ? String(rawMonth) : null;
+    if (!month) return res.status(400).json({ success: false, message: 'Valid month (YYYY-MM) required' });
+    const { amount, paymentMethod = 'Cash', notes = '' } = req.body;
     const emp = await StaffEmployee.findById(employeeId);
     if (!emp) return res.status(404).json({ success: false, message: 'Employee not found' });
     const owned = await userOwnsHostel(req.user, emp.hostel);
@@ -367,11 +386,14 @@ exports.getDailyAttendance = async (req, res, next) => {
   try {
     const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || ''))
       ? String(req.query.date)
-      : new Date().toISOString().slice(0, 10);
+      : getTodayISTStr();
     const hostelIds = await getOwnedHostelIds(req.user);
     await syncLoginReceptionists(hostelIds, userId(req.user));
 
-    const employees = await StaffEmployee.find({ hostel: { $in: hostelIds }, isActive: true })
+    const scopedHostels = (req.query.hostel && req.query.hostel !== 'all' && hostelIds.some((id) => String(id) === String(req.query.hostel)))
+      ? [req.query.hostel]
+      : hostelIds;
+    const employees = await StaffEmployee.find({ hostel: { $in: scopedHostels }, isActive: true })
       .populate('hostel', 'name')
       .sort({ name: 1 })
       .lean();

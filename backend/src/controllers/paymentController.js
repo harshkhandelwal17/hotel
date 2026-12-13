@@ -24,6 +24,14 @@ exports.createPayment = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Please enter a valid amount' });
     }
 
+    const splitPayments = req.body.splitPayments;
+    if (Array.isArray(splitPayments) && splitPayments.length > 0) {
+      const splitSum = splitPayments.reduce((s, sp) => s + (Math.max(0, Number(sp?.amount) || 0)), 0);
+      if (Math.abs(splitSum - payAmount) > 1) {
+        return res.status(400).json({ success: false, message: `Split payment total (₹${splitSum}) must equal amount (₹${payAmount})` });
+      }
+    }
+
     const balance = stay.totalAmount - stay.paidAmount;
     if (payAmount > balance + 0.01) {
       return res.status(400).json({
@@ -52,7 +60,6 @@ exports.createPayment = async (req, res, next) => {
       });
     }
 
-    const splitPayments = req.body.splitPayments;
     let createdPayments = [];
 
     if (Array.isArray(splitPayments) && splitPayments.length > 0) {
@@ -176,13 +183,19 @@ exports.updatePayment = async (req, res, next) => {
     await assertHostelAccess(req.user, payment.hostel, true);
 
     const stay = await Stay.findById(payment.stay);
+    if (stay && stay.status === 'Cancelled') {
+      return res.status(400).json({ success: false, message: 'Cannot modify payment of a cancelled stay' });
+    }
+    const oldAmt = Number(payment.amount) || 0;
+    const oldMethod = payment.paymentMethod || 'Cash';
+
     if (amount !== undefined) {
       const amt = Number(amount);
       if (!Number.isFinite(amt) || amt < 0) {
         return res.status(400).json({ success: false, message: 'Please enter a valid amount' });
       }
       if (stay) {
-        const otherTotal = (Number(stay.paidAmount) || 0) - (Number(payment.amount) || 0);
+        const otherTotal = (Number(stay.paidAmount) || 0) - oldAmt;
         if (otherTotal + amt > (Number(stay.totalAmount) || 0) + 0.01) {
           return res.status(400).json({
             success: false,
@@ -204,6 +217,34 @@ exports.updatePayment = async (req, res, next) => {
     }
 
     await payment.save();
+
+    // Reconcile Wallet / Khata ledger if amount or method changed
+    const newAmt = Number(payment.amount) || 0;
+    const newMethod = payment.paymentMethod || 'Cash';
+    if ((oldMethod === 'Wallet' || oldMethod === 'Khata' || newMethod === 'Wallet' || newMethod === 'Khata') && (oldAmt !== newAmt || oldMethod !== newMethod)) {
+      if (oldMethod === 'Wallet' || oldMethod === 'Khata') {
+        await recordLedgerImpact({
+          guestId: payment.guest,
+          hostelId: payment.hostel,
+          stayId: payment.stay,
+          amount: -oldAmt,
+          paymentMethod: oldMethod,
+          description: `Reversed ${oldMethod} payment during edit`,
+          userId: req.user._id
+        });
+      }
+      if (newMethod === 'Wallet' || newMethod === 'Khata') {
+        await recordLedgerImpact({
+          guestId: payment.guest,
+          hostelId: payment.hostel,
+          stayId: payment.stay,
+          amount: newAmt,
+          paymentMethod: newMethod,
+          description: `Updated ${newMethod} payment during edit`,
+          userId: req.user._id
+        });
+      }
+    }
 
     // Sync stay.paidAmount
     if (stay) {

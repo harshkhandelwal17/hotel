@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { protect } = require('../middlewares/auth');
+const { protect, authorize } = require('../middlewares/auth');
 const {
   getMenuItems,
   createMenuItem,
@@ -34,6 +34,6 @@ router.put('/orders/:id/settle', settleOrder);
 router.put('/orders/:id/items', addItemsToOrder);
 router.put('/orders/:id/transfer', transferOrder);
 router.put('/orders/:id/cancel', cancelOrder);
-router.post('/print/raw', rawThermalPrint);
+router.post('/print/raw', authorize('receptionist', 'admin', 'superadmin'), rawThermalPrint);
 
 module.exports = router;

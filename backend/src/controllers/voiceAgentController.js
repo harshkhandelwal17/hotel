@@ -256,7 +256,7 @@ exports.getHotelLiveSnapshot = async (req, res, next) => {
       Room.find({ ...hostelFilter, status: 'Active' }).select('roomNumber isOccupied price24h roomType').lean(),
       Stay.find({ ...hostelFilter, status: 'Active' })
         .populate('room', 'roomNumber')
-        .populate('guest', 'fullName phone')
+        .populate('guest', 'fullName mobileNumber')
         .select('room guest totalAmount paidAmount expectedCheckOutDate')
         .lean(),
       Payment.find({ ...hostelFilter, paymentDate: { $gte: startOfToday, $lte: endOfToday } })
@@ -685,8 +685,8 @@ exports.universalVoiceSearch = async (req, res, next) => {
     const isAdmin = ['admin', 'superadmin'].includes(req.user?.role);
 
     const [guests, rooms, reservations, expenses, laundry, posOrders, staff] = await Promise.all([
-      Guest.find({ ...hostelFilter, $or: [{ fullName: safeRegex }, { phone: safeRegex }, { idNumber: safeRegex }] })
-        .select('fullName phone totalVisits city')
+      Guest.find({ ...hostelFilter, $or: [{ fullName: safeRegex }, { mobileNumber: safeRegex }, { idProofNumber: safeRegex }] })
+        .select('fullName mobileNumber address')
         .limit(5)
         .lean(),
       Room.find({ ...hostelFilter, $or: [{ roomNumber: safeRegex }, { roomType: safeRegex }] })

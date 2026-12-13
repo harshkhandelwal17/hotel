@@ -8,12 +8,9 @@ const { emitHotelEvent } = require('../services/realtimeHub');
 const mongoose = require('mongoose');
 const net = require('net');
 
-// Helper to get today's date string YYYY-MM-DD in IST
+// Helper to get today's date string YYYY-MM-DD in IST cleanly regardless of TZ env
 function getTodayIST() {
-  const d = new Date();
-  const utc = d.getTime() + (d.getTimezoneOffset() * 60000);
-  const istDate = new Date(utc + (3600000 * 5.5));
-  return istDate.toISOString().split('T')[0];
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 }
 
 // Initial standard menu items with numeric fast-search item codes
@@ -660,6 +657,12 @@ exports.settleOrder = async (req, res, next) => {
     // Remove previous folio charge if previously charged to a room stay (handles mode change, stay change, or updated amount)
     if (prevStatus === 'Charged to Room' && prevStay) {
       const oldStayDoc = await Stay.findOne({ _id: prevStay, hostel: order.hostel });
+      if (oldStayDoc && oldStayDoc.status === 'Checked Out' && (pStatus === 'Paid' || String(targetStayDoc?._id || '') !== String(oldStayDoc._id))) {
+        return res.status(400).json({
+          success: false,
+          message: 'Order was already billed to a Checked-Out room folio. Settle via room checkout instead of re-billing.'
+        });
+      }
       if (oldStayDoc && oldStayDoc.status !== 'Checked Out') {
         const matched = oldStayDoc.charges.filter(c => c.description?.includes(order.orderNumber));
         if (matched.length > 0) {
@@ -694,21 +697,25 @@ exports.settleOrder = async (req, res, next) => {
       }
     }
 
-    // Sync to DailyRegister Food Cash (Full Cash OR Split Cash portion; clean up stale Cash entry if mode changed)
+    // Sync to DailyRegister Food Cash (Full Cash OR Split Cash portion; clean up stale Cash entry across creation & today IST if mode changed)
     try {
       const istToday = getTodayIST();
-      const reg = await DailyRegister.findOne({ hostel: order.hostel, date: istToday });
-      if (reg) {
+      const orderDateIST = toISTDateStr(order.createdAt);
+      const regDates = Array.from(new Set([istToday, orderDateIST]));
+      const cashPortionSettle =
+        pStatus === 'Paid'
+          ? (pMethod === 'Cash'
+              ? order.totalAmount
+              : (pMethod === 'Split'
+                  ? (order.paymentBreakdown || []).filter(e => e.method === 'Cash').reduce((s, e) => s + (Number(e.amount) || 0), 0)
+                  : 0))
+          : 0;
+
+      for (const rDate of regDates) {
+        const reg = await DailyRegister.findOne({ hostel: order.hostel, date: rDate });
+        if (!reg) continue;
         const existingIdx = reg.entries.findIndex(e => e.bid === order.orderNumber && e.source === 'restaurant_pos');
-        const cashPortionSettle =
-          pStatus === 'Paid'
-            ? (pMethod === 'Cash'
-                ? order.totalAmount
-                : (pMethod === 'Split'
-                    ? (order.paymentBreakdown || []).filter(e => e.method === 'Cash').reduce((s, e) => s + (Number(e.amount) || 0), 0)
-                    : 0))
-            : 0;
-        if (cashPortionSettle > 0) {
+        if (cashPortionSettle > 0 && rDate === istToday) {
           if (existingIdx !== -1) {
             reg.entries[existingIdx].foodCashAmount = cashPortionSettle;
             reg.entries[existingIdx].roomNo = (order.tableOrRoom || 'CAFE').trim();
@@ -829,9 +836,23 @@ exports.addItemsToOrder = async (req, res, next) => {
     order.totalAmount = Math.round(taxableAmount + rawTax);
 
     if (rawTax > 0) {
-      order.cgst = Math.round((rawTax / 2) * 100) / 100;
-      order.sgst = Math.round((rawTax - order.cgst) * 100) / 100;
-      order.igst = 0;
+      let isInterState = false;
+      if (order.isB2B && order.gstin && order.gstin.length >= 2) {
+        const hostelDoc = await Hostel.findById(order.hostel).select('gstin').lean();
+        const hotelState = (hostelDoc?.gstin || '').trim().slice(0, 2);
+        if (hotelState && order.gstin.trim().slice(0, 2) !== hotelState) {
+          isInterState = true;
+        }
+      }
+      if (isInterState) {
+        order.cgst = 0;
+        order.sgst = 0;
+        order.igst = rawTax;
+      } else {
+        order.cgst = Math.round((rawTax / 2) * 100) / 100;
+        order.sgst = Math.round((rawTax - order.cgst) * 100) / 100;
+        order.igst = 0;
+      }
     } else {
       order.cgst = 0;
       order.sgst = 0;
@@ -937,8 +958,9 @@ exports.cancelOrder = async (req, res, next) => {
       }
     }
 
-    // If it was paid in cash, remove from DailyRegister on the order's creation date (and today as fallback)
-    if (prevStatus === 'Paid' && prevMethod === 'Cash' && order.totalAmount > 0) {
+    // If it was paid in cash (full Cash OR Split with a Cash portion), remove from DailyRegister on the order's creation date (and today as fallback)
+    const hadCashPortion = prevMethod === 'Cash' || (prevMethod === 'Split' && Array.isArray(order.paymentBreakdown) && order.paymentBreakdown.some(b => String(b.method || '').toLowerCase() === 'cash' && Number(b.amount) > 0));
+    if (prevStatus === 'Paid' && hadCashPortion && order.totalAmount > 0) {
       try {
         const orderDateIST = toISTDateStr(order.createdAt);
         const istToday = getTodayIST();

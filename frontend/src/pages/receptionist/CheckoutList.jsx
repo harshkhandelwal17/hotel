@@ -28,11 +28,22 @@ const CheckoutList = () => {
   const [showMergedModal, setShowMergedModal] = useState(false);
   const [groupModalStay, setGroupModalStay] = useState(null);
   const [checkoutSuccessToast, setCheckoutSuccessToast] = useState(null);
-  const [filter, setFilter] = useState('all'); // 'all', 'overdue', 'today', 'history'
+  const [filter, setFilter] = useState(() => {
+    const qf = new URLSearchParams(window.location.search).get('filter');
+    if (qf === 'overdue' || qf === 'today' || qf === 'history') return qf;
+    return 'all';
+  }); // 'all', 'overdue', 'today', 'history'
   const [historyStays, setHistoryStays] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(() => new URLSearchParams(window.location.search).get('search') || '');
   const [searchParams, setSearchParams] = useSearchParams();
+
+  useEffect(() => {
+    const qf = searchParams.get('filter');
+    const qs = searchParams.get('search');
+    if (qf && ['all', 'overdue', 'today', 'history'].includes(qf)) setFilter(qf);
+    if (qs !== null) setSearch(qs);
+  }, [searchParams]);
   const { globalProperty } = useOutletContext() || { globalProperty: 'all' };
   const initialStayParamRef = useRef(searchParams.get('stay'));
 

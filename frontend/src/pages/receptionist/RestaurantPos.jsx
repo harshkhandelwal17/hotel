@@ -527,6 +527,44 @@ export default function RestaurantPos() {
     };
   }, [orders, openRunningOrders]);
 
+  // Merge an existing running order with any items already in cart (never wipe previous KOT items)
+  const attachRunningOrderWithMerge = (existing) => {
+    setActiveRunningOrderId(existing._id);
+    if (existing.stay) {
+      setSelectedStayId(typeof existing.stay === 'object' ? existing.stay._id : existing.stay);
+    }
+    if (existing.guestName) setGuestName(existing.guestName);
+    if (existing.guestPhone) setGuestPhone(existing.guestPhone);
+    if (existing.taxPercent !== undefined) setTaxPercent(existing.taxPercent);
+    if (existing.discount) {
+      setDiscountType('flat');
+      setDiscountAmount(String(existing.discount));
+    }
+    const existingMapped = (existing.items || []).map(it => ({
+      _id: it.menuItem?._id || it.menuItem || it._id || Math.random().toString(),
+      name: it.name,
+      price: it.price,
+      quantity: it.quantity,
+      notes: it.notes || ''
+    }));
+    setCart(prevCart => {
+      if (!prevCart || prevCart.length === 0) return existingMapped;
+      const merged = [...existingMapped];
+      for (const ci of prevCart) {
+        const matchIdx = merged.findIndex(m =>
+          (m._id && ci._id && String(m._id) === String(ci._id)) ||
+          (m.name && ci.name && m.name.toLowerCase().trim() === ci.name.toLowerCase().trim())
+        );
+        if (matchIdx !== -1) {
+          merged[matchIdx] = { ...merged[matchIdx], quantity: merged[matchIdx].quantity + (ci.quantity || 1) };
+        } else {
+          merged.push(ci);
+        }
+      }
+      return merged;
+    });
+  };
+
   // Handle Room Selection
   const handleSelectRoom = (stayId) => {
     setSelectedStayId(stayId);
@@ -546,11 +584,11 @@ export default function RestaurantPos() {
       setGuestPhone(found.guest?.mobileNumber || '');
       setPaymentMethod('Room Folio');
 
-      // Check if this room already has an open running order
+      // Check if this room already has an open running order & load/merge items safely
       const existing = runningOrdersByTarget[targetStr.toLowerCase()];
       if (existing) {
-        setActiveRunningOrderId(existing._id);
-        toast({ message: `${targetStr} ${isHindi ? 'का रनिंग ऑर्डर पहले से खुला है' : 'has an open running order'}`, type: 'info' });
+        attachRunningOrderWithMerge(existing);
+        toast({ message: `${targetStr} ${isHindi ? 'का रनिंग ऑर्डर लोड/मर्ज हुआ' : 'running order loaded into cart'}`, type: 'info' });
       } else {
         setActiveRunningOrderId(null);
       }
@@ -563,8 +601,8 @@ export default function RestaurantPos() {
     setCustomTableOrRoom(tblName);
     const existing = runningOrdersByTarget[tblName.toLowerCase()];
     if (existing) {
-      setActiveRunningOrderId(existing._id);
-      toast({ message: `${tblName} ${isHindi ? 'का रनिंग ऑर्डर सक्रिय है' : 'has an active running order'}`, type: 'info' });
+      attachRunningOrderWithMerge(existing);
+      toast({ message: `${tblName} ${isHindi ? 'का रनिंग ऑर्डर लोड/मर्ज हुआ' : 'running order loaded into cart'}`, type: 'info' });
     } else {
       setActiveRunningOrderId(null);
     }
@@ -1167,9 +1205,10 @@ export default function RestaurantPos() {
         const settleStayId = isQuick
           ? (pendingOrderPayload.stay ? (typeof pendingOrderPayload.stay === 'object' ? pendingOrderPayload.stay._id : pendingOrderPayload.stay) : null)
           : (selectedStayId || null);
+        const hasSplitBreakdown = Array.isArray(pendingOrderPayload.paymentBreakdown) && pendingOrderPayload.paymentBreakdown.length > 0;
         const res = await axios.put(`${API}/api/restaurant/orders/${activeRunningOrderId}/settle`, {
-          paymentMethod: pendingOrderPayload.paymentMethod === 'Split' ? 'Split' : 'UPI',
-          paymentBreakdown: pendingOrderPayload.paymentBreakdown || [],
+          paymentMethod: (pendingOrderPayload.paymentMethod === 'Split' && hasSplitBreakdown) ? 'Split' : 'UPI',
+          paymentBreakdown: hasSplitBreakdown ? pendingOrderPayload.paymentBreakdown : [],
           discount: isQuick ? (pendingOrderPayload.discount || 0) : discount,
           taxPercent: isQuick ? (pendingOrderPayload.taxPercent ?? 5) : taxPercent,
           stayId: settleStayId,
@@ -1191,7 +1230,7 @@ export default function RestaurantPos() {
         customToast: isHindi ? 'यूपीआई भुगतान एवं बिल सफल!' : 'UPI payment & bill printed!'
       });
     } catch (err) {
-      toast({ message: err.message, type: 'error' });
+      toast({ message: err.response?.data?.message || err.message || 'Order settlement failed', type: 'error' });
     } finally {
       setIsSubmittingOrder(false);
       setPendingOrderPayload(null);
@@ -2803,14 +2842,10 @@ export default function RestaurantPos() {
                           <span>{isHindi ? '🖨️ ग्राहक को बिल दें' : '🖨️ Print Bill'}</span>
                         </button>
 
-                        {/* 2. Settle Bill & Collect Payment */}
+                        {/* 2. Settle Bill & Collect Payment (Always syncs cart edits, discount, GST, payment mode & B2B!) */}
                         <button
                           type="button"
-                          onClick={() => {
-                            const runOrder = openRunningOrders.find(o => o._id === activeRunningOrderId);
-                            if (runOrder) setSettleModalOrder(runOrder);
-                            else handleProcessOrder();
-                          }}
+                          onClick={() => handleProcessOrder()}
                           disabled={isSubmittingOrder}
                           className="py-3 px-3 bg-slate-900 hover:bg-black text-white font-black rounded-2xl text-xs uppercase tracking-wider transition-all shadow-md active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer"
                           title="Settle bill & collect payment (Ctrl+Enter)"

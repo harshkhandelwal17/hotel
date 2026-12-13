@@ -1,19 +1,25 @@
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const Hostel = require('../models/Hostel');
 const { assertSafeExternalUrl } = require('../utils/urlSecurity');
 
-// In-memory cache for instant OCR response (Key: imageUrl + ':' + side)
+// Bounded in-memory cache for instant OCR response
 const ocrCache = new Map();
 const CACHE_TTL_MS = 20 * 60 * 1000; // 20 minutes
+const MAX_OCR_CACHE = 150;
 
-// Periodic cache cleanup
+// Periodic cache cleanup & cap
 const cleanExpiredCache = () => {
   const now = Date.now();
   for (const [key, item] of ocrCache.entries()) {
     if (now - item.timestamp > CACHE_TTL_MS) {
       ocrCache.delete(key);
     }
+  }
+  while (ocrCache.size > MAX_OCR_CACHE) {
+    const oldestKey = ocrCache.keys().next().value;
+    ocrCache.delete(oldestKey);
   }
 };
 
@@ -80,9 +86,9 @@ exports.scanIdCard = async (req, res, next) => {
       }
     }
 
-    // 3. Check in-memory cache for instant response (only after auth/module checks pass)
+    // 3. Check in-memory cache for instant response (hashed key prevents storing huge base64 strings as keys)
     cleanExpiredCache();
-    const cacheKey = `${imageUrl}:${side}:${idProofType}`;
+    const cacheKey = crypto.createHash('sha1').update(`${imageUrl}:${side}:${idProofType}`).digest('hex');
     if (ocrCache.has(cacheKey)) {
       const cached = ocrCache.get(cacheKey);
       console.log(`[OCR] ⚡ Served from cache in ${Date.now() - scanStartTime}ms for ${side} ID`);
@@ -133,7 +139,8 @@ exports.scanIdCard = async (req, res, next) => {
       if (isSafeLocal && fs.existsSync(localPath)) {
         const buffer = await fs.promises.readFile(localPath);
         base64Image = buffer.toString('base64');
-        mimeType = filename.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
+        const ext = filename.toLowerCase();
+        mimeType = ext.endsWith('.pdf') ? 'application/pdf' : ext.endsWith('.png') ? 'image/png' : ext.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
       } else if (imageUrl.startsWith('/uploads/') || imageUrl.startsWith('uploads/')) {
         return res.status(404).json({ success: false, message: 'Local image file not found on server' });
       } else {

@@ -111,7 +111,11 @@ async function buildHostelDailyBriefing(hostelDoc) {
       const amt = Number(p.amount) || 0;
       banquetCollection += amt;
       const m = (p.paymentMethod || 'Cash').toLowerCase();
-      if (m === 'cash') cash += amt;
+      if (m === 'mixed' && p.splitBreakdown) {
+        cash += Number(p.splitBreakdown.cash) || 0;
+        upi += Number(p.splitBreakdown.upi) || 0;
+        card += Number(p.splitBreakdown.card) || 0;
+      } else if (m === 'cash') cash += amt;
       else if (m === 'upi') upi += amt;
       else if (m === 'card') card += amt;
     }

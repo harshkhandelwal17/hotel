@@ -20,12 +20,15 @@ function buildSlotDateWindow(eventDate, slotType = 'Full Day', customStart = '',
     ? String(eventDate).trim()
     : resolveIstDateStr();
 
-  if (slotType === 'Custom' && customStart && customEnd) {
-    const s = new Date(customStart);
-    const e = new Date(customEnd);
-    if (!isNaN(s.getTime()) && !isNaN(e.getTime()) && e > s) {
-      return { eventDate: resolveIstDateStr(s), startDateTime: s, endDateTime: e };
+  if (slotType === 'Custom') {
+    const s = customStart ? new Date(customStart) : null;
+    const e = customEnd ? new Date(customEnd) : null;
+    if (!s || !e || isNaN(s.getTime()) || isNaN(e.getTime()) || e <= s) {
+      const err = new Error('Custom slot requires valid start and end date/time (end must be after start).');
+      err.statusCode = 400;
+      throw err;
     }
+    return { eventDate: resolveIstDateStr(s), startDateTime: s, endDateTime: e };
   }
 
   let startHm = '08:00';
@@ -204,24 +207,28 @@ exports.getBanquetOverview = async (req, res, next) => {
     const { hostel, status, hall, from, to, search } = req.query;
     const hostelFilter = await getHostelFilter(req.user, hostel);
 
-    // Ensure at least one accessible property has Banquet enabled (unless superadmin)
+    // Ensure at least one accessible property has Banquet enabled (unless superadmin) and scope to enabled properties only
+    let effectiveHostelFilter = { ...hostelFilter };
     if (req.user?.role !== 'superadmin') {
-      const enabledCount = await Hostel.countDocuments({
-        ...(hostelFilter.hostel ? { _id: hostelFilter.hostel } : { owner: userId(req.user) }),
-        banquetEnabled: true
-      });
       if (req.user?.role === 'receptionist') {
         const assigned = req.user.assignedHostel?._id || req.user.assignedHostel;
         const hDoc = assigned ? await Hostel.findById(assigned).select('banquetEnabled').lean() : null;
         if (!hDoc?.banquetEnabled) {
           return res.status(403).json({ success: false, message: 'Banquet Hall feature is not enabled for your hotel.' });
         }
-      } else if (enabledCount === 0) {
-        return res.status(403).json({ success: false, message: 'Banquet Hall feature is not enabled for this property.' });
+      } else {
+        const enabledHostels = await Hostel.find({
+          ...(hostelFilter.hostel ? { _id: hostelFilter.hostel } : { owner: userId(req.user) }),
+          banquetEnabled: true
+        }).select('_id').lean();
+        if (enabledHostels.length === 0) {
+          return res.status(403).json({ success: false, message: 'Banquet Hall feature is not enabled for this property.' });
+        }
+        effectiveHostelFilter = { hostel: { $in: enabledHostels.map(h => h._id) } };
       }
     }
 
-    const bookingFilter = { ...hostelFilter };
+    const bookingFilter = { ...effectiveHostelFilter };
     if (status && status !== 'All') bookingFilter.status = status;
     if (hall && mongoose.Types.ObjectId.isValid(hall)) bookingFilter.hall = hall;
     if (from || to) {
@@ -547,20 +554,30 @@ exports.updateBooking = async (req, res, next) => {
     await assertBanquetFeatureEnabled(req, booking.hostel);
 
     const targetHallId = req.body.hall || booking.hall;
-    const hallDoc = await BanquetHall.findById(targetHallId).lean();
-    if (!hallDoc) return res.status(404).json({ success: false, message: 'Selected hall not found' });
+    const hallDoc = await BanquetHall.findOne({ _id: targetHallId, hostel: booking.hostel }).lean();
+    if (!hallDoc) return res.status(404).json({ success: false, message: 'Selected hall not found in this property' });
 
     const nextSlotType = req.body.slotType || booking.slotType;
     const nextEventDate = req.body.eventDate || booking.eventDate;
-    const win = buildSlotDateWindow(
-      nextEventDate,
-      nextSlotType,
-      req.body.startDateTime || booking.startDateTime,
-      req.body.endDateTime || booking.endDateTime
-    );
+    let customStartArg = req.body.startDateTime || booking.startDateTime;
+    let customEndArg = req.body.endDateTime || booking.endDateTime;
+    if (nextSlotType === 'Custom' && req.body.eventDate && !req.body.startDateTime && booking.startDateTime && booking.endDateTime) {
+      const origStartIst = resolveIstDateStr(booking.startDateTime);
+      const origEndIst = resolveIstDateStr(booking.endDateTime);
+      const startTimePart = new Date(booking.startDateTime).toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour12: false });
+      const endTimePart = new Date(booking.endDateTime).toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour12: false });
+      if (origStartIst === origEndIst) {
+        customStartArg = `${nextEventDate}T${startTimePart}+05:30`;
+        customEndArg = `${nextEventDate}T${endTimePart}+05:30`;
+      }
+    }
+    const win = buildSlotDateWindow(nextEventDate, nextSlotType, customStartArg, customEndArg);
     const nextStatus = req.body.status || booking.status;
 
     if (BLOCKING_STATUSES.includes(nextStatus)) {
+      if (hallDoc.status === 'Maintenance') {
+        return res.status(400).json({ success: false, message: `Hall "${hallDoc.name}" is currently under maintenance.` });
+      }
       const conflict = await findConflictingBooking({
         hallId: hallDoc._id,
         startDateTime: win.startDateTime,
@@ -639,6 +656,22 @@ exports.recordPayment = async (req, res, next) => {
     booking.paymentStatus = paidAmount <= 0 ? 'Unpaid' : balanceDue === 0 ? 'Settled' : 'Advance Paid';
 
     if (booking.status === 'Enquiry' || booking.status === 'Tentative') {
+      const hallDoc = await BanquetHall.findById(booking.hall).select('name status').lean();
+      if (hallDoc?.status === 'Maintenance') {
+        return res.status(400).json({ success: false, message: `Cannot confirm: "${hallDoc.name}" is under maintenance.` });
+      }
+      const conflict = await findConflictingBooking({
+        hallId: booking.hall,
+        startDateTime: booking.startDateTime,
+        endDateTime: booking.endDateTime,
+        excludeBookingId: booking._id
+      });
+      if (conflict) {
+        return res.status(409).json({
+          success: false,
+          message: `Cannot confirm payment: slot conflicts with "${conflict.eventTitle}" (${conflict.bookingNumber}).`
+        });
+      }
       booking.status = 'Confirmed';
     }
     await booking.save();

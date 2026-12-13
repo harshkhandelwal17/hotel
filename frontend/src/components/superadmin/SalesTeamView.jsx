@@ -456,7 +456,7 @@ const SalesTeamView = ({
                               {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
                             </button>
                             <button
-                              onClick={() => onResetPassword(agent._id)}
+                              onClick={() => onResetPassword(agent._id, agent.name)}
                               title="Reset Password"
                               className="p-1.5 text-gray-500 hover:text-amber-600 hover:bg-amber-50 rounded-xl transition-all"
                             >
@@ -647,7 +647,7 @@ const SalesTeamView = ({
                           <div className="text-[11px] text-slate-500 flex items-center gap-2 mt-0.5">
                             {lead.city && <span>📍 {lead.city}</span>}
                             {lead.roomCount > 0 && <span>• 🛏️ {lead.roomCount} Rooms</span>}
-                            {lead.currentSoftware && <span>• Using: {lead.currentSoftware}</span>}
+                            {(lead.currentSystem || lead.currentSoftware) && <span>• Using: {lead.currentSystem || lead.currentSoftware}</span>}
                           </div>
                         </td>
 
@@ -789,23 +789,23 @@ const SalesTeamView = ({
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <div className="flex items-center gap-2">
                             <span className="text-xs font-bold text-slate-900">{entry.by || selectedHistoryLead.salesAgent?.name || 'Sales Rep'}</span>
-                            {entry.stage && (
+                            {(entry.stage || entry.status) && (
                               <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-700 uppercase">
-                                {entry.stage.replace('_', ' ')}
+                                {(entry.stage || entry.status).replace('_', ' ')}
                               </span>
                             )}
                           </div>
                           <span className="text-[10px] text-slate-400 font-medium">
-                            {new Date(entry.date).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                            {new Date(entry.date || entry.createdAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
                           </span>
                         </div>
                         <p className="text-xs text-slate-700 font-medium whitespace-pre-wrap leading-relaxed">
-                          {entry.notes || 'No note left.'}
+                          {entry.notes || entry.note || 'No note left.'}
                         </p>
-                        {entry.nextFollowUpDate && (
+                        {(entry.nextFollowUpDate || entry.followUpDate) && (
                           <div className="text-[10px] font-semibold text-indigo-600 flex items-center gap-1 pt-1 border-t border-slate-200/60">
                             <Clock size={10} />
-                            <span>Scheduled Next Follow-up: {new Date(entry.nextFollowUpDate).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+                            <span>Scheduled Next Follow-up: {new Date(entry.nextFollowUpDate || entry.followUpDate).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
                           </div>
                         )}
                       </div>

@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import axios from 'axios';
 import { format, isToday, isYesterday, isThisWeek, isThisMonth, parseISO, isWithinInterval, startOfDay, endOfDay } from 'date-fns';
 import { Search, Download, TrendingUp, TrendingDown, PieChart, Users, Receipt, ArrowRight, ShieldCheck, Trash, Shirt, BookOpen, Wallet, Share2, Clock, Banknote, CheckCircle, Building, Sparkles, PlusCircle, Car, Phone, MessageCircle, Printer, FileSpreadsheet, UtensilsCrossed, ChefHat } from 'lucide-react';
-import { useOutletContext, Link } from 'react-router-dom';
+import { useOutletContext, Link, useSearchParams } from 'react-router-dom';
 import { useToast } from '../../components/ui/Toast';
 import { apiCache } from '../../utils/apiCache';
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
@@ -49,8 +49,9 @@ const Reports = () => {
   const [showHandoverModal, setShowHandoverModal] = useState(false);
   const [showExpenseModal, setShowExpenseModal] = useState(false);
   
-  // Tabs: bookings, transactions, expenses, laundry, khata
-  const [activeTab, setActiveTab] = useState('transactions');
+  // Tabs: bookings, transactions, expenses, laundry, khata, gst, restaurant, banquet, brokers
+  const [searchParams] = useSearchParams();
+  const [activeTab, setActiveTab] = useState(() => searchParams.get('tab') || 'transactions');
 
   // Khata Summary
   const [khataSummary, setKhataSummary] = useState({
@@ -79,7 +80,10 @@ const Reports = () => {
   const [selectedStayForInvoice, setSelectedStayForInvoice] = useState(null);
 
   // Filters
-  const [dateFilter, setDateFilter] = useState('all');
+  const [dateFilter, setDateFilter] = useState(() => {
+    const r = searchParams.get('range');
+    return ['all', 'today', 'yesterday', 'week', 'month'].includes(r) ? r : 'all';
+  });
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
   const [customStartTime, setCustomStartTime] = useState('');
@@ -96,6 +100,13 @@ const Reports = () => {
   useEffect(() => {
     setVisibleRows(60);
   }, [activeTab, hostelFilter, dateFilter, searchQuery, paymentMethodFilter, expenseCategoryFilter, staffFilter]);
+
+  useEffect(() => {
+    const qTab = searchParams.get('tab');
+    const qRange = searchParams.get('range');
+    if (qTab) setActiveTab(qTab);
+    if (qRange && ['all', 'today', 'yesterday', 'week', 'month'].includes(qRange)) setDateFilter(qRange);
+  }, [searchParams]);
 
   useEffect(() => {
     if (globalProperty) setHostelFilter(globalProperty);
@@ -946,7 +957,7 @@ const Reports = () => {
         sgst = Math.round((totalGst - cgst) * 100) / 100;
       }
 
-      const grossAmount = taxInclusive ? totalBilled : (taxableAmount + totalGst);
+      const grossAmount = taxInclusive ? totalBilled : (taxableAmount + totalGst + restaurantChargesTotal);
       const invoiceTotal = Math.round(grossAmount);
       const roundOff = Math.round((invoiceTotal - grossAmount) * 100) / 100;
 
@@ -996,7 +1007,7 @@ const Reports = () => {
         isB2B,
         isInterState,
         roomNumber: stay.room?.roomNumber || 'N/A',
-        roomCategory: stay.room?.category || 'Standard',
+        roomCategory: stay.room?.roomType || stay.room?.category || 'Standard',
         gstRate: rate,
         gstType: stay.gstType || (taxInclusive ? 'inclusive' : 'exclusive'),
         taxableAmount: Math.round(taxableAmount * 100) / 100,
@@ -1174,10 +1185,16 @@ const Reports = () => {
       csvContent = `${summaryBlock}\n"--- LAUNDRY EXPENSE & LINEN LOG ---"\n` + [headers.join(','), ...csvData].join('\n');
     } else if (activeTab === 'khata') {
       const headers = ['Guest Name', 'Mobile Number', 'ID Proof', 'Account Status', 'Due Amount (Receivable)', 'Advance Amount (Held)', 'Net Balance'];
-      const csvData = (khataSummary.customers || []).map(c => {
+      const csvData = (filteredKhataCustomers || []).map(c => {
         return `"${c.fullName || ''}","${c.mobileNumber || ''}","${c.idProofType || ''} ${c.idProofNumber || ''}","${c.status || ''}",${c.dueAmount || 0},${c.advanceAmount || 0},${c.ledgerBalance || 0}`;
       });
       csvContent = `${summaryBlock}\n"--- KHATA & CREDIT LEDGER ---"\n` + [headers.join(','), ...csvData].join('\n');
+    } else if (activeTab === 'banquet') {
+      const headers = ['Booking Number', 'Event Date', 'Event Title', 'Client Name', 'Phone', 'Hall', 'Slot Type', 'Grand Total (INR)', 'Paid (INR)', 'Balance Due (INR)', 'Status'];
+      const csvData = (filteredBanquetBookings || []).map(b => {
+        return `"${b.bookingNumber || ''}","${b.eventDate || ''}","${(b.eventTitle || '').replace(/"/g, '""')}","${(b.clientName || '').replace(/"/g, '""')}","${b.clientPhone || ''}","${(b.hallName || b.hall?.name || '').replace(/"/g, '""')}","${b.slotType || ''}",${b.grandTotal || 0},${b.paidAmount || 0},${b.balanceDue || 0},"${b.status || ''}"`;
+      });
+      csvContent = `${summaryBlock}\n"--- BANQUET & EVENTS LEDGER (${filteredBanquetBookings.length} Events) ---"\n` + [headers.join(','), ...csvData].join('\n');
     } else if (activeTab === 'brokers') {
       const headers = ['Broker / Driver Name', 'Mobile Number', 'Total Bookings Referred', 'Total Commission Paid (INR)', 'Total Hotel Revenue Generated (INR)', 'Last Active Booking'];
       const csvData = (filteredBrokers || []).map(b => {
@@ -1283,32 +1300,6 @@ const Reports = () => {
             {activeTab === 'gst' ? 'Export GSTR-1 CSV (For CA)' : 'Download Report'}
           </button>
         </div>
-        {(() => {
-          const totalActive =
-            activeTab === 'bookings' ? filteredStays.length :
-            activeTab === 'transactions' ? filteredPayments.length :
-            activeTab === 'expenses' ? filteredExpenses.length :
-            activeTab === 'laundry' ? filteredLaundryOrders.length :
-            activeTab === 'khata' ? filteredKhataCustomers.length :
-            activeTab === 'gst' ? gstLedgerData.records.length :
-            activeTab === 'banquet' ? filteredBanquetBookings.length :
-            activeTab === 'restaurant' ? filteredRestaurantOrders.length : 0;
-          if (totalActive <= visibleRows) return null;
-          return (
-            <div className="p-4 bg-gray-50 border-t border-gray-200 flex items-center justify-between gap-3">
-              <span className="text-xs font-bold text-gray-600">
-                Showing {Math.min(visibleRows, totalActive)} of {totalActive} records
-              </span>
-              <button
-                type="button"
-                onClick={() => setVisibleRows((v) => v + 60)}
-                className="px-4 py-2 bg-gray-900 hover:bg-black text-white rounded-xl text-xs font-black cursor-pointer active:scale-95 transition-all"
-              >
-                Show More (+{Math.min(60, totalActive - visibleRows)})
-              </button>
-            </div>
-          );
-        })()}
       </div>
 
       {/* Executive Overview: Dynamically splits Room vs Restaurant Revenue when POS is enabled */}
@@ -1476,32 +1467,6 @@ const Reports = () => {
               : `Cash In ₹${stats.cashTotal.toLocaleString('en-IN')} | Paid -₹${stats.cashExpense.toLocaleString('en-IN')}`}
           </p>
         </div>
-        {(() => {
-          const totalActive =
-            activeTab === 'bookings' ? filteredStays.length :
-            activeTab === 'transactions' ? filteredPayments.length :
-            activeTab === 'expenses' ? filteredExpenses.length :
-            activeTab === 'laundry' ? filteredLaundryOrders.length :
-            activeTab === 'khata' ? filteredKhataCustomers.length :
-            activeTab === 'gst' ? gstLedgerData.records.length :
-            activeTab === 'banquet' ? filteredBanquetBookings.length :
-            activeTab === 'restaurant' ? filteredRestaurantOrders.length : 0;
-          if (totalActive <= visibleRows) return null;
-          return (
-            <div className="p-4 bg-gray-50 border-t border-gray-200 flex items-center justify-between gap-3">
-              <span className="text-xs font-bold text-gray-600">
-                Showing {Math.min(visibleRows, totalActive)} of {totalActive} records
-              </span>
-              <button
-                type="button"
-                onClick={() => setVisibleRows((v) => v + 60)}
-                className="px-4 py-2 bg-gray-900 hover:bg-black text-white rounded-xl text-xs font-black cursor-pointer active:scale-95 transition-all"
-              >
-                Show More (+{Math.min(60, totalActive - visibleRows)})
-              </button>
-            </div>
-          );
-        })()}
       </div>
 
       {/* Navigation Tabs (Native swipeable segmented control) */}
@@ -3073,7 +3038,11 @@ const Reports = () => {
             isOpen={showHandoverModal}
             onClose={() => setShowHandoverModal(false)}
             windowLabel={activeDateTimeRange?.label || (dateFilter === 'all' ? 'All Time' : dateFilter)}
-            stats={stats}
+            stats={{
+              ...stats,
+              foodCash: isRestaurantEnabled ? restaurantStats.foodCash : 0,
+              netCashInDrawer: stats.netCashInDrawer + (isRestaurantEnabled ? restaurantStats.foodCash : 0)
+            }}
             payments={filteredPayments}
             expenses={filteredExpenses}
             staffBreakdown={stats.staffBreakdown || []}

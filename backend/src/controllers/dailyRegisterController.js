@@ -8,12 +8,22 @@ const Hostel = require('../models/Hostel');
 const { assertHostelAccess } = require('../utils/hostelAccess');
 const mongoose = require('mongoose');
 
-// Helper to get today's date string YYYY-MM-DD in IST (UTC+5:30)
+// Helper to get today's date string YYYY-MM-DD in IST (UTC+5:30) cleanly regardless of TZ env
 function getTodayIST() {
-  const d = new Date();
-  const utc = d.getTime() + (d.getTimezoneOffset() * 60000);
-  const istDate = new Date(utc + (3600000 * 5.5));
-  return istDate.toISOString().split('T')[0];
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+}
+
+function extractPosCashAmount(ord) {
+  if (!ord || ord.paymentStatus !== 'Paid') return 0;
+  if (ord.paymentMethod === 'Cash') return Number(ord.totalAmount) || 0;
+  if (ord.paymentMethod === 'Split' && Array.isArray(ord.paymentBreakdown)) {
+    return Math.round(
+      ord.paymentBreakdown
+        .filter(b => String(b?.method || '').toLowerCase() === 'cash')
+        .reduce((s, b) => s + (Number(b.amount) || 0), 0) * 100
+    ) / 100;
+  }
+  return 0;
 }
 
 // Helper to safely extract a valid ObjectId string for Hostel
@@ -179,17 +189,30 @@ exports.getRegister = async (req, res, next) => {
     });
 
     if (!register) {
-      // Find previous day's closing cash to carry forward as Opening Balance
+      // Find previous day's closing cash to carry forward as Opening Balance (race-safe upsert on unique {hostel, date})
       const autoOpening = await calculatePreviousClosingCash(targetHostel, queryDate);
-
-      register = await DailyRegister.create({
-        hostel: targetHostel,
-        date: queryDate,
-        openingBalance: autoOpening,
-        isOpeningBalanceManual: false,
-        entries: [],
-        lastUpdatedBy: req.user.id
-      });
+      try {
+        register = await DailyRegister.findOneAndUpdate(
+          { hostel: targetHostel, date: queryDate },
+          {
+            $setOnInsert: {
+              hostel: targetHostel,
+              date: queryDate,
+              openingBalance: autoOpening,
+              isOpeningBalanceManual: false,
+              entries: [],
+              lastUpdatedBy: req.user.id
+            }
+          },
+          { upsert: true, new: true }
+        );
+      } catch (dupErr) {
+        if (dupErr.code === 11000) {
+          register = await DailyRegister.findOne({ hostel: targetHostel, date: queryDate });
+        } else {
+          throw dupErr;
+        }
+      }
     } else if (!register.isOpeningBalanceManual) {
       // If opening balance was not manually overridden by user, re-sync from previous day
       const autoOpening = await calculatePreviousClosingCash(targetHostel, queryDate);
@@ -557,17 +580,24 @@ exports.syncFromSystem = async (req, res, next) => {
       expenseDate: { $gte: dayStart, $lte: dayEnd }
     });
     const hostelDoc = await Hostel.findById(targetHostel).select('restaurantPosEnabled banquetEnabled').lean();
-    const posCashOrders = hostelDoc?.restaurantPosEnabled
+    const rawPosCandidates = hostelDoc?.restaurantPosEnabled
       ? await RestaurantOrder.find({
           hostel: targetHostel,
           paymentStatus: 'Paid',
-          paymentMethod: 'Cash',
+          paymentMethod: { $in: ['Cash', 'Split'] },
           $or: [
             { createdAt: { $gte: dayStart, $lte: dayEnd } },
             { updatedAt: { $gte: dayStart, $lte: dayEnd } }
           ]
         })
       : [];
+    // Assign each paid POS order strictly to a single day (settledAt/updatedAt preferred) to prevent multi-day double counting
+    const posCashOrders = rawPosCandidates.filter(ord => {
+      const cashPart = extractPosCashAmount(ord);
+      if (cashPart <= 0) return false;
+      const effDt = new Date(ord.settledAt || ord.updatedAt || ord.createdAt);
+      return effDt >= dayStart && effDt <= dayEnd;
+    });
     const banquetBookingsToday = hostelDoc?.banquetEnabled
       ? await BanquetBooking.find({
           hostel: targetHostel,
@@ -611,7 +641,7 @@ exports.syncFromSystem = async (req, res, next) => {
       if (e.source === 'restaurant_pos' && e.bid) {
         const ord = posOrderMap.get(e.bid);
         if (!ord) return false;
-        e.foodCashAmount = ord.totalAmount || 0;
+        e.foodCashAmount = extractPosCashAmount(ord);
       }
       return true;
     });
@@ -698,7 +728,8 @@ exports.syncFromSystem = async (req, res, next) => {
     );
 
     for (const ord of posCashOrders) {
-      if (!ord.orderNumber || existingPosBids.has(ord.orderNumber) || !(ord.totalAmount > 0)) continue;
+      const cashAmt = extractPosCashAmount(ord);
+      if (!ord.orderNumber || existingPosBids.has(ord.orderNumber) || !(cashAmt > 0)) continue;
 
       register.entries.push({
         srNo: nextSrNo++,
@@ -708,10 +739,10 @@ exports.syncFromSystem = async (req, res, next) => {
         cashAmount: 0,
         cardAmount: 0,
         onlineAmount: 0,
-        foodCashAmount: ord.totalAmount || 0,
+        foodCashAmount: cashAmt,
         expenseTitle: '',
         expenseAmount: 0,
-        paymentMode: 'Cash',
+        paymentMode: ord.paymentMethod === 'Split' ? 'Split (Cash)' : 'Cash',
         notes: `POS Bill: ${(ord.items || []).map(i => `${i.name} x${i.quantity}`).slice(0, 3).join(', ')}`,
         source: 'restaurant_pos'
       });

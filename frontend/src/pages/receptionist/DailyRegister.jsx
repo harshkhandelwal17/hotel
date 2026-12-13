@@ -789,7 +789,9 @@ export default function DailyRegister() {
                 </td>
                 <td className="py-2 px-3 text-right border-r border-amber-200 text-gray-400">—</td>
                 <td className="py-2 px-3 text-right border-r border-amber-200 text-gray-400">—</td>
-                <td className="py-2 px-3 text-right border-r border-amber-200 text-gray-400">—</td>
+                {isRestaurantEnabled && (
+                  <td className="py-2 px-3 text-right border-r border-amber-200 text-gray-400">—</td>
+                )}
                 <td className="py-2 px-4 border-r border-amber-200 text-gray-400">—</td>
                 <td className="py-2 px-3 text-right border-r border-amber-200 text-gray-400">—</td>
                 <td className="py-2 px-2 text-center text-gray-400">—</td>
@@ -798,7 +800,7 @@ export default function DailyRegister() {
               {/* DATA ROWS */}
               {entriesList.length === 0 ? (
                 <tr>
-                  <td colSpan="11" className="py-10 text-center text-gray-400">
+                  <td colSpan={isRestaurantEnabled ? 11 : 10} className="py-10 text-center text-gray-400">
                     <p className="text-xs font-bold text-gray-600">No entries recorded for this date yet.</p>
                     <p className="text-[11px] text-gray-400 mt-1">
                       Upar Fast Entry Bar me type karke <strong>Enter ↵</strong> dabayein, ya <strong>"Auto-Sync Stays"</strong> dabayein.

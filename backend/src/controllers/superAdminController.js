@@ -366,11 +366,25 @@ exports.updateUser = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
-    if (name) user.name = name;
-    if (email) user.email = email;
-    if (phone !== undefined) user.phone = phone.trim();
-    if (role) user.role = role;
-    if (assignedHostel !== undefined) user.assignedHostel = assignedHostel || null;
+    if (typeof name === 'string' && name.trim()) user.name = name.trim();
+    if (typeof email === 'string' && email.trim()) user.email = email.trim();
+    if (phone !== undefined) user.phone = typeof phone === 'string' ? phone.trim() : String(phone || '');
+
+    let privilegeChanged = false;
+    if (role && role !== user.role) {
+      user.role = role;
+      privilegeChanged = true;
+    }
+    if (assignedHostel !== undefined) {
+      const nextHostel = assignedHostel || null;
+      if (String(nextHostel || '') !== String(user.assignedHostel || '')) {
+        user.assignedHostel = nextHostel;
+        privilegeChanged = true;
+      }
+    }
+    if (privilegeChanged) {
+      user.tokenVersion = (user.tokenVersion || 0) + 1;
+    }
 
     await user.save({ validateBeforeSave: false });
     await user.populate('assignedHostel', 'name contactNumber');
@@ -628,16 +642,20 @@ exports.updateHostelPlan = async (req, res, next) => {
       hostel.planStatus = 'active';
     }
 
-    if (planStartDate !== undefined) {
+    if (planStartDate) {
       const s = new Date(planStartDate);
-      s.setHours(0, 0, 0, 0);
-      hostel.planStartDate = s;
+      if (!isNaN(s.getTime())) {
+        s.setHours(0, 0, 0, 0);
+        hostel.planStartDate = s;
+      }
     }
-    if (planEndDate !== undefined) {
+    if (planEndDate) {
       const e = new Date(planEndDate);
       // Set to 23:59:59 so the plan remains active until the very end of the expiry day
-      e.setHours(23, 59, 59, 999);
-      hostel.planEndDate = e;
+      if (!isNaN(e.getTime())) {
+        e.setHours(23, 59, 59, 999);
+        hostel.planEndDate = e;
+      }
     }
 
     if (planPrice !== undefined) hostel.planPrice = Number(planPrice) || 0;

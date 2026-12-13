@@ -258,8 +258,8 @@ const SalesDashboard = () => {
     address: '',
     roomCount: 15,
     currentSystem: '',
-    status: 'new_lead',
-    priority: 'warm',
+    status: 'new',
+    priority: 'medium',
     notes: ''
   });
   const [savingEditLead, setSavingEditLead] = useState(false);
@@ -728,8 +728,8 @@ const SalesDashboard = () => {
       address: lead.address || '',
       roomCount: lead.roomCount || 15,
       currentSystem: lead.currentSystem || lead.currentSoftware || '',
-      status: lead.status || 'new_lead',
-      priority: lead.priority || 'warm',
+      status: (lead.status === 'new_lead' || !lead.status) ? 'new' : (lead.status === 'proposal_sent' ? 'negotiation' : lead.status),
+      priority: (lead.priority === 'warm' || !lead.priority) ? 'medium' : lead.priority,
       notes: lead.notes || ''
     });
   };
@@ -1873,7 +1873,7 @@ Please let us know your available time today! 🙏`;
 
                         <div className="flex items-center gap-1">
                           <select
-                            value={lead.status || 'new_lead'}
+                            value={(lead.status === 'new_lead' || !lead.status) ? 'new' : (lead.status === 'proposal_sent' ? 'negotiation' : lead.status)}
                             onChange={(e) => handleQuickUpdateStage(lead._id, e.target.value)}
                             className={`text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border outline-none cursor-pointer transition-colors ${
                               lead.status === 'won' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' :
@@ -1883,11 +1883,10 @@ Please let us know your available time today! 🙏`;
                             }`}
                             title="Change lead pipeline stage"
                           >
-                            <option value="new_lead">New Lead</option>
+                            <option value="new">New Lead</option>
                             <option value="contacted">Contacted</option>
                             <option value="demo_scheduled">Demo Scheduled</option>
                             <option value="demo_completed">Demo Done</option>
-                            <option value="proposal_sent">Proposal Sent</option>
                             <option value="negotiation">Negotiation</option>
                             <option value="won">Won Deal 🏆</option>
                             <option value="lost">Lost</option>
@@ -3727,11 +3726,10 @@ Please let us know your available time today! 🙏`;
                     onChange={e => setEditLeadForm({ ...editLeadForm, status: e.target.value })}
                     className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl font-bold outline-none focus:ring-2 focus:ring-black"
                   >
-                    <option value="new_lead">New Lead</option>
+                    <option value="new">New Lead</option>
                     <option value="contacted">Contacted</option>
                     <option value="demo_scheduled">Demo Scheduled</option>
                     <option value="demo_completed">Demo Done</option>
-                    <option value="proposal_sent">Proposal Sent</option>
                     <option value="negotiation">Negotiation</option>
                     <option value="won">Won Deal 🏆</option>
                     <option value="lost">Lost</option>

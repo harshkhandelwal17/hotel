@@ -87,10 +87,23 @@ function parseIcalFeed(icsString) {
     const endMatch = block.match(/DTEND(?:;[^:\r\n]+)?:([0-9TZ]+)/i);
     const summaryMatch = block.match(/SUMMARY:(.+)/i);
     const descMatch = block.match(/DESCRIPTION:(.+)/i);
+    const statusMatch = block.match(/STATUS:(.+)/i);
 
     const parseIcalDate = (str) => {
       if (!str) return null;
       const s = str.trim();
+      if (/^\d{8}T\d{6}Z$/i.test(s)) {
+        const y = parseInt(s.slice(0, 4), 10);
+        const m = parseInt(s.slice(4, 6), 10) - 1;
+        const d = parseInt(s.slice(6, 8), 10);
+        const hh = parseInt(s.slice(9, 11), 10);
+        const mm = parseInt(s.slice(11, 13), 10);
+        const ss = parseInt(s.slice(13, 15), 10);
+        const utcDt = new Date(Date.UTC(y, m, d, hh, mm, ss));
+        const istStr = utcDt.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+        const [iy, im, id] = istStr.split('-').map(Number);
+        return new Date(iy, im - 1, id);
+      }
       if (s.length >= 8) {
         const y = parseInt(s.slice(0, 4), 10);
         const m = parseInt(s.slice(4, 6), 10) - 1;
@@ -104,6 +117,7 @@ function parseIcalFeed(icsString) {
       const startDate = parseIcalDate(startMatch[1]);
       const endDate = parseIcalDate(endMatch[1]);
       const summary = summaryMatch ? summaryMatch[1].trim() : 'OTA Booking';
+      const isCancelled = (statusMatch && /CANCELLED/i.test(statusMatch[1])) || /\bCANCELLED\b/i.test(summary);
       const fallbackHash = crypto
         .createHash('sha1')
         .update(`${startMatch[1]}|${endMatch[1]}|${summary}`)
@@ -115,7 +129,8 @@ function parseIcalFeed(icsString) {
         startDate,
         endDate,
         summary,
-        description: descMatch ? descMatch[1].trim() : ''
+        description: descMatch ? descMatch[1].trim() : '',
+        cancelled: isCancelled
       });
     }
   });

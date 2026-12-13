@@ -105,7 +105,7 @@ const OtaSyncModal = ({ hostel, isOpen = true, onClose, embedded = false }) => {
   const handleAddMapping = () => {
     const defaultCat = otaData?.availableCategories?.[0] || 'Standard';
     const matchingRoomIds = (otaData?.availableRooms || [])
-      .filter(r => (r.category || 'Standard').toLowerCase() === defaultCat.toLowerCase())
+      .filter(r => (r.roomType || r.category || 'Standard').toLowerCase() === defaultCat.toLowerCase())
       .map(r => r._id);
     const newMapping = {
       otaCategoryName: 'Deluxe Room',
@@ -129,7 +129,7 @@ const OtaSyncModal = ({ hostel, isOpen = true, onClose, embedded = false }) => {
 
     const newMappings = categories.map(cat => {
       const matchingRoomIds = rooms
-        .filter(r => (r.category || 'Standard').toLowerCase() === cat.toLowerCase())
+        .filter(r => (r.roomType || r.category || 'Standard').toLowerCase() === cat.toLowerCase())
         .map(r => r._id);
       return {
         otaCategoryName: `${cat} Room`,
@@ -148,7 +148,7 @@ const OtaSyncModal = ({ hostel, isOpen = true, onClose, embedded = false }) => {
   const handleAddPresetMapping = (otaName, pmsCat) => {
     const defaultCat = pmsCat || otaData?.availableCategories?.[0] || 'Standard';
     const matchingRoomIds = (otaData?.availableRooms || [])
-      .filter(r => (r.category || 'Standard').toLowerCase() === defaultCat.toLowerCase())
+      .filter(r => (r.roomType || r.category || 'Standard').toLowerCase() === defaultCat.toLowerCase())
       .map(r => r._id);
 
     const newMapping = {
@@ -184,9 +184,11 @@ const OtaSyncModal = ({ hostel, isOpen = true, onClose, embedded = false }) => {
   };
 
   const handleMappingChange = (idx, field, value) => {
-    const updated = [...(config.roomMappings || [])];
-    updated[idx] = { ...updated[idx], [field]: value };
-    setConfig(prev => ({ ...prev, roomMappings: updated }));
+    setConfig(prev => {
+      const updated = [...(prev.roomMappings || [])];
+      updated[idx] = { ...updated[idx], [field]: value };
+      return { ...prev, roomMappings: updated };
+    });
   };
 
   const handleCopyLink = (text, type = 'link') => {
@@ -750,7 +752,7 @@ Payment: Payments by Booking.com (Prepaid)`);
                               onChange={e => {
                                 const newCat = e.target.value;
                                 handleMappingChange(idx, 'category', newCat);
-                                const autoRooms = allHostelRooms.filter(r => (r.category || 'Standard').toLowerCase() === newCat.toLowerCase()).map(r => r._id);
+                                const autoRooms = allHostelRooms.filter(r => (r.roomType || r.category || 'Standard').toLowerCase() === newCat.toLowerCase()).map(r => r._id);
                                 handleMappingChange(idx, 'assignedRooms', autoRooms);
                               }}
                               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-bold text-slate-900 outline-none focus:bg-white focus:border-indigo-600 cursor-pointer"
@@ -787,7 +789,7 @@ Payment: Payments by Booking.com (Prepaid)`);
                           <div className="flex flex-wrap gap-1.5 pt-1">
                             {allHostelRooms.map(rm => {
                               const isSelected = assignedList.includes(rm._id.toString());
-                              const isSameCat = (rm.category || 'Standard').toLowerCase() === (map.category || 'Standard').toLowerCase();
+                              const isSameCat = (rm.roomType || rm.category || 'Standard').toLowerCase() === (map.category || 'Standard').toLowerCase();
 
                               return (
                                 <button

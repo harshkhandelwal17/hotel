@@ -345,12 +345,15 @@ const AppLayout = ({ children }) => {
 
   const handleDeleteNotification = async (id, e) => {
     if (e) e.stopPropagation();
+    const targetNotif = checkInNotifications.find(n => n._id === id);
     try {
       await axios.delete((import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001') + `/api/notifications/${id}`);
       setCheckInNotifications(prev => prev.filter(n => n._id !== id));
-      const nextCount = Math.max(0, unreadCheckInsCount - 1);
-      setUnreadCheckInsCount(nextCount);
-      updatePwaAppBadge(nextCount);
+      if (!targetNotif || !targetNotif.isRead) {
+        const nextCount = Math.max(0, unreadCheckInsCount - 1);
+        setUnreadCheckInsCount(nextCount);
+        updatePwaAppBadge(nextCount);
+      }
     } catch (err) {}
   };
 
@@ -472,22 +475,7 @@ const AppLayout = ({ children }) => {
           e.preventDefault();
           navigate('/payments');
         } else if (k === 'l') {
-          if (isBanquetEnabledForUser) {
-      serviceNavItems.push({
-        id: 'banquet',
-        name: isHindi ? 'बैंक्वेट व कॉन्फ्रेंस हॉल' : 'Banquet & Events',
-        desc: isHindi ? 'हॉल बुकिंग, पैकेज, कैटरिंग व GST बिलिंग' : 'Halls, Lawns, Packages & Event Billing',
-        path: '/banquet',
-        icon: Sparkles,
-        bg: 'bg-purple-50',
-        border: 'border-purple-100',
-        color: 'text-purple-600',
-        badge: 'Events',
-        badgeClass: 'bg-purple-100 text-purple-800 border border-purple-200'
-      });
-    }
-
-    if (isLaundryEnabledForUser) {
+          if (isLaundryEnabledForUser) {
             e.preventDefault();
             navigate('/laundry');
           }

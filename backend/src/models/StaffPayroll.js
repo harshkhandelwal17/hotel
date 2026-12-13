@@ -99,7 +99,7 @@ staffPayrollSchema.methods.recalculate = function () {
   this.netSalary = net;
   this.paidAmount = paid;
   if (net === 0 && paid === 0) this.status = 'Pending';
-  else if (paid >= net && net > 0) this.status = 'Paid';
+  else if (paid >= net) this.status = 'Paid';
   else if (paid > 0) this.status = 'Partial';
   else this.status = 'Pending';
 };

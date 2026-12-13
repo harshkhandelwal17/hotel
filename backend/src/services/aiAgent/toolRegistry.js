@@ -130,7 +130,7 @@ const TOOLS = {
       const [rooms, activeStays, todayCheckIns, todayCheckOuts, payments, expenses, arrivals] = await Promise.all([
         Room.find(ctx.scope.filter).select('roomNumber isOccupied status housekeepingStatus price24h roomType floor').lean(),
         Stay.find({ ...ctx.scope.filter, status: { $in: ['Active', 'Checkout Due', 'Overdue'] } })
-          .select('totalAmount paidAmount status checkOutDate room guest')
+          .select('totalAmount paidAmount status expectedCheckOutDate room guest')
           .populate('room', 'roomNumber')
           .populate('guest', 'fullName isForeignGuest')
           .lean(),
@@ -138,7 +138,7 @@ const TOOLS = {
         Stay.countDocuments({ ...ctx.scope.filter, status: 'Checked Out', actualCheckOutDate: { $gte: range.start, $lte: range.end } }),
         Payment.find({ ...ctx.scope.filter, paymentDate: { $gte: range.start, $lte: range.end } }).select('amount paymentMethod').lean(),
         Expense.find({ ...ctx.scope.filter, expenseDate: { $gte: range.start, $lte: range.end } }).select('amount paymentMethod').lean(),
-        Reservation.countDocuments({ ...ctx.scope.filter, status: 'Active', checkInDate: { $gte: range.start, $lte: range.end } })
+        Reservation.countDocuments({ ...ctx.scope.filter, status: { $in: ['Confirmed', 'Tentative'] }, checkInDate: { $gte: range.start, $lte: range.end } })
       ]);
 
       const activeRoomIds = new Set(
@@ -158,7 +158,7 @@ const TOOLS = {
       const upiCollected = payments.filter((p) => (p.paymentMethod || '').toLowerCase() === 'upi').reduce((s, p) => s + (Number(p.amount) || 0), 0);
       const totalExpenses = expenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);
       const pendingDues = activeStays.reduce((s, st) => s + Math.max(0, (Number(st.totalAmount) || 0) - (Number(st.paidAmount) || 0)), 0);
-      const overdueCount = activeStays.filter((st) => st.status === 'Overdue' || (st.checkOutDate && new Date(st.checkOutDate) < new Date())).length;
+      const overdueCount = activeStays.filter((st) => st.status === 'Overdue' || (st.expectedCheckOutDate && new Date(st.expectedCheckOutDate) < new Date())).length;
       const foreignInHouse = activeStays.filter((st) => st.guest?.isForeignGuest).length;
 
       return {
@@ -812,7 +812,7 @@ const TOOLS = {
         isForeignGuest: Boolean(stay.guest?.isForeignGuest),
         nationality: stay.guest?.nationality || '',
         checkInDate: stay.checkInDate,
-        checkOutDate: stay.checkOutDate,
+        checkOutDate: stay.expectedCheckOutDate || stay.actualCheckOutDate || null,
         totalAmount: total,
         paidAmount: paid,
         pendingDue: due,
@@ -838,7 +838,7 @@ const TOOLS = {
       })
         .populate('room', 'roomNumber')
         .populate('guest', 'fullName mobileNumber isForeignGuest')
-        .sort({ checkOutDate: 1 })
+        .sort({ expectedCheckOutDate: 1 })
         .limit(120)
         .lean();
 
@@ -851,7 +851,7 @@ const TOOLS = {
           guestName: s.guest?.fullName || 'Guest',
           mobileNumber: s.guest?.mobileNumber || '',
           checkInDate: s.checkInDate,
-          checkOutDate: s.checkOutDate,
+          checkOutDate: s.expectedCheckOutDate || s.actualCheckOutDate || null,
           totalAmount: total,
           paidAmount: paid,
           pendingDue: Math.max(0, total - paid),
@@ -982,7 +982,7 @@ const TOOLS = {
             activeStay: stays.find((st) => ['Active', 'Checkout Due', 'Overdue'].includes(st.status))
               ? {
                   roomNumber: stays.find((st) => ['Active', 'Checkout Due', 'Overdue'].includes(st.status))?.room?.roomNumber || '',
-                  checkOutDate: stays.find((st) => ['Active', 'Checkout Due', 'Overdue'].includes(st.status))?.checkOutDate || null
+                  checkOutDate: stays.find((st) => ['Active', 'Checkout Due', 'Overdue'].includes(st.status))?.expectedCheckOutDate || null
                 }
               : null
           };
@@ -1063,7 +1063,7 @@ const TOOLS = {
     requiredFeatureFlag: null,
     schema: { dateText: 'string (optional)' },
     async execute(args, ctx) {
-      const q = { ...ctx.scope.filter, status: 'Active' };
+      const q = { ...ctx.scope.filter, status: { $in: ['Confirmed', 'Tentative'] } };
       let label = 'Upcoming Reservations';
       if (args.dateText) {
         const range = resolveNaturalDateRange(args.dateText);
@@ -1085,7 +1085,7 @@ const TOOLS = {
           mobileNumber: r.guestPhone || r.mobileNumber || '',
           roomNumber: r.room?.roomNumber || 'Unassigned',
           checkInDate: r.checkInDate,
-          advanceAmount: Number(r.advanceAmount) || 0
+          advanceAmount: Number(r.advancePaid) || 0
         }))
       };
     }
@@ -1214,15 +1214,15 @@ const TOOLS = {
         ...ctx.scope.filter,
         status: { $in: ['Pending', 'In Progress', 'Sent', 'Dispatched', 'Partial'] }
       })
-        .select('vendorName totalPieces totalCost status createdAt')
+        .select('vendorName totalPiecesSent totalPiecesReceived totalAmount status sentDate createdAt')
         .sort({ createdAt: -1 })
         .limit(20)
         .lean();
 
       return {
         pendingBatches: pending.length,
-        totalPiecesWithDhobi: pending.reduce((s, o) => s + (Number(o.totalPieces) || 0), 0),
-        totalEstimatedCost: pending.reduce((s, o) => s + (Number(o.totalCost) || 0), 0),
+        totalPiecesWithDhobi: pending.reduce((s, o) => s + Math.max(0, (Number(o.totalPiecesSent) || 0) - (Number(o.totalPiecesReceived) || 0)), 0),
+        totalEstimatedCost: pending.reduce((s, o) => s + (Number(o.totalAmount) || 0), 0),
         batches: pending.slice(0, 8)
       };
     }
@@ -1247,7 +1247,7 @@ const TOOLS = {
       }
 
       const employees = await StaffEmployee.find(empFilter)
-        .select('name role department monthlySalary joiningDate phone')
+        .select('name designation department baseSalary joiningDate phone')
         .limit(25)
         .lean();
 
@@ -1273,20 +1273,23 @@ const TOOLS = {
       const staff = employees.map((e) => {
         const pr = payrollMap.get(String(e._id));
         const att = attMap.get(String(e._id)) || { P: 0, HD: 0, L: 0, WO: 0 };
-        const base = Number(e.monthlySalary) || 0;
+        const base = Number(e.baseSalary) || 0;
         const paidDays = att.P + att.WO + att.HD * 0.5;
-        const estEarned = pr ? (Number(pr.netPayable) || 0) : Math.round((base / 30) * Math.max(paidDays, 0));
+        const estEarned = pr ? (Number(pr.netSalary) || 0) : Math.round((base / 30) * Math.max(paidDays, 0));
+        const advancesTotal = Array.isArray(pr?.deductions)
+          ? pr.deductions.reduce((s, d) => s + (Number(d.amount) || 0), 0)
+          : 0;
         return {
           employeeId: e._id.toString(),
           name: e.name,
-          role: e.role || 'Staff',
+          role: e.designation || 'Staff',
           monthlySalary: base,
           presentDays: att.P,
           halfDays: att.HD,
           leaves: att.L,
           weeklyOffs: att.WO,
-          advances: pr ? (Number(pr.totalAdvance) || 0) : 0,
-          netPayable: pr ? (Number(pr.netPayable) || 0) : estEarned,
+          advances: advancesTotal,
+          netPayable: pr ? (Number(pr.netSalary) || 0) : estEarned,
           isCalculatedPayroll: Boolean(pr)
         };
       });
@@ -1306,15 +1309,23 @@ const TOOLS = {
     requiredFeatureFlag: 'otaSyncEnabled',
     schema: {},
     async execute(_args, ctx) {
-      const configs = await OtaConfig.find(ctx.scope.filter).select('platform channelName isActive lastSyncedAt lastSyncError').lean();
+      const configs = await OtaConfig.find(ctx.scope.filter).select('enabled channels updatedAt').lean();
+      const channels = [];
+      for (const cfg of configs) {
+        for (const ch of (cfg.channels || [])) {
+          channels.push({
+            platform: ch.name || 'OTA',
+            isActive: Boolean(cfg.enabled && ch.enabled),
+            lastSyncedAt: ch.lastSyncAt || cfg.updatedAt || null,
+            syncStatus: ch.syncStatus || 'idle',
+            hasError: Boolean(ch.lastError || ch.syncStatus === 'error'),
+            lastError: ch.lastError || ''
+          });
+        }
+      }
       return {
-        count: configs.length,
-        channels: configs.map((c) => ({
-          platform: c.platform || c.channelName || 'OTA',
-          isActive: Boolean(c.isActive),
-          lastSyncedAt: c.lastSyncedAt || null,
-          hasError: Boolean(c.lastSyncError)
-        }))
+        count: channels.length,
+        channels
       };
     }
   },

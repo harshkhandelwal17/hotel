@@ -134,23 +134,12 @@ exports.getDashboardStats = async (req, res, next) => {
     let monthFoodSales = 0;
 
     if (isRestaurantEnabled) {
-      const [todayFoodOrders, weekDirectFoodOrders, monthDirectFoodOrders, weekAllFoodOrders, monthAllFoodOrders] = await Promise.all([
-        RestaurantOrder.aggregate([
-          { 
-            $match: { 
-              ...aggFilter, 
-              createdAt: { $gte: today, $lt: tomorrow },
-              paymentStatus: { $in: ['Paid', 'Charged to Room'] }
-            } 
-          },
-          {
-            $group: {
-              _id: "$paymentMethod",
-              total: { $sum: "$totalAmount" },
-              count: { $sum: 1 }
-            }
-          }
-        ]),
+      const [todayFoodOrdersList, weekDirectFoodOrders, monthDirectFoodOrders, weekAllFoodOrders, monthAllFoodOrders] = await Promise.all([
+        RestaurantOrder.find({
+          ...aggFilter,
+          createdAt: { $gte: today, $lt: tomorrow },
+          paymentStatus: { $in: ['Paid', 'Charged to Room'] }
+        }).select('paymentMethod paymentStatus paymentBreakdown totalAmount').lean(),
         // Direct Paid POS only (excludes Room Folio which is already settled via Stay Payment)
         RestaurantOrder.aggregate([
           { 
@@ -195,15 +184,29 @@ exports.getDashboardStats = async (req, res, next) => {
         ])
       ]);
 
-      todayFoodOrders.forEach(f => {
-        const amt = Number(f.total) || 0;
+      todayFoodOrdersList.forEach(f => {
+        const amt = Number(f.totalAmount) || 0;
         todayFoodSales += amt;
-        todayFoodCount += f.count || 0;
-        const m = (f._id || '').toLowerCase();
-        if (m === 'cash') todayFoodCash += amt;
-        else if (m === 'upi') todayFoodUpi += amt;
-        else if (m === 'card') todayFoodCard += amt;
-        else if (m === 'room folio') todayFoodRoomFolio += amt;
+        todayFoodCount += 1;
+        const m = String(f.paymentMethod || '').toLowerCase();
+        if (f.paymentStatus === 'Charged to Room' || m === 'room folio') {
+          todayFoodRoomFolio += amt;
+        } else if (m === 'split' && Array.isArray(f.paymentBreakdown) && f.paymentBreakdown.length > 0) {
+          f.paymentBreakdown.forEach(sp => {
+            const spAmt = Number(sp.amount) || 0;
+            const sm = String(sp.method || '').toLowerCase();
+            if (sm === 'cash') todayFoodCash += spAmt;
+            else if (sm === 'upi') todayFoodUpi += spAmt;
+            else if (sm === 'card') todayFoodCard += spAmt;
+            else todayFoodUpi += spAmt;
+          });
+        } else if (m === 'cash') {
+          todayFoodCash += amt;
+        } else if (m === 'card') {
+          todayFoodCard += amt;
+        } else {
+          todayFoodUpi += amt; // UPI / Other
+        }
       });
 
       weekFoodSales = weekAllFoodOrders?.[0]?.total || 0;
@@ -375,7 +378,9 @@ exports.getGstReport = async (req, res, next) => {
       let totalGstAmt = Number(stay.taxAmount) || 0;
 
       if (rateVal > 0 && totalBilled > 0) {
-        if (totalGstAmt > 0 && totalGstAmt < totalBilled) {
+        // Check if stay total increased later via extensions/charges beyond initial check-in GST
+        const expectedTaxFromBilled = Math.round((totalBilled - (totalBilled / (1 + rateVal / 100))) * 100) / 100;
+        if (totalGstAmt > 0 && totalGstAmt < totalBilled && Math.abs(expectedTaxFromBilled - totalGstAmt) <= Math.max(2, totalGstAmt * 0.05)) {
           taxableAmount = Math.round((totalBilled - totalGstAmt) * 100) / 100;
         } else {
           taxableAmount = Math.round((totalBilled / (1 + rateVal / 100)) * 100) / 100;
@@ -589,10 +594,23 @@ exports.getRestaurantReport = async (req, res, next) => {
       totalTax += Number(o.taxAmount) || 0;
 
       const m = (o.paymentMethod || 'Cash').toLowerCase();
-      if (o.paymentStatus === 'Charged to Room' || m === 'room folio') roomFolioSales += amt;
-      else if (m === 'cash') cashSales += amt;
-      else if (m === 'upi') upiSales += amt;
-      else if (m === 'card') cardSales += amt;
+      if (o.paymentStatus === 'Charged to Room' || m === 'room folio') {
+        roomFolioSales += amt;
+      } else if (m === 'split' && Array.isArray(o.paymentBreakdown) && o.paymentBreakdown.length > 0) {
+        o.paymentBreakdown.forEach(sp => {
+          const spAmt = Number(sp.amount) || 0;
+          const sm = String(sp.method || '').toLowerCase();
+          if (sm === 'cash') cashSales += spAmt;
+          else if (sm === 'card') cardSales += spAmt;
+          else upiSales += spAmt;
+        });
+      } else if (m === 'cash') {
+        cashSales += amt;
+      } else if (m === 'upi') {
+        upiSales += amt;
+      } else if (m === 'card') {
+        cardSales += amt;
+      }
 
       (o.items || []).forEach(it => {
         const cat = it.category || it.menuItem?.category || 'General';
