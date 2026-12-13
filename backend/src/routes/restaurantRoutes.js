@@ -13,7 +13,8 @@ const {
   settleOrder,
   addItemsToOrder,
   transferOrder,
-  cancelOrder
+  cancelOrder,
+  rawThermalPrint
 } = require('../controllers/restaurantController');
 
 router.use(protect);
@@ -33,5 +34,6 @@ router.put('/orders/:id/settle', settleOrder);
 router.put('/orders/:id/items', addItemsToOrder);
 router.put('/orders/:id/transfer', transferOrder);
 router.put('/orders/:id/cancel', cancelOrder);
+router.post('/print/raw', rawThermalPrint);
 
 module.exports = router;

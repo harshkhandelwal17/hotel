@@ -1,4 +1,5 @@
 import { format } from 'date-fns';
+import { tryDirectThermalPrint, getPrinterConfig } from './thermalPrinter';
 
 function esc(str) {
   if (!str) return '';
@@ -89,8 +90,13 @@ function executePrint(html, fallbackTitle = 'Print') {
     doc.write(html);
     doc.close();
 
-    // Allow CSS, web fonts & images 200ms to settle before triggering OS print dialog
-    setTimeout(() => {
+    // Wait only until images decode (instant 20ms when no uncached images!)
+    const imgs = Array.from(doc.images || []);
+    const pendingImgs = imgs.filter(img => !img.complete);
+    let printed = false;
+    const firePrint = () => {
+      if (printed) return;
+      printed = true;
       try {
         iframe.contentWindow.focus();
         iframe.contentWindow.print();
@@ -98,7 +104,19 @@ function executePrint(html, fallbackTitle = 'Print') {
         console.warn('Iframe print error, falling back to window.open:', err);
         fallbackWindowPrint(html, fallbackTitle);
       }
-    }, 200);
+    };
+
+    if (pendingImgs.length === 0) {
+      setTimeout(firePrint, 20);
+    } else {
+      let left = pendingImgs.length;
+      const onDone = () => { if (--left <= 0) setTimeout(firePrint, 15); };
+      pendingImgs.forEach(img => {
+        img.addEventListener('load', onDone, { once: true });
+        img.addEventListener('error', onDone, { once: true });
+      });
+      setTimeout(firePrint, 350);
+    }
   } catch (err) {
     console.warn('executePrint iframe setup failed, using popup fallback:', err);
     fallbackWindowPrint(html, fallbackTitle);
@@ -119,8 +137,10 @@ function fallbackWindowPrint(html, title) {
 /**
  * 🖨️ 1. PETPOOJA-STYLE PROFESSIONAL THERMAL RECEIPT (80mm 3-inch & 58mm 2-inch)
  */
-export function printRestaurantReceipt(order, hostel = null, formatType = '80mm', customQrSvg = null) {
-  const is58 = formatType === '58mm';
+export function printRestaurantReceipt(order, hostel = null, formatType = null, customQrSvg = null) {
+  const cfg = getPrinterConfig();
+  const effectiveFormat = formatType || cfg.paperWidth || '80mm';
+  const is58 = effectiveFormat === '58mm';
   const dateStr = order.createdAt 
     ? format(new Date(order.createdAt), 'dd/MM/yyyy, hh:mm a') 
     : format(new Date(), 'dd/MM/yyyy, hh:mm a');
@@ -163,7 +183,7 @@ export function printRestaurantReceipt(order, hostel = null, formatType = '80mm'
   <title>Receipt - ${esc(order.orderNumber)}</title>
   <style>
     @page {
-      size: auto;
+      size: ${is58 ? '58mm' : '80mm'} auto;
       margin: 0mm;
     }
     * {
@@ -519,15 +539,24 @@ export function printRestaurantReceipt(order, hostel = null, formatType = '80mm'
 </body>
 </html>`;
 
-  executePrint(html, `POS-Bill-${order.orderNumber}`);
+  const fallbackPrint = () => executePrint(html, `POS-Bill-${order.orderNumber}`);
+  if (cfg.billTransport && cfg.billTransport !== 'browser' && effectiveFormat !== 'a4') {
+    tryDirectThermalPrint({ kind: 'receipt', order, hostel, formatType: effectiveFormat }).then((res) => {
+      if (!res.printedDirectly) fallbackPrint();
+    });
+  } else {
+    fallbackPrint();
+  }
 }
 
 /**
  * 🍳 2. KITCHEN ORDER TICKET (KOT) (80mm & 58mm)
  * High contrast, massive Table/Room indicator, no prices/taxes.
  */
-export function printKitchenKOT(order, hostel = null, formatType = '80mm') {
-  const is58 = formatType === '58mm';
+export function printKitchenKOT(order, hostel = null, formatType = null) {
+  const cfg = getPrinterConfig();
+  const effectiveFormat = formatType || (cfg.paperWidth === '58mm' ? '58mm' : '80mm');
+  const is58 = effectiveFormat === '58mm';
   const dateStr = order.createdAt 
     ? format(new Date(order.createdAt), 'dd/MM/yyyy, hh:mm a') 
     : format(new Date(), 'dd/MM/yyyy, hh:mm a');
@@ -544,7 +573,7 @@ export function printKitchenKOT(order, hostel = null, formatType = '80mm') {
   <title>KOT - ${esc(order.orderNumber)}</title>
   <style>
     @page {
-      size: auto;
+      size: ${is58 ? '58mm' : '80mm'} auto;
       margin: 0mm;
     }
     * {
@@ -751,7 +780,39 @@ export function printKitchenKOT(order, hostel = null, formatType = '80mm') {
 </body>
 </html>`;
 
-  executePrint(html, `KOT-${order.orderNumber}`);
+  const fallbackPrint = () => executePrint(html, `KOT-${order.orderNumber}`);
+  const activeKotTransport = cfg.kotMode === 'same' ? cfg.billTransport : cfg.kotMode;
+  if (activeKotTransport && activeKotTransport !== 'browser') {
+    tryDirectThermalPrint({ kind: 'kot', order, hostel, formatType: effectiveFormat }).then((res) => {
+      if (!res.printedDirectly) fallbackPrint();
+    });
+  } else {
+    fallbackPrint();
+  }
+}
+
+/**
+ * Instant test slip (Hardware ESC/POS or Browser thermal dialog)
+ */
+export async function printThermalTestSlip(hostel = null) {
+  const cfg = getPrinterConfig();
+  const res = await tryDirectThermalPrint({ kind: 'receipt', order: {}, hostel, formatType: cfg.paperWidth, isTest: true });
+  if (res.printedDirectly) return res;
+  printRestaurantReceipt({
+    orderNumber: 'TEST-001',
+    orderType: 'Quick Counter',
+    tableOrRoom: 'TEST PRINTER',
+    guestName: 'Test Print',
+    items: [{ name: 'Test Thermal Print OK', price: 1, quantity: 1, total: 1 }],
+    subtotal: 1,
+    discount: 0,
+    taxPercent: 0,
+    taxAmount: 0,
+    totalAmount: 1,
+    paymentStatus: 'Paid',
+    paymentMethod: 'Cash'
+  }, hostel, cfg.paperWidth === 'a4' ? '80mm' : cfg.paperWidth);
+  return { printedDirectly: false, reason: res.error || 'browser_dialog_opened' };
 }
 
 /**

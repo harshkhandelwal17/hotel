@@ -6,6 +6,7 @@ const DailyRegister = require('../models/DailyRegister');
 const { assertHostelAccess, userCanAccessHostel } = require('../utils/hostelAccess');
 const { emitHotelEvent } = require('../services/realtimeHub');
 const mongoose = require('mongoose');
+const net = require('net');
 
 // Helper to get today's date string YYYY-MM-DD in IST
 function getTodayIST() {
@@ -962,5 +963,83 @@ exports.cancelOrder = async (req, res, next) => {
     });
   } catch (err) {
     next(err);
+  }
+};
+
+/**
+ * Validate private LAN / loopback IPv4 to prevent SSRF when dispatching ESC/POS TCP port 9100
+ */
+function isPrivateLanIpv4(ip) {
+  const raw = String(ip || '').trim();
+  if (raw === '127.0.0.1') return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(raw);
+  if (!m) return false;
+  const [a, b, c, d] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+  if ([a, b, c, d].some(n => n < 0 || n > 255)) return false;
+  if (a === 10) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  return false;
+}
+
+/**
+ * @desc    Send raw ESC/POS bytes to a local/LAN Wi-Fi thermal printer (TCP Port 9100)
+ * @route   POST /api/restaurant/print/raw
+ * @access  Private (POS / Reception / Admin)
+ */
+exports.rawThermalPrint = async (req, res, next) => {
+  try {
+    const { host, port = 9100, dataBase64 } = req.body || {};
+    const targetHost = String(host || '').trim();
+    const targetPort = Number(port) || 9100;
+
+    if (!isPrivateLanIpv4(targetHost)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Valid private LAN / Wi-Fi printer IP required (e.g. 192.168.1.200)'
+      });
+    }
+    if (!Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535) {
+      return res.status(400).json({ success: false, message: 'Invalid printer port (default 9100)' });
+    }
+    if (!dataBase64 || typeof dataBase64 !== 'string' || dataBase64.length > 700000) {
+      return res.status(400).json({ success: false, message: 'Valid ESC/POS payload required' });
+    }
+
+    const buffer = Buffer.from(dataBase64, 'base64');
+    if (!buffer.length) {
+      return res.status(400).json({ success: false, message: 'Empty print buffer' });
+    }
+
+    await new Promise((resolve, reject) => {
+      const socket = new net.Socket();
+      let settled = false;
+      const finish = (err) => {
+        if (settled) return;
+        settled = true;
+        try { socket.destroy(); } catch {}
+        if (err) reject(err);
+        else resolve();
+      };
+
+      socket.setTimeout(4000);
+      socket.on('error', (err) => finish(err));
+      socket.on('timeout', () => finish(new Error('Printer connection timeout (check Wi-Fi/LAN power & IP)')));
+      socket.connect(targetPort, targetHost, () => {
+        socket.write(buffer, () => {
+          socket.end(() => finish(null));
+        });
+      });
+    });
+
+    res.status(200).json({
+      success: true,
+      message: `Printed ${buffer.length} bytes to ${targetHost}:${targetPort}`
+    });
+  } catch (err) {
+    res.status(502).json({
+      success: false,
+      message: err.message || 'Failed to reach Wi-Fi/LAN printer'
+    });
   }
 };

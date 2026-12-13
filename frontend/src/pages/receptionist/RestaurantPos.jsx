@@ -21,6 +21,8 @@ import {
   getRestaurantWhatsAppShareUrl 
 } from '../../utils/restaurantReceiptPrint';
 import DynamicUpiQr from '../../components/DynamicUpiQr';
+import PrinterSetupModal from '../../components/reception/PrinterSetupModal';
+import { getPrinterConfig, savePrinterConfig } from '../../utils/thermalPrinter';
 import { apiCache } from '../../utils/apiCache';
 
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
@@ -149,7 +151,14 @@ export default function RestaurantPos() {
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
   const [vegOnlyFilter, setVegOnlyFilter] = useState(false);
   const [editingNoteItemId, setEditingNoteItemId] = useState(null);
-  const [preferredPrintFormat, setPreferredPrintFormat] = useState('80mm'); // '80mm' | '58mm' | 'a4'
+  const [printerConfig, setPrinterConfig] = useState(getPrinterConfig);
+  const [preferredPrintFormat, setPreferredPrintFormatState] = useState(() => getPrinterConfig().paperWidth || '80mm'); // '80mm' | '58mm' | 'a4'
+  const setPreferredPrintFormat = (fmt) => {
+    setPreferredPrintFormatState(fmt);
+    const updated = savePrinterConfig({ paperWidth: fmt });
+    setPrinterConfig(updated);
+  };
+  const [showPrinterModal, setShowPrinterModal] = useState(false);
 
   // Active Running Order being edited (if editing an existing KOT/table order)
   const [activeRunningOrderId, setActiveRunningOrderId] = useState(null);
@@ -897,8 +906,10 @@ export default function RestaurantPos() {
         kotToPrint = orderResult;
       }
 
-      // Trigger instant Kitchen KOT print!
-      printKitchenKOT(kotToPrint, currentHostelDoc, preferredPrintFormat);
+      // Trigger instant Kitchen KOT print if enabled
+      if (printerConfig.autoPrintKot !== false) {
+        printKitchenKOT(kotToPrint, currentHostelDoc, preferredPrintFormat);
+      }
       playPosSound('success', soundEnabled);
       setLastKotOrder(orderResult);
       toast({ message: isHindi ? '🍳 KOT किचन में भेजा गया एवं प्रिंट हुआ!' : '🍳 KOT sent to kitchen & printed!', type: 'success' });
@@ -962,7 +973,13 @@ export default function RestaurantPos() {
         guestPhone: order.guestPhone
       });
       const settled = res.data?.data;
-      printRestaurantReceipt(settled, currentHostelDoc, preferredPrintFormat);
+      if (printerConfig.autoPrintOnSettle !== false) {
+        if (preferredPrintFormat === '80mm' || preferredPrintFormat === '58mm') {
+          printRestaurantReceipt(settled, currentHostelDoc, preferredPrintFormat);
+        } else {
+          printRestaurantGstInvoice(settled, currentHostelDoc);
+        }
+      }
       playPosSound('success', soundEnabled);
       setCompletedOrder(settled);
       setSettleModalOrder(null);
@@ -1095,10 +1112,12 @@ export default function RestaurantPos() {
       }
 
       // Auto-trigger professional thermal slip print!
-      if (preferredPrintFormat === '80mm' || preferredPrintFormat === '58mm') {
-        printRestaurantReceipt(createdOrder, currentHostelDoc, preferredPrintFormat);
-      } else {
-        printRestaurantGstInvoice(createdOrder, currentHostelDoc);
+      if (printerConfig.autoPrintOnSettle !== false) {
+        if (preferredPrintFormat === '80mm' || preferredPrintFormat === '58mm') {
+          printRestaurantReceipt(createdOrder, currentHostelDoc, preferredPrintFormat);
+        } else {
+          printRestaurantGstInvoice(createdOrder, currentHostelDoc);
+        }
       }
 
       // Open the on-screen bill success & print preview modal
@@ -1153,7 +1172,13 @@ export default function RestaurantPos() {
         orderDoc = res.data?.data;
       }
 
-      printRestaurantReceipt(orderDoc, currentHostelDoc, preferredPrintFormat);
+      if (printerConfig.autoPrintOnSettle !== false) {
+        if (preferredPrintFormat === '80mm' || preferredPrintFormat === '58mm') {
+          printRestaurantReceipt(orderDoc, currentHostelDoc, preferredPrintFormat);
+        } else {
+          printRestaurantGstInvoice(orderDoc, currentHostelDoc);
+        }
+      }
       setCompletedOrder(orderDoc);
       toast({ message: isHindi ? 'यूपीआई भुगतान एवं बिल सफल!' : 'UPI payment & bill printed!', type: 'success' });
       if (pendingOrderPayload.isQuickSettle) {
@@ -1402,6 +1427,29 @@ export default function RestaurantPos() {
 
         {/* Property Selector, FSSAI Badge & Tabs */}
         <div className="flex flex-wrap items-center gap-2">
+          {/* Printer Setup & Connection Trigger */}
+          <button
+            type="button"
+            onClick={() => setShowPrinterModal(true)}
+            className="px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-all bg-slate-900 hover:bg-black text-white border-slate-900 shadow-2xs"
+            title="Configure Wi-Fi / USB / Bluetooth Thermal Printer"
+          >
+            <Printer size={13} className="text-orange-400" />
+            <span>
+              {preferredPrintFormat.toUpperCase()} • {
+                printerConfig.billTransport === 'wifi_bridge' || printerConfig.billTransport === 'wifi_server'
+                  ? 'Wi-Fi'
+                  : printerConfig.billTransport === 'usb'
+                    ? 'USB'
+                    : printerConfig.billTransport === 'bluetooth'
+                      ? 'BT'
+                      : printerConfig.billTransport === 'serial'
+                        ? 'COM'
+                        : 'Printer'
+              }
+            </span>
+          </button>
+
           {/* Audio Feedback Sound Toggle */}
           <button
             type="button"
@@ -4063,6 +4111,16 @@ export default function RestaurantPos() {
           </div>
         </div>
       )}
+
+      <PrinterSetupModal
+        isOpen={showPrinterModal}
+        onClose={() => setShowPrinterModal(false)}
+        hostel={currentHostelDoc}
+        onConfigUpdated={(next) => {
+          setPrinterConfig(next);
+          if (next?.paperWidth) setPreferredPrintFormatState(next.paperWidth);
+        }}
+      />
 
       {/* ⌨️ BOTTOM KEYBOARD SHORTCUTS QUICK-HELPER RIBBON */}
       <div className="bg-slate-950 text-slate-300 px-4 py-2.5 rounded-2xl flex flex-wrap items-center justify-between gap-2 shadow-lg text-[11px] font-mono border border-slate-800">
