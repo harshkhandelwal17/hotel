@@ -1,14 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Printer, Wifi, Usb, Bluetooth, Cable, Globe, CheckCircle2, AlertCircle,
+  Printer, Wifi, Bluetooth, Globe, CheckCircle2, AlertCircle,
   X, Download, RefreshCw, Zap, ChefHat, DollarSign
 } from 'lucide-react';
 import {
   getPrinterConfig,
   savePrinterConfig,
   getHardwareCapabilities,
-  connectUsbPrinter,
-  connectSerialPrinter,
   connectBluetoothPrinter,
   pingLocalBridge,
   fetchBridgePrinters,
@@ -17,80 +15,47 @@ import {
 } from '../../utils/thermalPrinter';
 import { printThermalTestSlip } from '../../utils/restaurantReceiptPrint';
 
-const TRANSPORT_OPTIONS = [
-  {
-    id: 'os_bridge',
-    title: 'NX Print Agent (Any Installed USB / Wi-Fi Printer)',
-    badge: 'Petpooja Std',
-    desc: 'Windows/Mac par installed kisi bhi USB, Shared ya Wi-Fi printer par bina popup 0.1s direct print.',
-    icon: Zap
-  },
-  {
-    id: 'wifi_bridge',
-    title: 'Wi-Fi / LAN Printer (IP:9100 Direct)',
-    badge: 'Zero Popup',
-    desc: 'Printer ke direct LAN IP (e.g. 192.168.1.200:9100) par NX Print Agent se instant print.',
-    icon: Wifi
-  },
-  {
-    id: 'browser',
-    title: 'System / Browser Print (+ Chrome Kiosk)',
-    badge: 'Zero Install',
-    desc: 'Chrome/Edge system print dialog se print (ya --kiosk-printing flag lagakar bina popup chalayein).',
-    icon: Globe
-  },
-  {
-    id: 'usb',
-    title: 'Direct USB Cable (WebUSB)',
-    badge: 'Browser USB',
-    desc: 'USB thermal printer ko bina driver seedha Chrome/Edge se pair karein.',
-    icon: Usb
-  },
-  {
-    id: 'bluetooth',
-    title: 'Bluetooth Wireless (BLE)',
-    badge: 'Android / Tab',
-    desc: '58mm/80mm portable Bluetooth printer se seedha connect karein.',
-    icon: Bluetooth
-  },
-  {
-    id: 'serial',
-    title: 'COM / Serial / BT SPP',
-    badge: 'Driver COM',
-    desc: 'Virtual COM port (USB-Serial ya Bluetooth COM) ke zariye silent print.',
-    icon: Cable
-  }
-];
-
 export default function PrinterSetupModal({ isOpen, onClose, hostel, onConfigUpdated }) {
   const [cfg, setCfg] = useState(getPrinterConfig);
   const [caps, setCaps] = useState(getHardwareCapabilities);
-  const [bridgeStatus, setBridgeStatus] = useState({ checking: false, online: false, version: '' });
+  const [bridgeOnline, setBridgeOnline] = useState(false);
+  const [checkingBridge, setCheckingBridge] = useState(false);
   const [osPrinters, setOsPrinters] = useState([]);
+  const [showKitchenSplit, setShowKitchenSplit] = useState(false);
   const [busyAction, setBusyAction] = useState('');
   const [statusMsg, setStatusMsg] = useState({ type: '', text: '' });
 
-  const refreshCaps = () => setCaps(getHardwareCapabilities());
+  // Unified UI mode: 'browser' | 'agent' | 'bluetooth'
+  const activeUiMode =
+    cfg.billTransport === 'bluetooth'
+      ? 'bluetooth'
+      : (cfg.billTransport === 'os_bridge' || cfg.billTransport === 'wifi_bridge' || cfg.billTransport === 'wifi_server')
+        ? 'agent'
+        : 'browser';
+
+  const agentSubMode = cfg.billTransport === 'wifi_bridge' || cfg.billTransport === 'wifi_server' ? 'wifi_bridge' : 'os_bridge';
 
   const checkBridge = async (url) => {
-    setBridgeStatus({ checking: true, online: false, version: '' });
+    setCheckingBridge(true);
     const res = await pingLocalBridge(url || cfg.bridgeUrl);
+    setBridgeOnline(Boolean(res.online));
     if (res.online) {
       const list = await fetchBridgePrinters(url || cfg.bridgeUrl);
       setOsPrinters(list);
     } else {
       setOsPrinters([]);
     }
-    setBridgeStatus({ checking: false, online: res.online, version: res.version || '' });
+    setCheckingBridge(false);
   };
 
   useEffect(() => {
     if (!isOpen) return;
     const loaded = getPrinterConfig();
     setCfg(loaded);
-    refreshCaps();
+    setCaps(getHardwareCapabilities());
+    setShowKitchenSplit(loaded.kotMode && loaded.kotMode !== 'same');
     setStatusMsg({ type: '', text: '' });
-    if (['os_bridge', 'wifi_bridge'].includes(loaded.billTransport) || ['os_bridge', 'wifi_bridge'].includes(loaded.kotMode)) {
+    if (['os_bridge', 'wifi_bridge', 'wifi_server'].includes(loaded.billTransport)) {
       checkBridge(loaded.bridgeUrl);
     }
   }, [isOpen]);
@@ -103,33 +68,16 @@ export default function PrinterSetupModal({ isOpen, onClose, hostel, onConfigUpd
     onConfigUpdated?.(saved);
   };
 
-  const handlePairUsb = async () => {
-    setBusyAction('usb');
+  const selectMainMode = (mode) => {
     setStatusMsg({ type: '', text: '' });
-    try {
-      const res = await connectUsbPrinter();
-      updateField({ billTransport: 'usb' });
-      refreshCaps();
-      setStatusMsg({ type: 'success', text: `USB Printer connected: ${res.name}` });
-    } catch (err) {
-      setStatusMsg({ type: 'error', text: err.message });
-    } finally {
-      setBusyAction('');
-    }
-  };
-
-  const handlePairSerial = async () => {
-    setBusyAction('serial');
-    setStatusMsg({ type: '', text: '' });
-    try {
-      const res = await connectSerialPrinter(cfg.serialBaudRate);
-      updateField({ billTransport: 'serial' });
-      refreshCaps();
-      setStatusMsg({ type: 'success', text: `${res.name} connected (Baud ${cfg.serialBaudRate})` });
-    } catch (err) {
-      setStatusMsg({ type: 'error', text: err.message });
-    } finally {
-      setBusyAction('');
+    if (mode === 'browser') {
+      updateField({ billTransport: 'browser' });
+    } else if (mode === 'agent') {
+      const target = agentSubMode;
+      updateField({ billTransport: target, skipPreviewOnSettle: true });
+      checkBridge(cfg.bridgeUrl);
+    } else if (mode === 'bluetooth') {
+      updateField({ billTransport: 'bluetooth', skipPreviewOnSettle: true });
     }
   };
 
@@ -138,9 +86,9 @@ export default function PrinterSetupModal({ isOpen, onClose, hostel, onConfigUpd
     setStatusMsg({ type: '', text: '' });
     try {
       const res = await connectBluetoothPrinter();
-      updateField({ billTransport: 'bluetooth' });
-      refreshCaps();
-      setStatusMsg({ type: 'success', text: `Bluetooth connected: ${res.name}` });
+      updateField({ billTransport: 'bluetooth', skipPreviewOnSettle: true });
+      setCaps(getHardwareCapabilities());
+      setStatusMsg({ type: 'success', text: `Bluetooth connect ho gaya: ${res.name}` });
     } catch (err) {
       setStatusMsg({ type: 'error', text: err.message });
     } finally {
@@ -154,13 +102,13 @@ export default function PrinterSetupModal({ isOpen, onClose, hostel, onConfigUpd
     try {
       const res = await printThermalTestSlip(hostel);
       if (res.printedDirectly) {
-        setStatusMsg({ type: 'success', text: `Test slip silent printed via ${res.transport.toUpperCase()}!` });
+        setStatusMsg({ type: 'success', text: 'Test slip turant print ho gayi!' });
       } else {
         setStatusMsg({
           type: 'info',
           text: res.reason === 'browser_dialog_opened'
-            ? 'Browser print dialog khula hai — apna thermal printer select karke print karein.'
-            : `Hardware fallback (${res.reason}) -> Browser print dialog khola gaya hai.`
+            ? 'Print window khula hai — apna printer select karke Print dabayein.'
+            : `Direct printer connect nahi mila (${res.reason}), isliye normal print window khola hai.`
         });
       }
     } catch (err) {
@@ -172,7 +120,7 @@ export default function PrinterSetupModal({ isOpen, onClose, hostel, onConfigUpd
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-      <div className="bg-white w-full max-w-2xl rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="bg-white w-full max-w-xl rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
@@ -180,9 +128,9 @@ export default function PrinterSetupModal({ isOpen, onClose, hostel, onConfigUpd
               <Printer size={20} />
             </div>
             <div>
-              <h3 className="text-base font-black">Thermal Printer & Fast Billing Setup</h3>
+              <h3 className="text-base font-black">Printer Connect Karein</h3>
               <p className="text-[11px] text-slate-300 font-medium">
-                Wi-Fi / LAN, USB, Bluetooth BLE & Instant Browser Print Configuration
+                Sirf 1 option chunein — baaki software khud sambhal lega
               </p>
             </div>
           </div>
@@ -211,15 +159,15 @@ export default function PrinterSetupModal({ isOpen, onClose, hostel, onConfigUpd
           )}
 
           {/* 1. Paper Roll Size */}
-          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2">
+          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
             <label className="text-[11px] font-black uppercase tracking-wider text-slate-500">
-              1. Paper Roll Size (Saved Permanently)
+              1. Aapka Bill Paper Roll Size Kya Hai?
             </label>
             <div className="grid grid-cols-3 gap-2">
               {[
-                { id: '80mm', title: '80mm (3-inch)', sub: 'Standard POS' },
-                { id: '58mm', title: '58mm (2-inch)', sub: 'Mini / Portable' },
-                { id: 'a4', title: 'A4 / A5 Page', sub: 'B2B GST Invoice' }
+                { id: '80mm', title: '80mm (Bada Roll)', sub: '3-inch Thermal' },
+                { id: '58mm', title: '58mm (Chhota Roll)', sub: '2-inch Mini' },
+                { id: 'a4', title: 'A4 Paper', sub: 'Normal Printer' }
               ].map((opt) => (
                 <button
                   key={opt.id}
@@ -240,111 +188,198 @@ export default function PrinterSetupModal({ isOpen, onClose, hostel, onConfigUpd
             </div>
           </div>
 
-          {/* 2. Transport Selection */}
+          {/* 2. Simple 3-Option Selector */}
           <div className="space-y-2">
             <label className="text-[11px] font-black uppercase tracking-wider text-slate-500">
-              2. Printer Connection Type (Billing Machine)
+              2. Printer Kaise Connect Hai?
             </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {TRANSPORT_OPTIONS.map((t) => {
-                const Icon = t.icon;
-                const active = cfg.billTransport === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => {
-                      const patch = { billTransport: t.id };
-                      if (t.id !== 'browser' && t.id !== 'wifi_server') {
-                        patch.skipPreviewOnSettle = true;
-                      }
-                      updateField(patch);
-                      if (t.id === 'wifi_bridge' || t.id === 'os_bridge') checkBridge(cfg.bridgeUrl);
-                    }}
-                    className={`p-3 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-2.5 ${
-                      active
-                        ? 'bg-orange-50/70 border-orange-500 ring-1 ring-orange-400'
-                        : 'bg-white border-slate-200 hover:border-slate-300'
-                    }`}
-                  >
-                    <div className={`p-2 rounded-xl shrink-0 ${active ? 'bg-orange-600 text-white' : 'bg-slate-100 text-slate-700'}`}>
-                      <Icon size={16} />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-xs font-black text-slate-900 truncate">{t.title}</span>
-                        <span className={`text-[9px] font-black px-1.5 py-0.5 rounded uppercase shrink-0 ${
-                          active ? 'bg-orange-600 text-white' : 'bg-slate-100 text-slate-600'
-                        }`}>
-                          {t.badge}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-slate-500 font-medium mt-0.5 leading-snug">{t.desc}</p>
-                    </div>
-                  </button>
-                );
-              })}
+
+            <div className="space-y-2">
+              {/* OPTION A: Normal System Print */}
+              <button
+                type="button"
+                onClick={() => selectMainMode('browser')}
+                className={`w-full p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3 ${
+                  activeUiMode === 'browser'
+                    ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                    : 'bg-white text-slate-900 border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <div className={`p-2 rounded-xl shrink-0 ${activeUiMode === 'browser' ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                  <Globe size={18} />
+                </div>
+                <div className="flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs sm:text-sm font-black">1. Normal Print (Sabse Aasan — Kuch Download Nahi)</span>
+                    <span className={`text-[9px] font-black px-2 py-0.5 rounded-full uppercase ${activeUiMode === 'browser' ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-600'}`}>
+                      Ready
+                    </span>
+                  </div>
+                  <p className={`text-[11px] mt-0.5 leading-snug ${activeUiMode === 'browser' ? 'text-slate-300' : 'text-slate-500'}`}>
+                    Agar PC/Laptop/Mobile mein printer USB ya Wi-Fi se pehle se juda hai, to bas Test Print dabayein aur apna printer chunein.
+                  </p>
+                </div>
+              </button>
+
+              {/* OPTION B: Petpooja-style Instant Agent (USB + Wi-Fi LAN, Zero Popup) */}
+              <button
+                type="button"
+                onClick={() => selectMainMode('agent')}
+                className={`w-full p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3 ${
+                  activeUiMode === 'agent'
+                    ? 'bg-orange-50 border-orange-500 ring-1 ring-orange-400'
+                    : 'bg-white text-slate-900 border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <div className={`p-2 rounded-xl shrink-0 ${activeUiMode === 'agent' ? 'bg-orange-600 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                  <Zap size={18} />
+                </div>
+                <div className="flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs sm:text-sm font-black text-slate-900">2. Fast Silent Print (Petpooja Jaisa — Bina Popup)</span>
+                    <span className="text-[9px] font-black px-2 py-0.5 rounded-full uppercase bg-orange-600 text-white">
+                      Counter Best
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-0.5 leading-snug">
+                    USB wire printer ya Wi-Fi/LAN (IP) printer par 1 click mein turant slip nikalti hai — koi Chrome print popup nahi khulta.
+                  </p>
+                </div>
+              </button>
+
+              {/* OPTION C: Wireless Bluetooth (Mobile / Tablet) */}
+              <button
+                type="button"
+                onClick={() => selectMainMode('bluetooth')}
+                className={`w-full p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3 ${
+                  activeUiMode === 'bluetooth'
+                    ? 'bg-blue-50 border-blue-500 ring-1 ring-blue-400'
+                    : 'bg-white text-slate-900 border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <div className={`p-2 rounded-xl shrink-0 ${activeUiMode === 'bluetooth' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                  <Bluetooth size={18} />
+                </div>
+                <div className="flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs sm:text-sm font-black text-slate-900">3. Wireless Bluetooth Printer (Mobile / Tablet)</span>
+                    <span className="text-[9px] font-black px-2 py-0.5 rounded-full uppercase bg-blue-100 text-blue-800">
+                      Portable
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-0.5 leading-snug">
+                    Chhote 58mm/80mm bina-wire Bluetooth printer ko Android phone ya tablet se seedha jodne ke liye.
+                  </p>
+                </div>
+              </button>
             </div>
           </div>
 
-          {/* Mode-Specific Controls */}
-          {cfg.billTransport === 'os_bridge' && (
-            <div className="bg-emerald-50/80 border border-emerald-200 rounded-2xl p-3.5 space-y-3">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <div>
-                  <p className="text-xs font-black text-emerald-950">NX Print Agent — Direct Windows/Mac Printer Spooler</p>
-                  <p className="text-[11px] text-emerald-800">
-                    Bilkul Petpooja Print Service jaisa — Windows/Mac par installed apna printer chunein!
-                  </p>
+          {/* Selected Mode Guide */}
+          {activeUiMode === 'browser' && (
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 text-[11.5px] text-amber-950 space-y-1.5">
+              <div className="font-black">Kaise Use Karein:</div>
+              <p>1) Printer ka USB/Wi-Fi wire lagayein aur Windows/Mac mein driver install rakhein.</p>
+              <p>2) Neeche <strong>Test Print</strong> dabayein — list mein apna printer chunein aur Print karein.</p>
+              <p className="pt-1 text-amber-800">
+                <strong>Pro Tip:</strong> Agar aap chahte hain ki har bill par Chrome ka print window bhi na aaye, to Chrome shortcut mein <code className="bg-white px-1.5 py-0.5 rounded border border-amber-300 font-mono">--kiosk-printing</code> laga dein.
+              </p>
+            </div>
+          )}
+
+          {activeUiMode === 'agent' && (
+            <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3.5 space-y-3">
+              {/* Sub switch: USB Installed Printer vs Wi-Fi IP */}
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex bg-white p-1 rounded-xl border border-emerald-200 text-[11px] font-black">
+                  <button
+                    type="button"
+                    onClick={() => updateField({ billTransport: 'os_bridge' })}
+                    className={`px-3 py-1 rounded-lg cursor-pointer ${cfg.billTransport === 'os_bridge' ? 'bg-slate-900 text-white' : 'text-slate-600'}`}
+                  >
+                    USB / Installed Printer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateField({ billTransport: 'wifi_bridge' })}
+                    className={`px-3 py-1 rounded-lg cursor-pointer flex items-center gap-1 ${cfg.billTransport === 'wifi_bridge' ? 'bg-slate-900 text-white' : 'text-slate-600'}`}
+                  >
+                    <Wifi size={12} /> Wi-Fi / LAN IP
+                  </button>
                 </div>
+
                 <div className="flex items-center gap-1.5">
                   <span className={`px-2 py-1 rounded-lg text-[10px] font-black uppercase ${
-                    bridgeStatus.online ? 'bg-emerald-600 text-white' : 'bg-rose-100 text-rose-800'
+                    bridgeOnline ? 'bg-emerald-600 text-white' : 'bg-rose-100 text-rose-800'
                   }`}>
-                    {bridgeStatus.checking ? 'Checking...' : bridgeStatus.online ? `Agent Online (${osPrinters.length} Printers)` : 'Agent Offline'}
+                    {checkingBridge ? 'Checking...' : bridgeOnline ? 'Agent Chalu Hai' : 'Agent Band Hai'}
                   </span>
                   <button
                     type="button"
                     onClick={() => checkBridge(cfg.bridgeUrl)}
                     className="p-1.5 bg-white border border-emerald-300 rounded-lg text-emerald-800 cursor-pointer"
-                    title="Refresh Printers"
+                    title="Refresh Status"
                   >
                     <RefreshCw size={13} />
                   </button>
                 </div>
               </div>
 
-              {osPrinters.length > 0 ? (
+              {cfg.billTransport === 'os_bridge' ? (
                 <div>
-                  <label className="block text-[10px] font-black uppercase text-slate-600 mb-1">Select Installed Billing Printer</label>
-                  <select
-                    value={cfg.billPrinterName}
-                    onChange={(e) => updateField({ billPrinterName: e.target.value })}
-                    className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl text-xs font-bold outline-none focus:border-black"
-                  >
-                    <option value="">-- Choose Windows / Mac Printer --</option>
-                    {osPrinters.map((p) => (
-                      <option key={p} value={p}>{p}</option>
-                    ))}
-                  </select>
+                  <label className="block text-[10px] font-black uppercase text-slate-600 mb-1">
+                    Step 2: Apna USB / Installed Printer Chunein
+                  </label>
+                  {osPrinters.length > 0 ? (
+                    <select
+                      value={cfg.billPrinterName}
+                      onChange={(e) => updateField({ billPrinterName: e.target.value })}
+                      className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl text-xs font-bold outline-none focus:border-black"
+                    >
+                      <option value="">-- List se printer chunein --</option>
+                      {osPrinters.map((p) => (
+                        <option key={p} value={p}>{p}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      placeholder="Printer ka naam (e.g. POS-80 ya EPSON TM-T82)"
+                      value={cfg.billPrinterName}
+                      onChange={(e) => updateField({ billPrinterName: e.target.value })}
+                      className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl text-xs font-bold outline-none focus:border-black"
+                    />
+                  )}
                 </div>
               ) : (
-                <div>
-                  <label className="block text-[10px] font-black uppercase text-slate-600 mb-1">Exact Printer Name (Control Panel / System Settings)</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. POS-80 or EPSON TM-T82 Receipt"
-                    value={cfg.billPrinterName}
-                    onChange={(e) => updateField({ billPrinterName: e.target.value })}
-                    className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl text-xs font-bold outline-none focus:border-black"
-                  />
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="col-span-2">
+                    <label className="block text-[10px] font-black uppercase text-slate-600 mb-1">Wi-Fi Printer IP (Slip par likha hoga)</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 192.168.1.200"
+                      value={cfg.billPrinterIp}
+                      onChange={(e) => updateField({ billPrinterIp: e.target.value })}
+                      className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl text-xs font-mono font-bold outline-none focus:border-black"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-black uppercase text-slate-600 mb-1">Port</label>
+                    <input
+                      type="number"
+                      value={cfg.billPrinterPort}
+                      onChange={(e) => updateField({ billPrinterPort: Number(e.target.value) || 9100 })}
+                      className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl text-xs font-mono font-bold outline-none focus:border-black"
+                    />
+                  </div>
                 </div>
               )}
 
+              {/* Download Agent Steps */}
               <div className="p-2.5 bg-white border border-emerald-200 rounded-xl space-y-2">
-                <div className="text-[11px] text-slate-700 font-semibold">
-                  1-Baar Setup: Dono files ek hi folder mein save karein aur <code className="bg-slate-100 px-1 rounded">start-nx-print-agent.bat</code> double-click karein:
-                </div>
+                <p className="text-[11px] font-bold text-slate-700">
+                  Step 1 (Sirf Counter PC par 1 baar): Dono files download karke ek folder mein rakhein aur Start file par double-click karein:
+                </p>
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
@@ -352,7 +387,7 @@ export default function PrinterSetupModal({ isOpen, onClose, hostel, onConfigUpd
                     className="px-3 py-1.5 bg-slate-900 hover:bg-black text-white rounded-xl text-[11px] font-black flex items-center gap-1.5 cursor-pointer"
                   >
                     <Download size={13} />
-                    <span>1. nx-print-bridge.cjs</span>
+                    <span>1. Print Agent File</span>
                   </button>
                   <button
                     type="button"
@@ -360,7 +395,7 @@ export default function PrinterSetupModal({ isOpen, onClose, hostel, onConfigUpd
                     className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[11px] font-black flex items-center gap-1.5 cursor-pointer"
                   >
                     <Download size={13} />
-                    <span>2. Windows .BAT Starter</span>
+                    <span>2. Windows Start (.bat)</span>
                   </button>
                   <button
                     type="button"
@@ -368,82 +403,20 @@ export default function PrinterSetupModal({ isOpen, onClose, hostel, onConfigUpd
                     className="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-900 rounded-xl text-[11px] font-black flex items-center gap-1.5 cursor-pointer"
                   >
                     <Download size={13} />
-                    <span>Mac Starter</span>
+                    <span>Mac Start</span>
                   </button>
                 </div>
               </div>
             </div>
           )}
 
-          {cfg.billTransport === 'usb' && (
-            <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-3.5 space-y-2.5">
+          {activeUiMode === 'bluetooth' && (
+            <div className="bg-blue-50 border border-blue-200 rounded-2xl p-3.5 space-y-2.5">
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <div>
-                  <p className="text-xs font-black text-indigo-950">Direct USB Thermal Printer (WebUSB)</p>
-                  <p className="text-[11px] text-indigo-800">
-                    Status: {caps.usbConnected ? `Connected (${caps.usbName || 'USB Printer'})` : 'Not Paired yet'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handlePairUsb}
-                  disabled={!caps.webUsb || busyAction === 'usb'}
-                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black cursor-pointer disabled:opacity-50"
-                >
-                  {busyAction === 'usb' ? 'Pairing...' : caps.usbConnected ? 'Re-Pair USB Printer' : '🔌 Pair USB Printer'}
-                </button>
-              </div>
-              {!caps.webUsb && (
-                <p className="text-[11px] font-bold text-rose-700">
-                  Is browser mein WebUSB disabled hai — Chrome/Edge use karein ya System/Browser Print mode chunein.
-                </p>
-              )}
-              <p className="text-[10.5px] text-slate-600">
-                Tip: Windows par agar USB printer OS spooler se locked ho to &quot;System / Browser Printer + Chrome Kiosk&quot; ya COM/Serial mode sabse smooth chalta hai.
-              </p>
-            </div>
-          )}
-
-          {cfg.billTransport === 'serial' && (
-            <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <div>
-                  <p className="text-xs font-black text-indigo-950">COM / Serial / Classic Bluetooth Port</p>
-                  <p className="text-[11px] text-indigo-800">
-                    Status: {caps.serialConnected ? 'COM Port Open & Ready' : 'Not Connected'}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <select
-                    value={cfg.serialBaudRate}
-                    onChange={(e) => updateField({ serialBaudRate: Number(e.target.value) })}
-                    className="px-2.5 py-1.5 bg-white border border-indigo-200 rounded-xl text-xs font-bold"
-                  >
-                    <option value={9600}>9600 Baud</option>
-                    <option value={19200}>19200 Baud</option>
-                    <option value={38400}>38400 Baud</option>
-                    <option value={115200}>115200 Baud</option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={handlePairSerial}
-                    disabled={!caps.webSerial || busyAction === 'serial'}
-                    className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black cursor-pointer disabled:opacity-50"
-                  >
-                    {busyAction === 'serial' ? 'Opening...' : '🔌 Select COM Port'}
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {cfg.billTransport === 'bluetooth' && (
-            <div className="bg-blue-50/70 border border-blue-200 rounded-2xl p-3.5 space-y-2">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <div>
-                  <p className="text-xs font-black text-blue-950">Wireless Bluetooth Thermal Printer (BLE)</p>
+                  <p className="text-xs font-black text-blue-950">Bluetooth Printer Jodein</p>
                   <p className="text-[11px] text-blue-800">
-                    Status: {caps.bleConnected ? `Connected (${caps.bleName || 'BLE Printer'})` : 'Not Connected'}
+                    Status: {caps.bleConnected ? `Connected (${caps.bleName || 'Bluetooth Printer'})` : 'Abhi connect nahi hai'}
                   </p>
                 </div>
                 <button
@@ -452,163 +425,97 @@ export default function PrinterSetupModal({ isOpen, onClose, hostel, onConfigUpd
                   disabled={!caps.webBluetooth || busyAction === 'ble'}
                   className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-black cursor-pointer disabled:opacity-50"
                 >
-                  {busyAction === 'ble' ? 'Scanning...' : '📶 Pair Bluetooth Printer'}
+                  {busyAction === 'ble' ? 'Searching...' : '📶 Connect Bluetooth'}
                 </button>
               </div>
               {!caps.webBluetooth && (
                 <p className="text-[11px] font-bold text-rose-700">
-                  Web Bluetooth ke liye Android Chrome / Mac Chrome (HTTPS) chahiye.
+                  Bluetooth ke liye Android Phone ya Laptop par Google Chrome open karein.
                 </p>
               )}
             </div>
           )}
 
-          {(cfg.billTransport === 'wifi_bridge' || cfg.billTransport === 'wifi_server') && (
-            <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3.5 space-y-3">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <div>
-                  <p className="text-xs font-black text-emerald-950">Wi-Fi / Ethernet LAN Thermal Printer Settings</p>
-                  <p className="text-[11px] text-emerald-800">
-                    Printer ka self-test page nikal kar uska IP Address (e.g. 192.168.1.200) yahan daalein.
-                  </p>
-                </div>
-                {cfg.billTransport === 'wifi_bridge' && (
-                  <div className="flex items-center gap-1.5">
-                    <span className={`px-2 py-1 rounded-lg text-[10px] font-black uppercase ${
-                      bridgeStatus.online ? 'bg-emerald-600 text-white' : 'bg-rose-100 text-rose-800'
-                    }`}>
-                      {bridgeStatus.checking ? 'Checking...' : bridgeStatus.online ? 'Bridge Online' : 'Bridge Offline'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => checkBridge(cfg.bridgeUrl)}
-                      className="p-1.5 bg-white border border-emerald-300 rounded-lg text-emerald-800 cursor-pointer"
-                      title="Recheck Bridge"
-                    >
-                      <RefreshCw size={13} />
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <div className="grid grid-cols-3 gap-2">
-                <div className="col-span-2">
-                  <label className="block text-[10px] font-black uppercase text-slate-600 mb-1">Printer IP Address</label>
-                  <input
-                    type="text"
-                    placeholder="192.168.1.200"
-                    value={cfg.billPrinterIp}
-                    onChange={(e) => updateField({ billPrinterIp: e.target.value })}
-                    className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl text-xs font-mono font-bold outline-none focus:border-black"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-black uppercase text-slate-600 mb-1">RAW Port</label>
-                  <input
-                    type="number"
-                    value={cfg.billPrinterPort}
-                    onChange={(e) => updateField({ billPrinterPort: Number(e.target.value) || 9100 })}
-                    className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl text-xs font-mono font-bold outline-none focus:border-black"
-                  />
-                </div>
-              </div>
-
-              {cfg.billTransport === 'wifi_bridge' && !bridgeStatus.online && (
-                <div className="p-2.5 bg-white border border-emerald-200 rounded-xl flex items-center justify-between gap-2 flex-wrap">
-                  <div className="text-[11px] text-slate-700 font-semibold">
-                    Counter PC par bina popup ke Wi-Fi print chalane ke liye bridge file download karein aur <code className="bg-slate-100 px-1 rounded">node nx-print-bridge.cjs</code> run karein:
-                  </div>
-                  <button
-                    type="button"
-                    onClick={downloadLocalPrintBridgeScript}
-                    className="px-3 py-1.5 bg-slate-900 hover:bg-black text-white rounded-xl text-[11px] font-black flex items-center gap-1.5 cursor-pointer shrink-0"
-                  >
-                    <Download size={13} />
-                    <span>Download nx-print-bridge.cjs</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {cfg.billTransport === 'browser' && (
-            <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-3 text-[11px] text-amber-900 space-y-1">
-              <div className="font-black flex items-center gap-1.5">
-                <Zap size={14} className="text-amber-600" />
-                <span>Pro Tip: Chrome Print Dialog Hamesha Ke Liye Hatane Ka 1-Click Tarika</span>
-              </div>
-              <p className="font-medium leading-relaxed">
-                Windows/Mac Chrome shortcut mein <code className="bg-white px-1.5 py-0.5 rounded border border-amber-300 font-mono">--kiosk-printing</code> flag laga dene par System Printer (USB/Wi-Fi) bina kisi popup ke <strong>0.1 second mein direct bill print</strong> kar deta hai!
-              </p>
-            </div>
-          )}
-
-          {/* 3. Kitchen KOT Separate Printer */}
-          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span className="text-[11px] font-black uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+          {/* Optional Separate Kitchen KOT Printer (Hidden by default to keep UI super clean) */}
+          <div className="border border-slate-200 rounded-2xl p-3 bg-slate-50 space-y-2">
+            <label className="flex items-center justify-between cursor-pointer text-xs font-black text-slate-700">
+              <span className="flex items-center gap-1.5">
                 <ChefHat size={14} className="text-orange-600" />
-                3. Kitchen KOT Printer Route
+                Kitchen mein alag KOT printer lagana hai? (Optional)
               </span>
-              <select
-                value={cfg.kotMode}
-                onChange={(e) => updateField({ kotMode: e.target.value })}
-                className="px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-bold"
-              >
-                <option value="same">Same as Counter Bill Printer</option>
-                <option value="os_bridge">Separate Kitchen USB / OS Printer (via Agent)</option>
-                <option value="wifi_bridge">Separate Kitchen Wi-Fi Printer (via Bridge)</option>
-                <option value="wifi_server">Separate Kitchen Wi-Fi Printer (Server LAN)</option>
-                <option value="browser">Browser Print Dialog</option>
-              </select>
-            </div>
-            {cfg.kotMode === 'os_bridge' && (
-              osPrinters.length > 0 ? (
+              <input
+                type="checkbox"
+                checked={showKitchenSplit}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setShowKitchenSplit(checked);
+                  if (!checked) updateField({ kotMode: 'same' });
+                  else if (cfg.kotMode === 'same') updateField({ kotMode: 'wifi_bridge' });
+                }}
+                className="w-4 h-4 accent-slate-900"
+              />
+            </label>
+
+            {showKitchenSplit && (
+              <div className="pt-2 border-t border-slate-200 space-y-2">
                 <select
-                  value={cfg.kotPrinterName}
-                  onChange={(e) => updateField({ kotPrinterName: e.target.value })}
+                  value={cfg.kotMode}
+                  onChange={(e) => updateField({ kotMode: e.target.value })}
                   className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-bold"
                 >
-                  <option value="">-- Choose Kitchen Printer --</option>
-                  {osPrinters.map((p) => (
-                    <option key={p} value={p}>{p}</option>
-                  ))}
+                  <option value="os_bridge">Kitchen USB / Installed Printer (Agent se)</option>
+                  <option value="wifi_bridge">Kitchen Wi-Fi / LAN Printer (IP se)</option>
+                  <option value="browser">Normal Browser Print</option>
                 </select>
-              ) : (
-                <input
-                  type="text"
-                  placeholder="Kitchen Printer Name e.g. KITCHEN-80"
-                  value={cfg.kotPrinterName}
-                  onChange={(e) => updateField({ kotPrinterName: e.target.value })}
-                  className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-bold"
-                />
-              )
-            )}
-            {(cfg.kotMode === 'wifi_bridge' || cfg.kotMode === 'wifi_server') && (
-              <div className="grid grid-cols-3 gap-2">
-                <input
-                  type="text"
-                  placeholder="Kitchen IP e.g. 192.168.1.205"
-                  value={cfg.kotPrinterIp}
-                  onChange={(e) => updateField({ kotPrinterIp: e.target.value })}
-                  className="col-span-2 px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold"
-                />
-                <input
-                  type="number"
-                  value={cfg.kotPrinterPort}
-                  onChange={(e) => updateField({ kotPrinterPort: Number(e.target.value) || 9100 })}
-                  className="px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold"
-                />
+                {cfg.kotMode === 'os_bridge' && (
+                  osPrinters.length > 0 ? (
+                    <select
+                      value={cfg.kotPrinterName}
+                      onChange={(e) => updateField({ kotPrinterName: e.target.value })}
+                      className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-bold"
+                    >
+                      <option value="">-- Kitchen Printer Chunein --</option>
+                      {osPrinters.map((p) => (
+                        <option key={p} value={p}>{p}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      placeholder="Kitchen Printer Name e.g. KITCHEN-80"
+                      value={cfg.kotPrinterName}
+                      onChange={(e) => updateField({ kotPrinterName: e.target.value })}
+                      className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-bold"
+                    />
+                  )
+                )}
+                {cfg.kotMode === 'wifi_bridge' && (
+                  <div className="grid grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      placeholder="Kitchen IP e.g. 192.168.1.205"
+                      value={cfg.kotPrinterIp}
+                      onChange={(e) => updateField({ kotPrinterIp: e.target.value })}
+                      className="col-span-2 px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold"
+                    />
+                    <input
+                      type="number"
+                      value={cfg.kotPrinterPort}
+                      onChange={(e) => updateField({ kotPrinterPort: Number(e.target.value) || 9100 })}
+                      className="px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold"
+                    />
+                  </div>
+                )}
               </div>
             )}
           </div>
 
-          {/* 4. Automation & Hardware Options */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-xs font-bold text-slate-800">
+          {/* 3. Fast Billing Preferences */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-bold text-slate-800">
             <label className="flex items-center justify-between cursor-pointer bg-orange-50 px-3 py-2 rounded-xl border border-orange-200 sm:col-span-2">
               <div>
-                <span className="text-orange-950 font-black">⚡ Turbo Speed Mode (No Bill Preview Popup)</span>
-                <p className="text-[10px] text-orange-700 font-semibold">Bill print hote hi turant agle customer ke liye screen ready karein (Petpooja style).</p>
+                <span className="text-orange-950 font-black">⚡ Turbo Speed (Bill Preview Popup Band Rakhein)</span>
+                <p className="text-[10px] text-orange-700 font-semibold">Bill bante hi turant naya order lene ke liye ready rahega.</p>
               </div>
               <input
                 type="checkbox"
@@ -617,8 +524,8 @@ export default function PrinterSetupModal({ isOpen, onClose, hostel, onConfigUpd
                 className="w-4 h-4 accent-orange-600"
               />
             </label>
-            <label className="flex items-center justify-between cursor-pointer bg-white px-3 py-2 rounded-xl border border-slate-200">
-              <span>Auto-Print Bill on Settle</span>
+            <label className="flex items-center justify-between cursor-pointer bg-slate-50 px-3 py-2 rounded-xl border border-slate-200">
+              <span>Bill Bante Hi Auto-Print</span>
               <input
                 type="checkbox"
                 checked={Boolean(cfg.autoPrintOnSettle)}
@@ -626,26 +533,8 @@ export default function PrinterSetupModal({ isOpen, onClose, hostel, onConfigUpd
                 className="w-4 h-4 accent-slate-900"
               />
             </label>
-            <label className="flex items-center justify-between cursor-pointer bg-white px-3 py-2 rounded-xl border border-slate-200">
-              <span>Auto-Print Kitchen KOT</span>
-              <input
-                type="checkbox"
-                checked={Boolean(cfg.autoPrintKot)}
-                onChange={(e) => updateField({ autoPrintKot: e.target.checked })}
-                className="w-4 h-4 accent-slate-900"
-              />
-            </label>
-            <label className="flex items-center justify-between cursor-pointer bg-white px-3 py-2 rounded-xl border border-slate-200">
-              <span>Auto Cut Paper (ESC/POS)</span>
-              <input
-                type="checkbox"
-                checked={Boolean(cfg.autoCut)}
-                onChange={(e) => updateField({ autoCut: e.target.checked })}
-                className="w-4 h-4 accent-slate-900"
-              />
-            </label>
-            <label className="flex items-center justify-between cursor-pointer bg-white px-3 py-2 rounded-xl border border-slate-200">
-              <span className="flex items-center gap-1"><DollarSign size={13} className="text-emerald-600" /> Open Cash Drawer (Cash)</span>
+            <label className="flex items-center justify-between cursor-pointer bg-slate-50 px-3 py-2 rounded-xl border border-slate-200">
+              <span className="flex items-center gap-1"><DollarSign size={13} className="text-emerald-600" /> Cash Par Drawer Khule</span>
               <input
                 type="checkbox"
                 checked={Boolean(cfg.openDrawerOnCash)}
@@ -665,14 +554,14 @@ export default function PrinterSetupModal({ isOpen, onClose, hostel, onConfigUpd
             className="px-4 py-2.5 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-black flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
           >
             <Printer size={14} />
-            <span>{busyAction === 'test' ? 'Printing...' : '🖨️ Test Print'}</span>
+            <span>{busyAction === 'test' ? 'Printing...' : '🖨️ Test Print Karein'}</span>
           </button>
           <button
             type="button"
             onClick={onClose}
             className="px-5 py-2.5 bg-slate-900 hover:bg-black text-white rounded-xl text-xs font-black cursor-pointer"
           >
-            Save & Close
+            Done / Close
           </button>
         </div>
       </div>
