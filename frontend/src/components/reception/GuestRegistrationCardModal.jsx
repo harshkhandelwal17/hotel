@@ -19,6 +19,7 @@ export default function GuestRegistrationCardModal({
   stayData,
   roomData,
   guests = [],
+  groupStays = [],
   hotelData = {},
   onProceedToDashboard
 }) {
@@ -68,14 +69,88 @@ export default function GuestRegistrationCardModal({
 
   if (!isOpen) return null;
 
-  // Extract ALL registered guests (Primary + Co-guests)
-  const allGuests = (guests && guests.length > 0)
-    ? guests
-    : (stayData?.guests || (stayData?.guest ? [stayData.guest, ...(stayData.coGuests || [])] : []));
+  // Resolve Group Stays if this is a Multi-Room Group Booking
+  const resolvedGroupStays = Array.isArray(groupStays) && groupStays.length > 0
+    ? groupStays
+    : (Array.isArray(stayData?.groupStays) ? stayData.groupStays : []);
+  const isGroupGrc = resolvedGroupStays.length > 1;
+
+  // Extract ALL registered guests (Primary + Co-guests + Group Room Occupants, deduplicated)
+  const guestRoomMap = new Map();
+  const mergedGuestCandidates = [];
+  const pushUniqueGuest = (gObj, roomLabel = '') => {
+    if (!gObj || typeof gObj !== 'object') return;
+    const key = gObj._id
+      ? `id:${String(gObj._id)}`
+      : `nm:${(gObj.fullName || '').trim().toLowerCase()}|${(gObj.mobileNumber || '').replace(/\D/g, '').slice(-10)}`;
+    if (roomLabel) {
+      const existingRooms = guestRoomMap.get(key) || [];
+      if (!existingRooms.includes(roomLabel)) {
+        guestRoomMap.set(key, [...existingRooms, roomLabel]);
+      }
+    }
+    const existingIdx = mergedGuestCandidates.findIndex((item) => item._dedupeKey === key);
+    if (existingIdx === -1) {
+      mergedGuestCandidates.push({ ...gObj, _dedupeKey: key });
+    } else {
+      // Merge missing fields (like local ID preview or idProofImage) if present
+      const prev = mergedGuestCandidates[existingIdx];
+      mergedGuestCandidates[existingIdx] = {
+        ...gObj,
+        ...prev,
+        idProofImage: prev.idProofImage || gObj.idProofImage,
+        idProofImageBack: prev.idProofImageBack || gObj.idProofImageBack,
+        localFrontDataUrl: prev.localFrontDataUrl || gObj.localFrontDataUrl,
+        localBackDataUrl: prev.localBackDataUrl || gObj.localBackDataUrl,
+        _dedupeKey: key
+      };
+    }
+  };
+
+  if (guests && guests.length > 0) {
+    guests.forEach((g) => pushUniqueGuest(g));
+  }
+  if (resolvedGroupStays.length > 0) {
+    resolvedGroupStays.forEach((st) => {
+      const rLbl = st?.room?.roomNumber ? `Rm ${st.room.roomNumber}` : '';
+      if (st?.guest && typeof st.guest === 'object') pushUniqueGuest(st.guest, rLbl);
+      if (Array.isArray(st?.coGuests)) {
+        st.coGuests.forEach((cg) => pushUniqueGuest(cg, rLbl));
+      }
+    });
+  } else if (stayData?.guests) {
+    stayData.guests.forEach((g) => pushUniqueGuest(g));
+  } else if (stayData?.guest) {
+    const rLbl = roomData?.roomNumber || stayData?.room?.roomNumber ? `Rm ${roomData?.roomNumber || stayData?.room?.roomNumber}` : '';
+    pushUniqueGuest(stayData.guest, rLbl);
+    if (Array.isArray(stayData.coGuests)) {
+      stayData.coGuests.forEach((cg) => pushUniqueGuest(cg, rLbl));
+    }
+  }
+
+  const allGuests = mergedGuestCandidates.map((g) => ({
+    ...g,
+    _assignedRooms: guestRoomMap.get(g._dedupeKey) || []
+  }));
   const validGuests = allGuests.filter(g => g && g.fullName && g.fullName.trim() !== '');
   const displayGuests = validGuests.length > 0 ? validGuests : (allGuests.length > 0 ? [allGuests[0]] : [{ fullName: 'Guest' }]);
   const primaryGuest = displayGuests[0] || {};
   const guestCount = displayGuests.length;
+
+  // Room & Group metadata
+  const groupRoomNumbers = isGroupGrc
+    ? Array.from(new Set(resolvedGroupStays.map((s) => s?.room?.roomNumber).filter(Boolean))).join(', ')
+    : '';
+  const displayRoomNumber = groupRoomNumbers || roomData?.roomNumber || stayData?.room?.roomNumber || '—';
+  const groupRoomTypes = isGroupGrc
+    ? Array.from(new Set(resolvedGroupStays.map((s) => s?.room?.roomType).filter(Boolean))).join(' / ')
+    : '';
+  const displayRoomType = groupRoomTypes || roomData?.roomType || stayData?.room?.roomType || 'Standard';
+  const displayOccupants = isGroupGrc
+    ? Math.max(displayGuests.length, resolvedGroupStays.reduce((sum, s) => sum + (Number(s?.occupants) || 1), 0))
+    : (Number(stayData?.occupants) || displayGuests.length || 1);
+  const groupDisplayName = stayData?.groupName || resolvedGroupStays[0]?.groupName || '';
+  const groupDisplayType = stayData?.groupType || resolvedGroupStays[0]?.groupType || '';
 
   // Format Dates
   const now = new Date();
@@ -85,7 +160,9 @@ export default function GuestRegistrationCardModal({
   const formattedCheckIn = format(checkInDateObj, 'dd MMM yyyy, hh:mm a');
 
   let checkOutDateObj;
-  if (stayData?.expectedCheckOutDate) {
+  if (stayData?.actualCheckOutDate) {
+    checkOutDateObj = new Date(stayData.actualCheckOutDate);
+  } else if (stayData?.expectedCheckOutDate) {
     checkOutDateObj = new Date(stayData.expectedCheckOutDate);
   } else {
     checkOutDateObj = new Date(checkInDateObj);
@@ -94,10 +171,23 @@ export default function GuestRegistrationCardModal({
   }
   const formattedCheckOut = format(checkOutDateObj, 'dd MMM yyyy, hh:mm a');
 
+  const computedDurationLabel = (() => {
+    if (stayData?.durationDays !== undefined) {
+      return `${Number(stayData.durationDays) || 0}D ${Number(stayData.durationHours) || 0}H`;
+    }
+    const diffHrs = Math.max(1, Math.round((checkOutDateObj.getTime() - checkInDateObj.getTime()) / 3600000));
+    if (diffHrs >= 20 && diffHrs <= 24) return '1D 0H';
+    const d = Math.floor(diffHrs / 24);
+    const h = diffHrs % 24;
+    return `${d}D ${h}H`;
+  })();
+
   // Format Stay ID / GR Number
-  const grNumber = stayData?._id 
-    ? `GR-${stayData._id.slice(-6).toUpperCase()}` 
-    : `GR-${now.getTime().toString().slice(-6)}`;
+  const grNumber = stayData?.groupId
+    ? `GR-${stayData.groupId.slice(-6).toUpperCase()}`
+    : stayData?._id
+      ? `GR-${stayData._id.slice(-6).toUpperCase()}`
+      : `GR-${now.getTime().toString().slice(-6)}`;
 
   // Age calculation helper
   const getAgeString = (dobStr) => {
@@ -123,7 +213,7 @@ export default function GuestRegistrationCardModal({
     if (!rawPhone) return null;
     const cleanPhone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
     const gName = primaryGuest.fullName || 'Guest';
-    const roomNo = roomData?.roomNumber || stayData?.room?.roomNumber || 'Assigned';
+    const roomNo = displayRoomNumber || 'Assigned';
     const contactLine = (hotelContact && hotelContact !== 'N/A') ? `\n📞 *Front Desk:* ${hotelContact}` : '';
 
     const msg = [
@@ -131,7 +221,8 @@ export default function GuestRegistrationCardModal({
       `──────────────────────`,
       `Namaste *${gName}* ji,`,
       `We are pleased to host you. Here are your reservation details:`,
-      `🚪 *Room:* ${roomNo}`,
+      isGroupGrc && groupDisplayName ? `🏢 *Group:* ${groupDisplayName} (${resolvedGroupStays.length} Rooms)` : '',
+      `🚪 *Room${isGroupGrc ? 's' : ''}:* ${roomNo}`,
       `📅 *Check-In:* ${formattedCheckIn}`,
       `📅 *Expected Check-Out:* ${formattedCheckOut}`,
       contactLine,
@@ -1277,18 +1368,18 @@ export default function GuestRegistrationCardModal({
             {/* 2. STAY & ROOM METRIC STRIP (RESPONSIVE: 6 COLS ON DESKTOP, 3x2 ON MOBILE) */}
             <div className="grc-metric-row">
               <div className="grc-metric-cell">
-                <span className="grc-metric-label">{isHindi ? 'कमरा नं.' : 'Room No.'}</span>
-                <span className="grc-metric-val" style={{ fontSize: '15px', color: '#0f172a' }}>{roomData?.roomNumber || '—'}</span>
+                <span className="grc-metric-label">{isGroupGrc ? (isHindi ? 'ग्रुप कमरे' : `Rooms (${resolvedGroupStays.length})`) : (isHindi ? 'कमरा नं.' : 'Room No.')}</span>
+                <span className="grc-metric-val" style={{ fontSize: isGroupGrc ? '12.5px' : '15px', color: '#0f172a' }}>{displayRoomNumber}</span>
               </div>
               <div className="grc-metric-cell">
                 <span className="grc-metric-label">{isHindi ? 'कमरा प्रकार' : 'Room Type'}</span>
                 <span className="grc-metric-val" style={{ textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
-                  {roomData?.roomType || 'Standard'}
+                  {displayRoomType}
                 </span>
               </div>
               <div className="grc-metric-cell">
                 <span className="grc-metric-label">{isHindi ? 'अतिथि' : 'Occupants'}</span>
-                <span className="grc-metric-val">{displayGuests.length || stayData?.occupants || 1} {isHindi ? 'अतिथि' : 'Guest(s)'}</span>
+                <span className="grc-metric-val">{displayOccupants} {isHindi ? 'अतिथि' : 'Guest(s)'}</span>
               </div>
               <div className="grc-metric-cell">
                 <span className="grc-metric-label">{isHindi ? 'चेक-इन' : 'Check-In'}</span>
@@ -1300,9 +1391,26 @@ export default function GuestRegistrationCardModal({
               </div>
               <div className="grc-metric-cell">
                 <span className="grc-metric-label">{isHindi ? 'अवधि' : 'Duration'}</span>
-                <span className="grc-metric-val">{stayData?.durationDays || 1}D {stayData?.durationHours || 0}H</span>
+                <span className="grc-metric-val">{computedDurationLabel}</span>
               </div>
             </div>
+
+            {isGroupGrc && (
+              <div style={{ border: '1.5px solid #312e81', borderRadius: '6px', background: '#eef2ff', padding: '5px 10px', marginBottom: boxGap, display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '6px', fontSize: '10px', color: '#1e1b4b' }}>
+                <div>
+                  <strong style={{ textTransform: 'uppercase', letterSpacing: '0.04em' }}>Group Booking:</strong>{' '}
+                  <strong>{groupDisplayName || 'Multi-Room Group'}</strong>
+                  {groupDisplayType ? ` (${groupDisplayType})` : ''}
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', fontWeight: 700 }}>
+                  {resolvedGroupStays.map((st, idx) => (
+                    <span key={st._id || idx} style={{ background: '#ffffff', border: '1px solid #c7d2fe', borderRadius: '4px', padding: '1px 6px' }}>
+                      Rm {st?.room?.roomNumber || idx + 1}: {st?.guest?.fullName || primaryGuest.fullName || 'Guest'}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* 3. REGISTERED GUESTS INFORMATION (ALL GUESTS) */}
             <div className="grc-box">
@@ -1334,6 +1442,11 @@ export default function GuestRegistrationCardModal({
                               ? (isHindi ? '(मुख्य अतिथि)' : '(Primary / Lead Guest)')
                               : (isHindi ? '(सह-अतिथि)' : '(Accompanying Guest)')}
                           </span>
+                          {Array.isArray(guest._assignedRooms) && guest._assignedRooms.length > 0 && isGroupGrc && (
+                            <span style={{ background: '#ede9fe', color: '#5b21b6', border: '1px solid #ddd6fe', fontSize: '9px', fontWeight: 800, padding: '1px 5px', borderRadius: '4px' }}>
+                              {guest._assignedRooms.join(', ')}
+                            </span>
+                          )}
                         </span>
                         <span style={{ background: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: '4px', padding: '2px 8px', fontSize: '10.5px', fontWeight: 800, color: '#0f172a' }}>
                           {guest.idProofType || 'Aadhaar'}: <strong style={{ fontFamily: 'monospace', letterSpacing: '0.05em' }}>{guest.idProofNumber || 'Verified'}</strong>

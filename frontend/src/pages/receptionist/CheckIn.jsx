@@ -185,6 +185,7 @@ const CheckIn = () => {
   const [codeCopied, setCodeCopied] = useState(false);
   const [grcModalOpen, setGrcModalOpen] = useState(false);
   const [createdStayData, setCreatedStayData] = useState(null);
+  const [createdGroupStays, setCreatedGroupStays] = useState([]);
   const [propertyData, setPropertyData] = useState(null);
 
   // Group / Multi-Room Booking State
@@ -2524,6 +2525,7 @@ const CheckIn = () => {
 
         const createdStays = groupRes.data?.data?.stays || [];
         const leaderStay = createdStays[0] || stayPayload;
+        setCreatedGroupStays(createdStays);
         setCreatedStayData(leaderStay);
 
         toast({
@@ -2541,6 +2543,7 @@ const CheckIn = () => {
         `${API}/api/stays`,
         stayPayload
       );
+      setCreatedGroupStays([]);
 
       // =====================================================
       // 6. CLEAR SESSION
@@ -6607,23 +6610,52 @@ const CheckIn = () => {
               }
             }}
             stayData={createdStayData || {
-              room: stayInfo.room,
+              room: stayInfo.room || groupSelectedRooms[0],
               durationDays: stayInfo.durationDays,
               durationHours: stayInfo.durationHours,
               occupants: stayInfo.occupants,
               totalAmount: stayInfo.totalAmount,
               paidAmount: stayInfo.paidAmount,
-              paymentMethod: stayInfo.paymentMethod
+              paymentMethod: stayInfo.paymentMethod,
+              groupName: isGroupMode ? (groupName || `${guests[0]?.companyName || guests[0]?.fullName || 'Guest'}'s Group`) : '',
+              groupType: isGroupMode ? groupType : ''
             }}
-            roomData={selectedRoomDetails}
+            roomData={selectedRoomDetails || (isGroupMode && groupSelectedRooms[0] ? resolveRoomMeta(groupSelectedRooms[0]) : undefined)}
             guests={guests}
+            groupStays={
+              createdGroupStays.length > 0
+                ? createdGroupStays
+                : (isGroupMode && groupSelectedRooms.length > 1
+                    ? groupSelectedRooms.map((rId, idx) => {
+                        const rMeta = resolveRoomMeta(rId);
+                        const assignment = groupRoomAssignments[rId] || { sameAsBooker: true };
+                        const roomGuest = (idx === 0 || assignment.sameAsBooker)
+                          ? guests[0]
+                          : {
+                              fullName: assignment.guestName || guests[0]?.fullName,
+                              mobileNumber: assignment.guestMobile || guests[0]?.mobileNumber,
+                              idProofType: 'Other',
+                              address: guests[0]?.address
+                            };
+                        return {
+                          _id: rId,
+                          room: rMeta,
+                          guest: roomGuest,
+                          coGuests: idx === 0 ? guests.slice(1) : [],
+                          occupants: 1,
+                          groupName: groupName || `${guests[0]?.companyName || guests[0]?.fullName || 'Guest'}'s Group`,
+                          groupType
+                        };
+                      })
+                    : [])
+            }
             hotelData={{
               ...(propertyData || {}),
-              digitalAadhaarEnabled: Boolean(digitalAadhaarEnabled || activeHostel?.digitalAadhaarEnabled || selectedRoomDetails?.hostel?.digitalAadhaarEnabled),
-              name: propertyData?.name || selectedRoomDetails?.hostel?.name || activeHostel?.name,
-              address: propertyData?.address || selectedRoomDetails?.hostel?.address || activeHostel?.address,
-              contactNumber: propertyData?.contactNumber || selectedRoomDetails?.hostel?.contactNumber || activeHostel?.contactNumber,
-              email: propertyData?.email || selectedRoomDetails?.hostel?.email || activeHostel?.email
+              digitalAadhaarEnabled: Boolean(digitalAadhaarEnabled || activeHostel?.digitalAadhaarEnabled || selectedRoomDetails?.hostel?.digitalAadhaarEnabled || currentHostel?.digitalAadhaarEnabled),
+              name: propertyData?.name || selectedRoomDetails?.hostel?.name || currentHostel?.name || activeHostel?.name,
+              address: propertyData?.address || selectedRoomDetails?.hostel?.address || currentHostel?.address || activeHostel?.address,
+              contactNumber: propertyData?.contactNumber || selectedRoomDetails?.hostel?.contactNumber || currentHostel?.contactNumber || activeHostel?.contactNumber,
+              email: propertyData?.email || selectedRoomDetails?.hostel?.email || currentHostel?.email || activeHostel?.email
             }}
             onProceedToDashboard={createdStayData ? () => navigate('/dashboard') : null}
           />

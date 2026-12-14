@@ -5,7 +5,7 @@ import { format, isPast, isToday } from 'date-fns';
 import CheckoutModal from './CheckoutModal';
 import StayManageModal from './StayManageModal';
 import MergedCorporateInvoiceModal from '../../components/MergedCorporateInvoiceModal';
-import { Users, Clock, Download, AlertTriangle, Search, ChevronRight, ChevronDown, Phone, MessageSquare, Building2, Check, CheckCircle2, Printer, Share2, X, Calendar, PlusCircle, LogOut } from 'lucide-react';
+import { Users, Clock, Download, AlertTriangle, Search, ChevronRight, ChevronDown, Phone, MessageSquare, Building2, Check, CheckCircle2, Printer, Share2, X, Calendar, PlusCircle, LogOut, FileText } from 'lucide-react';
 import { printInvoice, printMergedInvoice, getMergedInvoiceWhatsAppUrl } from '../../utils/invoice';
 import { apiCache } from '../../utils/apiCache';
 import { useLanguage } from '../../context/LanguageContext';
@@ -14,6 +14,7 @@ import { lazyWithRetry } from '../../utils/lazyWithRetry';
 
 const GroupManageModal = lazyWithRetry(() => import('../../components/reception/GroupManageModal'));
 const GroupCheckoutModal = lazyWithRetry(() => import('../../components/reception/GroupCheckoutModal'));
+const GuestRegistrationCardModal = lazyWithRetry(() => import('../../components/reception/GuestRegistrationCardModal'));
 
 const CheckoutList = () => {
   const { t, isHindi } = useLanguage();
@@ -27,6 +28,7 @@ const CheckoutList = () => {
   const [selectedStayIdsForMerge, setSelectedStayIdsForMerge] = useState([]);
   const [showMergedModal, setShowMergedModal] = useState(false);
   const [groupModalStay, setGroupModalStay] = useState(null);
+  const [grcTarget, setGrcTarget] = useState(null); // { stay, groupStays }
   const [checkoutSuccessToast, setCheckoutSuccessToast] = useState(null);
   const [filter, setFilter] = useState(() => {
     const qf = new URLSearchParams(window.location.search).get('filter');
@@ -557,6 +559,17 @@ const CheckoutList = () => {
                                 <span>Master Group Bill</span>
                               </button>
 
+                              {/* Master Group GRC */}
+                              <button
+                                type="button"
+                                onClick={() => setGrcTarget({ stay: item.primaryStay, groupStays: item.stays || [] })}
+                                className="px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 rounded-xl text-xs font-black flex items-center gap-1 shadow-2xs transition-all cursor-pointer"
+                                title="Print Group Guest Registration Card (GRC)"
+                              >
+                                <FileText size={13} />
+                                <span>GRC</span>
+                              </button>
+
                               {/* Master WhatsApp Bill */}
                               {item.primaryGuest?.mobileNumber && (
                                 <button
@@ -615,6 +628,14 @@ const CheckoutList = () => {
                                   </div>
                                 </div>
                                 <div className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
+                                  <button
+                                    type="button"
+                                    onClick={() => setGrcTarget({ stay: subStay, groupStays: [] })}
+                                    className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg border border-slate-200 transition-colors cursor-pointer"
+                                    title={`Print Room ${subStay.room?.roomNumber} GRC`}
+                                  >
+                                    <FileText size={13} />
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => printInvoice(subStay, subStay.payments || [])}
@@ -681,6 +702,15 @@ const CheckoutList = () => {
                         </div>
 
                         <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => setGrcTarget({ stay, groupStays: [] })}
+                            className="px-2.5 py-2 text-slate-700 hover:text-black hover:bg-slate-100 rounded-xl border border-slate-200 transition-colors cursor-pointer flex items-center gap-1 text-xs font-black"
+                            title="Print Guest Registration Card (GRC)"
+                          >
+                            <FileText size={14} />
+                            <span>GRC</span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => printInvoice(stay, stay.payments || [])}
@@ -822,6 +852,14 @@ const CheckoutList = () => {
                               title="Add more vacant rooms to this group"
                             >
                               <PlusCircle size={12} /> +Rooms
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setGrcTarget({ stay: item.primaryStay, groupStays: item.stays || [] })}
+                              className="px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 rounded-xl text-[11px] font-black flex items-center gap-1 cursor-pointer"
+                              title="Print Group Guest Registration Card (GRC)"
+                            >
+                              <FileText size={12} /> GRC
                             </button>
                             <button
                               type="button"
@@ -1169,6 +1207,17 @@ const CheckoutList = () => {
               fetchStays(true);
               if (filter === 'history') fetchHistoryStays(true);
             }}
+          />
+        )}
+        {grcTarget?.stay && (
+          <GuestRegistrationCardModal
+            isOpen={Boolean(grcTarget)}
+            onClose={() => setGrcTarget(null)}
+            stayData={grcTarget.stay}
+            roomData={grcTarget.stay.room}
+            groupStays={grcTarget.groupStays || []}
+            guests={grcTarget.stay.guest ? [grcTarget.stay.guest, ...(grcTarget.stay.coGuests || [])] : []}
+            hotelData={grcTarget.stay.hostel}
           />
         )}
       </Suspense>

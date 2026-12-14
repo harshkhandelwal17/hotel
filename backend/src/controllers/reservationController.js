@@ -811,11 +811,77 @@ exports.updateReservation = async (req, res, next) => {
       gstRate: req.body.gstRate !== undefined ? req.body.gstRate : existing.gstRate
     });
 
-    if (existing.advancePaid > fin.totalAmount + 0.01) {
+    const prevAdvance = Math.max(0, Number(existing.advancePaid) || 0);
+    const nextAdvance = req.body.advancePaid !== undefined
+      ? Math.round(Math.max(0, Number(req.body.advancePaid) || 0) * 100) / 100
+      : prevAdvance;
+
+    if (nextAdvance > fin.totalAmount + 0.01) {
       return res.status(400).json({
         success: false,
-        message: `New total (₹${fin.totalAmount}) cannot be lower than advance already received (₹${existing.advancePaid})`
+        message: `Advance paid (₹${nextAdvance}) cannot exceed total booking amount (₹${fin.totalAmount})`
       });
+    }
+
+    const cleanMethod = req.body.paymentMethod && ['Cash', 'UPI', 'Card', 'Bank Transfer', 'Other'].includes(req.body.paymentMethod)
+      ? req.body.paymentMethod
+      : (existing.paymentMethod || 'UPI');
+    const cleanRef = req.body.paymentReference !== undefined
+      ? String(req.body.paymentReference || '').trim()
+      : (existing.paymentReference || '');
+
+    if (req.body.advancePaid !== undefined && Math.abs(nextAdvance - prevAdvance) > 0.009) {
+      existing.advancePaid = nextAdvance;
+      existing.paymentMethod = cleanMethod;
+      existing.paymentReference = cleanRef;
+
+      if (nextAdvance <= 0) {
+        existing.advanceHistory = [];
+      } else if (!Array.isArray(existing.advanceHistory) || existing.advanceHistory.length <= 1) {
+        const firstEntry = existing.advanceHistory?.[0];
+        existing.advanceHistory = [{
+          amount: nextAdvance,
+          paymentMethod: cleanMethod,
+          reference: cleanRef,
+          note: firstEntry?.note || 'Initial booking advance',
+          paidAt: firstEntry?.paidAt || existing.createdAt || new Date(),
+          recordedBy: firstEntry?.recordedBy || req.user._id || req.user.id
+        }];
+      } else if (nextAdvance > prevAdvance) {
+        const diff = Math.round((nextAdvance - prevAdvance) * 100) / 100;
+        existing.advanceHistory.push({
+          amount: diff,
+          paymentMethod: cleanMethod,
+          reference: cleanRef,
+          note: 'Advance adjusted during edit',
+          paidAt: new Date(),
+          recordedBy: req.user._id || req.user.id
+        });
+      } else {
+        // Reduce from latest entries so advanceHistory sum matches nextAdvance
+        let toReduce = Math.round((prevAdvance - nextAdvance) * 100) / 100;
+        const updatedHist = existing.advanceHistory.map((h) => ({
+          ...(typeof h.toObject === 'function' ? h.toObject() : h)
+        }));
+        for (let i = updatedHist.length - 1; i >= 0 && toReduce > 0.009; i--) {
+          const curAmt = Number(updatedHist[i].amount) || 0;
+          if (curAmt <= toReduce + 0.009) {
+            toReduce = Math.round((toReduce - curAmt) * 100) / 100;
+            updatedHist[i].amount = 0;
+          } else {
+            updatedHist[i].amount = Math.round((curAmt - toReduce) * 100) / 100;
+            toReduce = 0;
+          }
+        }
+        existing.advanceHistory = updatedHist.filter((h) => Number(h.amount) > 0);
+      }
+    } else if (req.body.paymentMethod !== undefined || req.body.paymentReference !== undefined) {
+      existing.paymentMethod = cleanMethod;
+      existing.paymentReference = cleanRef;
+      if (Array.isArray(existing.advanceHistory) && existing.advanceHistory.length === 1) {
+        existing.advanceHistory[0].paymentMethod = cleanMethod;
+        existing.advanceHistory[0].reference = cleanRef;
+      }
     }
 
     existing.room = requestedRoomIds[0];

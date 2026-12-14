@@ -5,8 +5,9 @@ import { format } from 'date-fns';
 import {
   X, Building2, Calendar, PlusCircle, Edit3, CreditCard, Printer,
   LogOut, Phone, MessageSquare, Users, CheckCircle2, AlertCircle,
-  RefreshCw, Search, Plus, Check, Receipt
+  RefreshCw, Search, Plus, Check, Receipt, FileText
 } from 'lucide-react';
+import GuestRegistrationCardModal from './GuestRegistrationCardModal';
 import PaymentMethodSelector, { validateSplitPayment, buildSplitPayments } from '../common/PaymentMethodSelector';
 import { apiCache } from '../../utils/apiCache';
 import { printMergedInvoice, getMergedInvoiceWhatsAppUrl } from '../../utils/invoice';
@@ -37,6 +38,7 @@ export default function GroupManageModal({
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [groupData, setGroupData] = useState(null);
+  const [showGroupGrc, setShowGroupGrc] = useState(false);
 
   // Vacant rooms for Add Rooms / Extend+AddRooms
   const [vacantRooms, setVacantRooms] = useState([]);
@@ -547,6 +549,14 @@ export default function GroupManageModal({
                       className="px-3 py-2.5 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <Printer size={14} /> Print
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowGroupGrc(true)}
+                      className="px-3 py-2.5 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
+                      title="Print Group Guest Registration Card (GRC)"
+                    >
+                      <FileText size={14} /> Group GRC
                     </button>
                     {activeStays.length > 0 && (
                       <button
@@ -1110,6 +1120,16 @@ export default function GroupManageModal({
           )}
         </div>
       </div>
+      {showGroupGrc && leaderStay && (
+        <GuestRegistrationCardModal
+          isOpen={showGroupGrc}
+          onClose={() => setShowGroupGrc(false)}
+          stayData={leaderStay}
+          roomData={leaderStay.room}
+          groupStays={stays}
+          hotelData={leaderStay.hostel}
+        />
+      )}
     </div>,
     document.body
   );

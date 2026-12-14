@@ -26,6 +26,7 @@ const GuestProfile = () => {
   const [shiftModalOpen, setShiftModalOpen] = useState(false);
   const [selectedStay, setSelectedStay] = useState(null);
   const [selectedGrcStay, setSelectedGrcStay] = useState(null);
+  const [selectedGrcGroupStays, setSelectedGrcGroupStays] = useState([]);
   const [corporateModalStay, setCorporateModalStay] = useState(null);
   const [invoiceModalStay, setInvoiceModalStay] = useState(null);
   const [invoiceModalPayments, setInvoiceModalPayments] = useState([]);
@@ -747,9 +748,12 @@ const GuestProfile = () => {
                                   <span>Master Bill</span>
                                 </button>
                                 <button 
-                                  onClick={() => setSelectedGrcStay(item.primaryStay)}
+                                  onClick={() => {
+                                    setSelectedGrcGroupStays(item.stays || []);
+                                    setSelectedGrcStay(item.primaryStay);
+                                  }}
                                   className="text-gray-700 hover:text-black bg-white hover:bg-gray-50 px-2 py-1.5 rounded-xl transition-colors border border-gray-200 flex items-center gap-1 font-bold text-xs shadow-2xs cursor-pointer active:scale-95"
-                                  title="Print Guest Registration Card (GRC)"
+                                  title="Print Group Guest Registration Card (GRC)"
                                 >
                                   <FileText size={13} />
                                   <span className="text-[10px] font-black uppercase tracking-wider">GRC</span>
@@ -802,7 +806,10 @@ const GuestProfile = () => {
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => setSelectedGrcStay(subStay)}
+                                    onClick={() => {
+                                      setSelectedGrcGroupStays([]);
+                                      setSelectedGrcStay(subStay);
+                                    }}
                                     className="px-2 py-1 text-slate-700 hover:text-black bg-white hover:bg-slate-100 rounded-lg border border-slate-200 transition-colors shadow-2xs cursor-pointer flex items-center gap-1 font-bold text-[11px]"
                                     title={`Print Room ${subStay.room?.roomNumber} GRC`}
                                   >
@@ -1330,9 +1337,13 @@ const GuestProfile = () => {
       {selectedGrcStay && (
         <GuestRegistrationCardModal
           isOpen={Boolean(selectedGrcStay)}
-          onClose={() => setSelectedGrcStay(null)}
+          onClose={() => {
+            setSelectedGrcStay(null);
+            setSelectedGrcGroupStays([]);
+          }}
           stayData={selectedGrcStay}
           roomData={selectedGrcStay.room}
+          groupStays={selectedGrcGroupStays}
           guests={(() => {
             const primary =
               selectedGrcStay.guest && typeof selectedGrcStay.guest === 'object'

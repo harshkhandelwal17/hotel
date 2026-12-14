@@ -455,12 +455,12 @@ export default function Reservations() {
       grandTotal = Math.round(preTax);
     }
 
-    const adv = editingRes ? Number(editingRes.advancePaid) || 0 : Math.max(0, Number(form.advancePaid) || 0);
+    const adv = Math.max(0, Number(form.advancePaid) || 0);
     const balance = Math.max(0, grandTotal - adv);
-    const advExceedsTotal = !editingRes && adv > grandTotal + 0.01;
+    const advExceedsTotal = adv > grandTotal + 0.01;
 
     return { nights, roomCount, perNightTotal, roomSub, extra, disc, taxable, tax, grandTotal, adv, balance, advExceedsTotal };
-  }, [form, editingRes]);
+  }, [form]);
 
   const openNewModal = (presetRoomId = '', presetDate = null) => {
     setEditingRes(null);
@@ -788,10 +788,6 @@ export default function Reservations() {
       setErrorMsg(`Advance paid (₹${modalCalc.adv.toLocaleString('en-IN')}) cannot exceed Total Booking Amount (₹${modalCalc.grandTotal.toLocaleString('en-IN')}).`);
       return;
     }
-    if (editingRes && Number(editingRes.advancePaid || 0) > modalCalc.grandTotal + 0.01) {
-      setErrorMsg(`Total amount (₹${modalCalc.grandTotal.toLocaleString('en-IN')}) cannot be lower than advance already received (₹${Number(editingRes.advancePaid).toLocaleString('en-IN')}).`);
-      return;
-    }
 
     const isMulti = form.selectedRooms.length > 1;
     const effectivePricingMode = isMulti ? form.pricingMode : 'per_room';
@@ -851,7 +847,7 @@ export default function Reservations() {
         gstType: form.gstType,
         gstRate: Number(form.gstRate) || 0,
         totalAmount: modalCalc.grandTotal,
-        advancePaid: editingRes ? Number(editingRes.advancePaid) || 0 : Number(form.advancePaid) || 0,
+        advancePaid: Math.max(0, Number(form.advancePaid) || 0),
         paymentMethod: form.paymentMethod,
         paymentReference: form.paymentReference.trim(),
         status: form.status,
@@ -2256,56 +2252,55 @@ export default function Reservations() {
                   )}
                 </div>
 
-                {!editingRes ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-                    <div>
-                      <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Advance Received Now (₹)</label>
-                      <input
-                        type="number"
-                        min="0"
-                        placeholder="0"
-                        value={form.advancePaid}
-                        onChange={(e) => setForm({ ...form, advancePaid: e.target.value })}
-                        className={`w-full px-3 py-2 bg-white border rounded-xl text-xs font-black ${
-                          modalCalc.advExceedsTotal
-                            ? 'border-rose-500 text-rose-700'
-                            : 'border-emerald-300 text-emerald-800'
-                        }`}
-                      />
-                      {modalCalc.advExceedsTotal && (
-                        <p className="text-[10px] font-bold text-rose-600 mt-1">Advance cannot exceed total bill.</p>
-                      )}
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Payment Mode</label>
-                      <select
-                        value={form.paymentMethod}
-                        onChange={(e) => setForm({ ...form, paymentMethod: e.target.value })}
-                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900"
-                      >
-                        <option value="UPI">UPI / QR</option>
-                        <option value="Cash">Cash</option>
-                        <option value="Bank Transfer">Bank Transfer / NEFT</option>
-                        <option value="Card">Card</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">UTR / Txn Reference</label>
-                      <input
-                        type="text"
-                        placeholder="Optional UTR / Ref #"
-                        value={form.paymentReference}
-                        onChange={(e) => setForm({ ...form, paymentReference: e.target.value })}
-                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold font-mono text-slate-900"
-                      />
-                    </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                  <div>
+                    <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">
+                      {editingRes ? 'Advance Paid (₹) — Editable' : 'Advance Received Now (₹)'}
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder="0"
+                      value={form.advancePaid}
+                      onChange={(e) => setForm({ ...form, advancePaid: e.target.value })}
+                      className={`w-full px-3 py-2 bg-white border rounded-xl text-xs font-black ${
+                        modalCalc.advExceedsTotal
+                          ? 'border-rose-500 text-rose-700'
+                          : 'border-emerald-300 text-emerald-800'
+                      }`}
+                    />
+                    {modalCalc.advExceedsTotal ? (
+                      <p className="text-[10px] font-bold text-rose-600 mt-1">Advance cannot exceed total bill.</p>
+                    ) : editingRes ? (
+                      <p className="text-[10px] font-semibold text-slate-500 mt-1">
+                        Can be increased or reduced to correct any entry mistake.
+                      </p>
+                    ) : null}
                   </div>
-                ) : (
-                  <div className="p-2.5 bg-emerald-50/70 border border-emerald-200 rounded-xl text-xs font-bold text-emerald-900 flex items-center justify-between">
-                    <span>Advance Already Paid: <strong>₹{(Number(editingRes.advancePaid) || 0).toLocaleString('en-IN')}</strong></span>
-                    <span className="text-[11px] text-emerald-700">Use +Adv on the booking card to record additional payments.</span>
+                  <div>
+                    <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Payment Mode</label>
+                    <select
+                      value={form.paymentMethod}
+                      onChange={(e) => setForm({ ...form, paymentMethod: e.target.value })}
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900"
+                    >
+                      <option value="UPI">UPI / QR</option>
+                      <option value="Cash">Cash</option>
+                      <option value="Bank Transfer">Bank Transfer / NEFT</option>
+                      <option value="Card">Card</option>
+                    </select>
                   </div>
-                )}
+                  <div>
+                    <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">UTR / Txn Reference</label>
+                    <input
+                      type="text"
+                      placeholder="Optional UTR / Ref #"
+                      value={form.paymentReference}
+                      onChange={(e) => setForm({ ...form, paymentReference: e.target.value })}
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold font-mono text-slate-900"
+                    />
+                  </div>
+                </div>
               </div>
               </div>
 
