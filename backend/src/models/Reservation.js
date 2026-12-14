@@ -13,6 +13,13 @@ const advanceEntrySchema = new mongoose.Schema({
   recordedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
 }, { _id: true });
 
+const roomRateSchema = new mongoose.Schema({
+  room: { type: mongoose.Schema.ObjectId, ref: 'Room' },
+  roomNumber: { type: String, trim: true, default: '' },
+  roomType: { type: String, trim: true, default: '' },
+  ratePerNight: { type: Number, default: 0, min: 0 }
+}, { _id: false });
+
 const reservationSchema = new mongoose.Schema({
   hostel: {
     type: mongoose.Schema.Types.ObjectId,
@@ -31,6 +38,21 @@ const reservationSchema = new mongoose.Schema({
     ref: 'Room',
     index: true
   }],
+  // Group Booking Metadata (auto-enabled when 2+ rooms are reserved together)
+  isGroupBooking: {
+    type: Boolean,
+    default: false
+  },
+  groupName: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  groupType: {
+    type: String,
+    enum: ['Corporate', 'Family', 'Tour', 'Event', 'Other', ''],
+    default: ''
+  },
   reservationNumber: {
     type: String,
     unique: true,
@@ -151,6 +173,15 @@ const reservationSchema = new mongoose.Schema({
   },
 
   // Tariff, Tax & Advance Breakdown
+  pricingMode: {
+    type: String,
+    enum: ['per_room', 'custom_per_room', 'combined'],
+    default: 'per_room'
+  },
+  roomRates: {
+    type: [roomRateSchema],
+    default: []
+  },
   ratePerNight: {
     type: Number,
     default: 0,

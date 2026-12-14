@@ -59,6 +59,8 @@ const BOOKING_SOURCES = [
   'Other'
 ];
 
+const GROUP_TYPES = ['Family', 'Corporate', 'Tour', 'Event', 'Other'];
+
 function toLocalDateTimeInput(dateObj, defaultTimeStr = '12:00') {
   const d = new Date(dateObj);
   if (isNaN(d.getTime())) return '';
@@ -156,8 +158,14 @@ export default function Reservations() {
       bookingSource: 'Phone Call',
       externalBookingRef: '',
       expectedArrivalTime: '',
+      groupName: '',
+      groupType: 'Family',
+      pricingMode: 'per_room',
+      perRoomRate: '',
+      roomRates: {},
       ratePerNight: '',
       rateManuallyEdited: false,
+      gstManuallyEdited: false,
       extraCharges: '',
       extraChargesNote: '',
       discount: '',
@@ -259,14 +267,40 @@ export default function Reservations() {
         if (!cancelled) {
           const list = res.data?.data || [];
           setAvailRooms(list);
-          // If preselected room exists and rate wasn't manually edited, auto-populate ratePerNight
+          // If preselected room exists and rate wasn't manually edited, auto-populate pricing
           setForm((prev) => {
             if (prev.rateManuallyEdited || prev.selectedRooms.length === 0) return prev;
-            const sumRate = prev.selectedRooms.reduce((s, rId) => {
-              const found = list.find((x) => x._id === rId);
-              return s + (Number(found?.price24h) || 0);
-            }, 0);
-            return sumRate > 0 && !prev.ratePerNight ? { ...prev, ratePerNight: String(sumRate) } : prev;
+            const selectedDocs = prev.selectedRooms
+              .map((rId) => list.find((x) => x._id === rId))
+              .filter(Boolean);
+            if (selectedDocs.length === 0) return prev;
+
+            const nextRoomRates = { ...prev.roomRates };
+            selectedDocs.forEach((doc) => {
+              if (!nextRoomRates[doc._id] && Number(doc.price24h) > 0) {
+                nextRoomRates[doc._id] = String(doc.price24h);
+              }
+            });
+
+            if (selectedDocs.length === 1) {
+              const p = Number(selectedDocs[0].price24h) || 0;
+              return p > 0 && !prev.perRoomRate
+                ? { ...prev, perRoomRate: String(p), ratePerNight: String(p), roomRates: nextRoomRates }
+                : { ...prev, roomRates: nextRoomRates };
+            }
+
+            const prices = selectedDocs.map((d) => Number(d.price24h) || 0);
+            const allSame = prices.every((p) => p === prices[0]);
+            if (allSame && prices[0] > 0 && !prev.perRoomRate) {
+              return {
+                ...prev,
+                pricingMode: 'per_room',
+                perRoomRate: String(prices[0]),
+                ratePerNight: String(prices[0] * selectedDocs.length),
+                roomRates: nextRoomRates
+              };
+            }
+            return { ...prev, roomRates: nextRoomRates };
           });
         }
       } catch (err) {
@@ -382,8 +416,23 @@ export default function Reservations() {
   // Live financial preview inside Booking Modal
   const modalCalc = useMemo(() => {
     const nights = calcNightsBetween(form.checkInDate, form.checkOutDate);
-    const rate = Math.max(0, Number(form.ratePerNight) || 0);
-    const roomSub = Math.round(rate * nights * 100) / 100;
+    const roomCount = Math.max(1, form.selectedRooms.length);
+
+    let perNightTotal = 0;
+    if (form.selectedRooms.length <= 1) {
+      perNightTotal = Math.max(0, Number(form.perRoomRate) || 0);
+    } else if (form.pricingMode === 'per_room') {
+      const perRoom = Math.max(0, Number(form.perRoomRate) || 0);
+      perNightTotal = Math.round(perRoom * roomCount * 100) / 100;
+    } else if (form.pricingMode === 'custom_per_room') {
+      perNightTotal = Math.round(
+        form.selectedRooms.reduce((sum, rId) => sum + Math.max(0, Number(form.roomRates[rId]) || 0), 0) * 100
+      ) / 100;
+    } else {
+      perNightTotal = Math.max(0, Number(form.ratePerNight) || 0);
+    }
+
+    const roomSub = Math.round(perNightTotal * nights * 100) / 100;
     const extra = Math.max(0, Number(form.extraCharges) || 0);
     const disc = Math.min(roomSub + extra, Math.max(0, Number(form.discount) || 0));
     const preTax = Math.max(0, roomSub + extra - disc);
@@ -407,8 +456,9 @@ export default function Reservations() {
 
     const adv = editingRes ? Number(editingRes.advancePaid) || 0 : Math.max(0, Number(form.advancePaid) || 0);
     const balance = Math.max(0, grandTotal - adv);
+    const advExceedsTotal = !editingRes && adv > grandTotal + 0.01;
 
-    return { nights, roomSub, extra, disc, taxable, tax, grandTotal, adv, balance };
+    return { nights, roomCount, perNightTotal, roomSub, extra, disc, taxable, tax, grandTotal, adv, balance, advExceedsTotal };
   }, [form, editingRes]);
 
   const openNewModal = (presetRoomId = '', presetDate = null) => {
@@ -430,7 +480,25 @@ export default function Reservations() {
       : r.room
         ? [r.room?._id || r.room]
         : [];
-    setShowCorporateFields(Boolean(r.companyName || r.gstin));
+    const savedRoomRates = {};
+    if (Array.isArray(r.roomRates)) {
+      r.roomRates.forEach((rr) => {
+        const id = rr?.room?._id || rr?.room;
+        if (id) savedRoomRates[id] = String(rr.ratePerNight ?? '');
+      });
+    }
+    const inferredMode = roomIds.length <= 1
+      ? 'per_room'
+      : ['per_room', 'custom_per_room', 'combined'].includes(r.pricingMode)
+        ? r.pricingMode
+        : 'combined';
+    const inferredPerRoomRate = roomIds.length <= 1
+      ? String(savedRoomRates[roomIds[0]] ?? (r.ratePerNight || ''))
+      : inferredMode === 'per_room'
+        ? String(savedRoomRates[roomIds[0]] ?? (r.ratePerNight ? Math.round((Number(r.ratePerNight) / roomIds.length) * 100) / 100 : ''))
+        : '';
+
+    setShowCorporateFields(Boolean(r.companyName || r.gstin || r.externalBookingRef));
     setModalRoomTypeFilter('All');
     setForm({
       selectedRooms: roomIds,
@@ -451,8 +519,14 @@ export default function Reservations() {
       bookingSource: r.bookingSource || 'Phone Call',
       externalBookingRef: r.externalBookingRef || '',
       expectedArrivalTime: r.expectedArrivalTime || '',
+      groupName: r.groupName || '',
+      groupType: r.groupType || (r.companyName ? 'Corporate' : 'Family'),
+      pricingMode: inferredMode,
+      perRoomRate: inferredPerRoomRate,
+      roomRates: savedRoomRates,
       ratePerNight: String(r.ratePerNight || ''),
       rateManuallyEdited: true,
+      gstManuallyEdited: true,
       extraCharges: r.extraCharges ? String(r.extraCharges) : '',
       extraChargesNote: r.extraChargesNote || '',
       discount: r.discount ? String(r.discount) : '',
@@ -468,23 +542,227 @@ export default function Reservations() {
     setShowModal(true);
   };
 
+  const selectedModalHostelId = useMemo(() => {
+    if (form.selectedRooms.length === 0) return null;
+    const firstRoom = availRooms.find((x) => x._id === form.selectedRooms[0]);
+    const h = firstRoom?.hostel?._id || firstRoom?.hostel;
+    return h ? String(h) : null;
+  }, [form.selectedRooms, availRooms]);
+
   const toggleSelectRoom = (rm) => {
-    if (!rm.isAvailable && !form.selectedRooms.includes(rm._id)) return;
+    const isAlreadySelected = form.selectedRooms.includes(rm._id);
+    if (!rm.isAvailable && !isAlreadySelected) return;
+
+    const rmHostelId = String(rm?.hostel?._id || rm?.hostel || '');
+    if (!isAlreadySelected && selectedModalHostelId && rmHostelId && rmHostelId !== selectedModalHostelId) {
+      setErrorMsg('All rooms in a single reservation must belong to the same property.');
+      return;
+    }
+    setErrorMsg('');
+
     setForm((prev) => {
       const exists = prev.selectedRooms.includes(rm._id);
       const nextRooms = exists
         ? prev.selectedRooms.filter((id) => id !== rm._id)
         : [...prev.selectedRooms, rm._id];
 
-      let nextRate = prev.ratePerNight;
-      if (!prev.rateManuallyEdited) {
-        const combined = nextRooms.reduce((sum, id) => {
-          const doc = availRooms.find((x) => x._id === id);
-          return sum + (Number(doc?.price24h) || 0);
-        }, 0);
-        nextRate = combined > 0 ? String(combined) : '';
+      const nextRoomRates = { ...prev.roomRates };
+      if (!exists) {
+        if (prev.pricingMode === 'per_room' && prev.perRoomRate !== '') {
+          nextRoomRates[rm._id] = prev.perRoomRate;
+        } else if (prev.pricingMode === 'custom_per_room') {
+          nextRoomRates[rm._id] = Number(rm.price24h) > 0
+            ? String(rm.price24h)
+            : (prev.perRoomRate || nextRoomRates[prev.selectedRooms[0]] || '');
+        } else if (Number(rm.price24h) > 0) {
+          nextRoomRates[rm._id] = String(rm.price24h);
+        }
       }
-      return { ...prev, selectedRooms: nextRooms, ratePerNight: nextRate };
+
+      // Sync GST defaults from picked room's property when viewing All Properties
+      let nextGstType = prev.gstType;
+      let nextGstRate = prev.gstRate;
+      if (!editingRes && !prev.gstManuallyEdited && prev.selectedRooms.length === 0 && !exists && rm.hostel && typeof rm.hostel === 'object') {
+        nextGstType = rm.hostel.gstEnabled ? (rm.hostel.taxInclusive ? 'inclusive' : 'exclusive') : 'none';
+        nextGstRate = rm.hostel.gstEnabled ? (Number(rm.hostel.gstRate) || 12) : 0;
+      }
+
+      if (nextRooms.length === 0) {
+        return {
+          ...prev,
+          selectedRooms: [],
+          roomRates: nextRoomRates,
+          perRoomRate: prev.rateManuallyEdited ? prev.perRoomRate : '',
+          ratePerNight: prev.rateManuallyEdited ? prev.ratePerNight : '',
+          gstType: nextGstType,
+          gstRate: nextGstRate
+        };
+      }
+
+      if (nextRooms.length === 1) {
+        const onlyId = nextRooms[0];
+        const onlyDoc = availRooms.find((x) => x._id === onlyId);
+        let singleRate = prev.perRoomRate;
+        if (prev.pricingMode === 'custom_per_room' && nextRoomRates[onlyId] !== undefined) {
+          singleRate = nextRoomRates[onlyId];
+        } else if (prev.pricingMode === 'combined' && prev.ratePerNight !== '' && prev.selectedRooms.length > 1) {
+          singleRate = nextRoomRates[onlyId] || String(Math.round((Number(prev.ratePerNight) || 0) / prev.selectedRooms.length));
+        } else if (!prev.rateManuallyEdited) {
+          singleRate = Number(onlyDoc?.price24h) > 0 ? String(onlyDoc.price24h) : '';
+        }
+        return {
+          ...prev,
+          selectedRooms: nextRooms,
+          roomRates: nextRoomRates,
+          perRoomRate: singleRate,
+          ratePerNight: singleRate,
+          gstType: nextGstType,
+          gstRate: nextGstRate
+        };
+      }
+
+      // 2+ rooms selected
+      if (!prev.rateManuallyEdited) {
+        const docs = nextRooms.map((id) => availRooms.find((x) => x._id === id)).filter(Boolean);
+        const prices = docs.map((d) => Number(d.price24h) || 0);
+        const allSame = prices.every((p) => p === prices[0]);
+        if (allSame) {
+          const r = prices[0] > 0 ? String(prices[0]) : '';
+          docs.forEach((d) => { nextRoomRates[d._id] = r; });
+          return {
+            ...prev,
+            selectedRooms: nextRooms,
+            pricingMode: 'per_room',
+            perRoomRate: r,
+            roomRates: nextRoomRates,
+            ratePerNight: r ? String(Number(r) * nextRooms.length) : '',
+            gstType: nextGstType,
+            gstRate: nextGstRate
+          };
+        }
+        // Rooms have different standard tariffs: auto-switch to custom_per_room
+        docs.forEach((d) => {
+          nextRoomRates[d._id] = Number(d.price24h) > 0 ? String(d.price24h) : '0';
+        });
+        const sumCustom = docs.reduce((s, d) => s + (Number(d.price24h) || 0), 0);
+        return {
+          ...prev,
+          selectedRooms: nextRooms,
+          pricingMode: 'custom_per_room',
+          roomRates: nextRoomRates,
+          ratePerNight: sumCustom > 0 ? String(sumCustom) : '',
+          gstType: nextGstType,
+          gstRate: nextGstRate
+        };
+      }
+
+      // User manually entered a rate: keep per_room rate synced across all rooms!
+      if (prev.pricingMode === 'per_room') {
+        const perRm = prev.perRoomRate;
+        nextRooms.forEach((id) => {
+          if (perRm !== '') nextRoomRates[id] = perRm;
+        });
+        return {
+          ...prev,
+          selectedRooms: nextRooms,
+          roomRates: nextRoomRates,
+          ratePerNight: perRm !== '' ? String(Math.round((Number(perRm) || 0) * nextRooms.length * 100) / 100) : '',
+          gstType: nextGstType,
+          gstRate: nextGstRate
+        };
+      }
+
+      return {
+        ...prev,
+        selectedRooms: nextRooms,
+        roomRates: nextRoomRates,
+        gstType: nextGstType,
+        gstRate: nextGstRate
+      };
+    });
+  };
+
+  const switchPricingMode = (nextMode) => {
+    setForm((prev) => {
+      const count = Math.max(1, prev.selectedRooms.length);
+      const nextRoomRates = { ...prev.roomRates };
+
+      if (nextMode === 'per_room') {
+        let basePerRoom = prev.perRoomRate;
+        if (prev.pricingMode === 'custom_per_room') {
+          const firstVal = prev.roomRates[prev.selectedRooms[0]];
+          if (firstVal !== undefined && firstVal !== '') {
+            basePerRoom = String(firstVal);
+          } else {
+            const sum = prev.selectedRooms.reduce((s, id) => s + (Number(prev.roomRates[id]) || 0), 0);
+            basePerRoom = sum > 0 ? String(Math.round((sum / count) * 100) / 100) : '';
+          }
+        } else if (prev.pricingMode === 'combined') {
+          const comb = Number(prev.ratePerNight) || 0;
+          basePerRoom = comb > 0 ? String(Math.round((comb / count) * 100) / 100) : '';
+        }
+        return {
+          ...prev,
+          pricingMode: 'per_room',
+          perRoomRate: basePerRoom,
+          ratePerNight: basePerRoom !== '' ? String(Math.round((Number(basePerRoom) || 0) * count * 100) / 100) : ''
+        };
+      }
+
+      if (nextMode === 'custom_per_room') {
+        const fallbackEach = prev.pricingMode === 'per_room'
+          ? prev.perRoomRate
+          : prev.pricingMode === 'combined' && Number(prev.ratePerNight) > 0
+            ? String(Math.round(((Number(prev.ratePerNight) || 0) / count) * 100) / 100)
+            : '';
+        prev.selectedRooms.forEach((id) => {
+          if (prev.pricingMode === 'per_room' && prev.perRoomRate !== '') {
+            nextRoomRates[id] = prev.perRoomRate;
+          } else if (nextRoomRates[id] === undefined || nextRoomRates[id] === '') {
+            const doc = availRooms.find((x) => x._id === id);
+            nextRoomRates[id] = fallbackEach !== '' ? fallbackEach : (Number(doc?.price24h) > 0 ? String(doc.price24h) : '');
+          }
+        });
+        const totalCustom = prev.selectedRooms.reduce((s, id) => s + (Number(nextRoomRates[id]) || 0), 0);
+        return {
+          ...prev,
+          pricingMode: 'custom_per_room',
+          roomRates: nextRoomRates,
+          ratePerNight: totalCustom > 0 ? String(totalCustom) : ''
+        };
+      }
+
+      // 'combined'
+      let combined = prev.ratePerNight;
+      if (prev.pricingMode === 'per_room') {
+        const p = Number(prev.perRoomRate) || 0;
+        combined = p > 0 ? String(Math.round(p * count * 100) / 100) : '';
+      } else if (prev.pricingMode === 'custom_per_room') {
+        const sum = prev.selectedRooms.reduce((s, id) => s + (Number(prev.roomRates[id]) || 0), 0);
+        combined = sum > 0 ? String(Math.round(sum * 100) / 100) : '';
+      }
+      return {
+        ...prev,
+        pricingMode: 'combined',
+        ratePerNight: combined
+      };
+    });
+  };
+
+  const applyFirstRoomRateToAll = () => {
+    setForm((prev) => {
+      if (prev.selectedRooms.length === 0) return prev;
+      const firstRate = prev.roomRates[prev.selectedRooms[0]] ?? prev.perRoomRate ?? '';
+      const updated = { ...prev.roomRates };
+      prev.selectedRooms.forEach((id) => {
+        updated[id] = String(firstRate);
+      });
+      return {
+        ...prev,
+        roomRates: updated,
+        perRoomRate: String(firstRate),
+        rateManuallyEdited: true
+      };
     });
   };
 
@@ -505,12 +783,45 @@ export default function Reservations() {
       setErrorMsg('Please select at least 1 available room for this reservation.');
       return;
     }
+    if (modalCalc.advExceedsTotal) {
+      setErrorMsg(`Advance paid (₹${modalCalc.adv.toLocaleString('en-IN')}) cannot exceed Total Booking Amount (₹${modalCalc.grandTotal.toLocaleString('en-IN')}).`);
+      return;
+    }
+    if (editingRes && Number(editingRes.advancePaid || 0) > modalCalc.grandTotal + 0.01) {
+      setErrorMsg(`Total amount (₹${modalCalc.grandTotal.toLocaleString('en-IN')}) cannot be lower than advance already received (₹${Number(editingRes.advancePaid).toLocaleString('en-IN')}).`);
+      return;
+    }
+
+    const isMulti = form.selectedRooms.length > 1;
+    const effectivePricingMode = isMulti ? form.pricingMode : 'per_room';
+    const roomRatesPayload = form.selectedRooms.map((rId) => {
+      const doc = availRooms.find((x) => x._id === rId);
+      let rRate = 0;
+      if (!isMulti || effectivePricingMode === 'per_room') {
+        rRate = Math.max(0, Number(form.perRoomRate) || 0);
+      } else if (effectivePricingMode === 'custom_per_room') {
+        rRate = Math.max(0, Number(form.roomRates[rId]) || 0);
+      } else {
+        rRate = Math.round(((Math.max(0, Number(form.ratePerNight) || 0)) / form.selectedRooms.length) * 100) / 100;
+      }
+      return {
+        room: rId,
+        roomNumber: doc?.roomNumber || '',
+        roomType: doc?.roomType || '',
+        ratePerNight: rRate
+      };
+    });
 
     setSaving(true);
     try {
       const payload = {
         room: form.selectedRooms[0],
         rooms: form.selectedRooms,
+        isGroupBooking: isMulti,
+        groupName: isMulti
+          ? (form.groupName.trim() || `${(form.companyName || form.guestName).trim()}'s Group`)
+          : '',
+        groupType: isMulti ? form.groupType : '',
         checkInDate: new Date(form.checkInDate).toISOString(),
         checkOutDate: new Date(form.checkOutDate).toISOString(),
         guestName: form.guestName.trim(),
@@ -528,7 +839,10 @@ export default function Reservations() {
         bookingSource: form.bookingSource,
         externalBookingRef: form.externalBookingRef.trim(),
         expectedArrivalTime: form.expectedArrivalTime.trim(),
-        ratePerNight: Number(form.ratePerNight) || 0,
+        pricingMode: effectivePricingMode,
+        perRoomRate: effectivePricingMode === 'per_room' ? Math.max(0, Number(form.perRoomRate) || 0) : undefined,
+        roomRates: roomRatesPayload,
+        ratePerNight: modalCalc.perNightTotal,
         roomSubtotal: modalCalc.roomSub,
         extraCharges: Number(form.extraCharges) || 0,
         extraChargesNote: form.extraChargesNote.trim(),
@@ -536,7 +850,7 @@ export default function Reservations() {
         gstType: form.gstType,
         gstRate: Number(form.gstRate) || 0,
         totalAmount: modalCalc.grandTotal,
-        advancePaid: Number(form.advancePaid) || 0,
+        advancePaid: editingRes ? Number(editingRes.advancePaid) || 0 : Number(form.advancePaid) || 0,
         paymentMethod: form.paymentMethod,
         paymentReference: form.paymentReference.trim(),
         status: form.status,
@@ -1039,6 +1353,12 @@ export default function Reservations() {
                         <div className="min-w-0 space-y-1">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-black text-slate-950 text-sm sm:text-base">{r.guestName}</span>
+                            {(r.isGroupBooking || roomDocs.length > 1) && (
+                              <span className="px-2 py-0.5 rounded-md text-[9.5px] font-black uppercase tracking-wider bg-purple-50 text-purple-800 border border-purple-200 inline-flex items-center gap-1">
+                                <Users size={10} />
+                                {r.groupType ? `Group • ${r.groupType}` : 'Group Booking'}
+                              </span>
+                            )}
                             <span
                               className={`px-2 py-0.5 rounded-md text-[9.5px] font-black uppercase tracking-wider border ${
                                 r.status === 'Confirmed'
@@ -1072,6 +1392,14 @@ export default function Reservations() {
                               {r.adults || r.occupants || 1} Adult{Number(r.adults || r.occupants || 1) > 1 ? 's' : ''}
                               {Number(r.children) > 0 ? `, ${r.children} Child` : ''}
                             </span>
+                            {r.groupName && (
+                              <>
+                                <span className="text-slate-300">•</span>
+                                <span className="text-purple-800 inline-flex items-center gap-1">
+                                  {r.groupName}
+                                </span>
+                              </>
+                            )}
                             {r.companyName && (
                               <>
                                 <span className="text-slate-300">•</span>
@@ -1216,11 +1544,16 @@ export default function Reservations() {
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
           <div className="bg-white rounded-3xl w-full max-w-4xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
             {/* Modal Header */}
-            <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+            <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/80 shrink-0">
               <div>
                 <h2 className="text-base sm:text-lg font-black text-slate-950 flex items-center gap-2">
                   <BedDouble size={19} className="text-indigo-600" />
                   <span>{editingRes ? `Edit Reservation #${editingRes.reservationNumber}` : 'New Room Reservation'}</span>
+                  {form.selectedRooms.length > 1 && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-purple-100 text-purple-800 border border-purple-200 uppercase tracking-wider">
+                      Group • {form.selectedRooms.length} Rooms
+                    </span>
+                  )}
                 </h2>
                 <p className="text-[11px] font-semibold text-slate-500">
                   Select dates to view real-time available rooms — booked rooms are automatically locked.
@@ -1235,173 +1568,259 @@ export default function Reservations() {
               </button>
             </div>
 
-            <form onSubmit={handleSaveReservation} className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1">
-              {errorMsg && (
-                <div className="p-3.5 bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold rounded-2xl flex items-center gap-2">
-                  <AlertTriangle size={16} className="shrink-0 text-rose-600" />
-                  <span>{errorMsg}</span>
-                </div>
-              )}
+            <form onSubmit={handleSaveReservation} className="flex flex-col flex-1 min-h-0">
+              <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1">
+                {errorMsg && (
+                  <div className="p-3.5 bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold rounded-2xl flex items-center gap-2">
+                    <AlertTriangle size={16} className="shrink-0 text-rose-600" />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
 
-              {/* STEP 1: DATES & QUICK NIGHTS */}
-              <div className="p-4 bg-slate-50 border border-slate-200/80 rounded-2xl space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-black uppercase tracking-wider text-slate-700">
-                    1. Stay Schedule ({modalCalc.nights} Night{modalCalc.nights > 1 ? 's' : ''})
-                  </span>
-                  <div className="flex items-center gap-1">
-                    <span className="text-[10px] font-bold text-slate-400 mr-1">Quick Nights:</span>
-                    {[1, 2, 3, 5, 7].map((n) => (
-                      <button
-                        key={n}
-                        type="button"
-                        onClick={() => applyQuickNights(n)}
-                        className={`px-2 py-0.5 rounded-lg text-[11px] font-black cursor-pointer border transition-colors ${
-                          modalCalc.nights === n
-                            ? 'bg-slate-900 text-white border-slate-900'
-                            : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'
-                        }`}
-                      >
-                        {n}N
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Check-In Date &amp; Time *</label>
-                    <input
-                      type="datetime-local"
-                      required
-                      value={form.checkInDate}
-                      onChange={(e) => {
-                        const nextIn = e.target.value;
-                        const inD = new Date(nextIn);
-                        const outD = new Date(form.checkOutDate);
-                        const nextOut = !isNaN(inD.getTime()) && (isNaN(outD.getTime()) || outD <= inD)
-                          ? toLocalDateTimeInput(addDays(inD, 1), '11:00')
-                          : form.checkOutDate;
-                        setForm({ ...form, checkInDate: nextIn, checkOutDate: nextOut });
-                      }}
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Check-Out Date &amp; Time *</label>
-                    <input
-                      type="datetime-local"
-                      required
-                      value={form.checkOutDate}
-                      onChange={(e) => setForm({ ...form, checkOutDate: e.target.value })}
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Booking Status</label>
-                    <select
-                      value={form.status}
-                      onChange={(e) => setForm({ ...form, status: e.target.value })}
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900"
-                    >
-                      <option value="Confirmed">✓ Confirmed (Lock Room)</option>
-                      <option value="Tentative">⏳ Tentative Hold (Awaiting Advance)</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-
-              {/* STEP 2: LIVE VISUAL ROOM PICKER */}
-              <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                {/* STEP 1: DATES & QUICK NIGHTS */}
+                <div className="p-4 bg-slate-50 border border-slate-200/80 rounded-2xl space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-black uppercase tracking-wider text-slate-700">
-                      2. Select Available Room(s) *
+                      1. Stay Schedule ({modalCalc.nights} Night{modalCalc.nights > 1 ? 's' : ''})
                     </span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-50 text-emerald-800 border border-emerald-200">
-                      {availRooms.filter((r) => r.isAvailable).length} / {availRooms.length} Available
-                    </span>
-                    {form.selectedRooms.length > 0 && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-indigo-600 text-white">
-                        {form.selectedRooms.length} Selected
-                      </span>
-                    )}
-                  </div>
-
-                  {uniqueModalRoomTypes.length > 2 && (
-                    <div className="flex items-center gap-1 overflow-x-auto">
-                      {uniqueModalRoomTypes.map((rt) => (
+                    <div className="flex items-center gap-1">
+                      <span className="text-[10px] font-bold text-slate-400 mr-1">Quick Nights:</span>
+                      {[1, 2, 3, 5, 7].map((n) => (
                         <button
-                          key={rt}
+                          key={n}
                           type="button"
-                          onClick={() => setModalRoomTypeFilter(rt)}
-                          className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold cursor-pointer whitespace-nowrap ${
-                            modalRoomTypeFilter === rt
-                              ? 'bg-slate-900 text-white'
-                              : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                          onClick={() => applyQuickNights(n)}
+                          className={`px-2 py-0.5 rounded-lg text-[11px] font-black cursor-pointer border transition-colors ${
+                            modalCalc.nights === n
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'
                           }`}
                         >
-                          {rt}
+                          {n}N
                         </button>
                       ))}
                     </div>
-                  )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Check-In Date &amp; Time *</label>
+                      <input
+                        type="datetime-local"
+                        required
+                        value={form.checkInDate}
+                        onChange={(e) => {
+                          const nextIn = e.target.value;
+                          const inD = new Date(nextIn);
+                          const outD = new Date(form.checkOutDate);
+                          const nextOut = !isNaN(inD.getTime()) && (isNaN(outD.getTime()) || outD <= inD)
+                            ? toLocalDateTimeInput(addDays(inD, 1), '11:00')
+                            : form.checkOutDate;
+                          setForm({ ...form, checkInDate: nextIn, checkOutDate: nextOut });
+                        }}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Check-Out Date &amp; Time *</label>
+                      <input
+                        type="datetime-local"
+                        required
+                        value={form.checkOutDate}
+                        onChange={(e) => setForm({ ...form, checkOutDate: e.target.value })}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Booking Status</label>
+                      <select
+                        value={form.status}
+                        onChange={(e) => setForm({ ...form, status: e.target.value })}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900"
+                      >
+                        <option value="Confirmed">✓ Confirmed (Lock Room)</option>
+                        <option value="Tentative">⏳ Tentative Hold (Awaiting Advance)</option>
+                      </select>
+                    </div>
+                  </div>
                 </div>
 
-                {availLoading ? (
-                  <div className="p-6 text-center text-xs font-bold text-slate-400 bg-slate-50 rounded-2xl border border-slate-200">
-                    Checking real-time room availability...
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-52 overflow-y-auto p-1">
-                    {availRooms
-                      .filter((rm) => modalRoomTypeFilter === 'All' || rm.roomType === modalRoomTypeFilter)
-                      .map((rm) => {
-                        const isSelected = form.selectedRooms.includes(rm._id);
-                        const canClick = rm.isAvailable || isSelected;
-                        return (
+                {/* STEP 2: LIVE VISUAL ROOM PICKER & GROUP BOOKING DETAILS */}
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-slate-700">
+                        2. Select Available Room(s) *
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-50 text-emerald-800 border border-emerald-200">
+                        {availRooms.filter((r) => r.isAvailable).length} / {availRooms.length} Available
+                      </span>
+                      {form.selectedRooms.length > 0 && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-indigo-600 text-white">
+                          {form.selectedRooms.length} Selected
+                        </span>
+                      )}
+                    </div>
+
+                    {uniqueModalRoomTypes.length > 2 && (
+                      <div className="flex items-center gap-1 overflow-x-auto">
+                        {uniqueModalRoomTypes.map((rt) => (
                           <button
-                            key={rm._id}
+                            key={rt}
                             type="button"
-                            disabled={!canClick}
-                            onClick={() => toggleSelectRoom(rm)}
-                            title={rm.conflictDetail || `Room ${rm.roomNumber} (${rm.roomType})`}
-                            className={`text-left p-2.5 rounded-2xl border transition-all ${
-                              isSelected
-                                ? 'bg-indigo-950 text-white border-indigo-950 shadow-sm cursor-pointer'
-                                : rm.isAvailable
-                                  ? 'bg-white hover:bg-emerald-50/60 text-slate-900 border-slate-200 hover:border-emerald-400 cursor-pointer'
-                                  : 'bg-rose-50/60 text-slate-400 border-rose-200/70 cursor-not-allowed opacity-75'
+                            onClick={() => setModalRoomTypeFilter(rt)}
+                            className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold cursor-pointer whitespace-nowrap ${
+                              modalRoomTypeFilter === rt
+                                ? 'bg-slate-900 text-white'
+                                : 'bg-slate-100 text-slate-600 hover:text-slate-900'
                             }`}
                           >
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="font-black text-xs">Room {rm.roomNumber}</span>
-                              <span
-                                className={`text-[9px] font-black px-1.5 py-0.5 rounded ${
-                                  isSelected
-                                    ? 'bg-indigo-500 text-white'
-                                    : rm.isAvailable
-                                      ? 'bg-emerald-100 text-emerald-800'
-                                      : 'bg-rose-100 text-rose-800'
-                                }`}
-                              >
-                                {isSelected ? '✓ Picked' : rm.isAvailable ? 'Free' : 'Locked'}
-                              </span>
-                            </div>
-                            <div className={`text-[10px] font-bold truncate mt-0.5 ${isSelected ? 'text-indigo-200' : 'text-slate-500'}`}>
-                              {rm.roomType} • ₹{rm.price24h || 0}
-                            </div>
-                            {!rm.isAvailable && rm.conflictDetail && (
-                              <div className="text-[9.5px] font-bold text-rose-700 truncate mt-0.5">
-                                {rm.conflictDetail}
-                              </div>
-                            )}
+                            {rt}
                           </button>
-                        );
-                      })}
+                        ))}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
+
+                  {availLoading ? (
+                    <div className="p-6 text-center text-xs font-bold text-slate-400 bg-slate-50 rounded-2xl border border-slate-200">
+                      Checking real-time room availability...
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-52 overflow-y-auto p-1">
+                      {availRooms
+                        .filter((rm) => modalRoomTypeFilter === 'All' || rm.roomType === modalRoomTypeFilter)
+                        .map((rm) => {
+                          const isSelected = form.selectedRooms.includes(rm._id);
+                          const rmHostelId = String(rm?.hostel?._id || rm?.hostel || '');
+                          const wrongProperty = Boolean(
+                            !isSelected && selectedModalHostelId && rmHostelId && rmHostelId !== selectedModalHostelId
+                          );
+                          const canClick = (rm.isAvailable && !wrongProperty) || isSelected;
+                          return (
+                            <button
+                              key={rm._id}
+                              type="button"
+                              disabled={!canClick}
+                              onClick={() => toggleSelectRoom(rm)}
+                              title={
+                                wrongProperty
+                                  ? 'Belongs to a different property'
+                                  : rm.conflictDetail || `Room ${rm.roomNumber} (${rm.roomType})`
+                              }
+                              className={`text-left p-2.5 rounded-2xl border transition-all ${
+                                isSelected
+                                  ? 'bg-indigo-950 text-white border-indigo-950 shadow-sm cursor-pointer'
+                                  : wrongProperty
+                                    ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed opacity-60'
+                                    : rm.isAvailable
+                                      ? 'bg-white hover:bg-emerald-50/60 text-slate-900 border-slate-200 hover:border-emerald-400 cursor-pointer'
+                                      : 'bg-rose-50/60 text-slate-400 border-rose-200/70 cursor-not-allowed opacity-75'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="font-black text-xs">Room {rm.roomNumber}</span>
+                                <span
+                                  className={`text-[9px] font-black px-1.5 py-0.5 rounded ${
+                                    isSelected
+                                      ? 'bg-indigo-500 text-white'
+                                      : wrongProperty
+                                        ? 'bg-slate-200 text-slate-600'
+                                        : rm.isAvailable
+                                          ? 'bg-emerald-100 text-emerald-800'
+                                          : 'bg-rose-100 text-rose-800'
+                                  }`}
+                                >
+                                  {isSelected ? '✓ Picked' : wrongProperty ? 'Other Prop' : rm.isAvailable ? 'Free' : 'Locked'}
+                                </span>
+                              </div>
+                              <div className={`text-[10px] font-bold truncate mt-0.5 ${isSelected ? 'text-indigo-200' : 'text-slate-500'}`}>
+                                {rm.roomType} • {Number(rm.price24h) > 0 ? `₹${rm.price24h}` : 'Flexible ₹'}
+                              </div>
+                              {!rm.isAvailable && rm.conflictDetail && (
+                                <div className="text-[9.5px] font-bold text-rose-700 truncate mt-0.5">
+                                  {rm.conflictDetail}
+                                </div>
+                              )}
+                            </button>
+                          );
+                        })}
+                    </div>
+                  )}
+
+                  {/* AUTO GROUP BOOKING PANEL WHEN 2+ ROOMS ARE SELECTED */}
+                  {form.selectedRooms.length > 1 && (
+                    <div className="p-3.5 bg-purple-50/70 border border-purple-200 rounded-2xl space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="px-2 py-0.5 rounded-md bg-purple-700 text-white text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1">
+                            <Users size={11} /> Group Reservation ({form.selectedRooms.length} Rooms)
+                          </span>
+                          <span className="text-[11px] font-bold text-purple-900">
+                            Will check in together as a linked Group Stay (Master Folio)
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 bg-white p-0.5 rounded-xl border border-purple-200">
+                          {GROUP_TYPES.map((gt) => (
+                            <button
+                              key={gt}
+                              type="button"
+                              onClick={() => setForm((prev) => ({ ...prev, groupType: gt }))}
+                              className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider cursor-pointer transition-all ${
+                                form.groupType === gt
+                                  ? 'bg-purple-700 text-white shadow-2xs'
+                                  : 'text-purple-800 hover:bg-purple-50'
+                              }`}
+                            >
+                              {gt}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                        <div>
+                          <label className="block text-[10px] font-black uppercase text-purple-900 mb-1">
+                            Group / Party Reference Name
+                          </label>
+                          <input
+                            type="text"
+                            placeholder={form.guestName ? `${form.guestName}'s Group (auto)` : 'e.g. Sharma Family, TCS Team'}
+                            value={form.groupName}
+                            onChange={(e) => setForm({ ...form, groupName: e.target.value })}
+                            className="w-full px-3 py-1.5 bg-white border border-purple-200 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:border-purple-600"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-black uppercase text-purple-900 mb-1">
+                            Picked Rooms ({form.selectedRooms.length})
+                          </label>
+                          <div className="flex flex-wrap gap-1.5">
+                            {form.selectedRooms.map((rId) => {
+                              const rDoc = availRooms.find((x) => x._id === rId);
+                              return (
+                                <span
+                                  key={rId}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-purple-200 text-[11px] font-black text-purple-950"
+                                >
+                                  Room {rDoc?.roomNumber || '—'}
+                                  <button
+                                    type="button"
+                                    onClick={() => rDoc && toggleSelectRoom(rDoc)}
+                                    className="text-purple-400 hover:text-rose-600 ml-0.5 cursor-pointer font-black leading-none"
+                                    title="Remove room"
+                                  >
+                                    ×
+                                  </button>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
 
               {/* STEP 3: GUEST, MEAL PLAN & SOURCE DETAILS */}
               <div className="space-y-3 pt-1 border-t border-slate-100">
@@ -1559,24 +1978,199 @@ export default function Reservations() {
               </div>
 
               {/* STEP 4: TARIFF, GST & ADVANCE PAYMENT SUMMARY */}
-              <div className="p-4 bg-indigo-50/40 border border-indigo-200/70 rounded-2xl space-y-3">
-                <span className="text-[11px] font-black uppercase tracking-wider text-indigo-950 block">
-                  4. Tariff, GST &amp; Advance Payment
-                </span>
+              <div className="p-4 bg-indigo-50/40 border border-indigo-200/70 rounded-2xl space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-indigo-950">
+                    4. Room Tariff, GST &amp; Advance Payment
+                  </span>
 
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                  <div>
-                    <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Rate / Night (₹) *</label>
-                    <input
-                      type="number"
-                      min="0"
-                      required
-                      placeholder="e.g. 1500"
-                      value={form.ratePerNight}
-                      onChange={(e) => setForm({ ...form, ratePerNight: e.target.value, rateManuallyEdited: true })}
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-black text-slate-900"
-                    />
+                  {/* MULTI-ROOM PRICING MODE SWITCHER */}
+                  {form.selectedRooms.length > 1 && (
+                    <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-indigo-200 shadow-2xs">
+                      {[
+                        { id: 'per_room', label: 'Same Rate / Room' },
+                        { id: 'custom_per_room', label: 'Custom Per Room' },
+                        { id: 'combined', label: 'Combined Total' }
+                      ].map((mode) => (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          onClick={() => switchPricingMode(mode.id)}
+                          className={`px-2.5 py-1 rounded-lg text-[10.5px] font-black cursor-pointer transition-all ${
+                            form.pricingMode === mode.id
+                              ? 'bg-indigo-950 text-white shadow-2xs'
+                              : 'text-slate-600 hover:text-indigo-950 hover:bg-indigo-50'
+                          }`}
+                        >
+                          {mode.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* RATE INPUTS BASED ON SINGLE VS MULTI-ROOM MODE */}
+                {form.selectedRooms.length <= 1 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                    <div>
+                      <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">
+                        Rate / Night (₹) *
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        required
+                        placeholder="e.g. 1500"
+                        value={form.perRoomRate}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const onlyId = form.selectedRooms[0];
+                          setForm((prev) => ({
+                            ...prev,
+                            perRoomRate: val,
+                            ratePerNight: val,
+                            roomRates: onlyId ? { ...prev.roomRates, [onlyId]: val } : prev.roomRates,
+                            rateManuallyEdited: true
+                          }));
+                        }}
+                        className="w-full px-3 py-2 bg-white border border-indigo-300 rounded-xl text-xs font-black text-slate-900 focus:outline-none focus:border-indigo-600"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 flex items-center justify-between px-3 py-2 bg-white/80 rounded-xl border border-indigo-100 text-xs font-bold text-slate-600">
+                      <span>1 Room × {modalCalc.nights} Night{modalCalc.nights > 1 ? 's' : ''}</span>
+                      <span className="font-black text-indigo-950">Room Subtotal: ₹{modalCalc.roomSub.toLocaleString('en-IN')}</span>
+                    </div>
                   </div>
+                ) : form.pricingMode === 'per_room' ? (
+                  <div className="p-3 bg-white rounded-xl border border-indigo-200 space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+                      <div>
+                        <label className="block text-[10px] font-black uppercase text-indigo-900 mb-1">
+                          Rate Per Room / Night (₹) *
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          required
+                          placeholder="e.g. 1500"
+                          value={form.perRoomRate}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setForm((prev) => {
+                              const nextRates = { ...prev.roomRates };
+                              prev.selectedRooms.forEach((id) => { nextRates[id] = val; });
+                              const comb = val !== '' ? String(Math.round((Number(val) || 0) * prev.selectedRooms.length * 100) / 100) : '';
+                              return {
+                                ...prev,
+                                perRoomRate: val,
+                                roomRates: nextRates,
+                                ratePerNight: comb,
+                                rateManuallyEdited: true
+                              };
+                            });
+                          }}
+                          className="w-full px-3 py-2 bg-indigo-50/40 border border-indigo-300 rounded-xl text-xs font-black text-slate-900 focus:outline-none focus:border-indigo-600"
+                        />
+                      </div>
+                      <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 bg-indigo-50/60 rounded-xl border border-indigo-100 text-xs">
+                        <div className="font-bold text-slate-700">
+                          <span className="font-black text-indigo-950">₹{(Number(form.perRoomRate) || 0).toLocaleString('en-IN')}</span>
+                          {' '}× {form.selectedRooms.length} Rooms ={' '}
+                          <span className="font-black text-indigo-700">₹{modalCalc.perNightTotal.toLocaleString('en-IN')} / night</span>
+                        </div>
+                        <div className="font-black text-slate-950">
+                          {modalCalc.nights}N Total: ₹{modalCalc.roomSub.toLocaleString('en-IN')}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 text-[10.5px] font-bold text-slate-500">
+                      {form.selectedRooms.map((rId) => {
+                        const rDoc = availRooms.find((x) => x._id === rId);
+                        return (
+                          <span key={rId} className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
+                            Room {rDoc?.roomNumber || '—'}: ₹{(Number(form.perRoomRate) || 0).toLocaleString('en-IN')}/N
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : form.pricingMode === 'custom_per_room' ? (
+                  <div className="p-3 bg-white rounded-xl border border-indigo-200 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10.5px] font-black uppercase text-indigo-900">
+                        Enter Individual Rate / Night Per Room
+                      </span>
+                      <button
+                        type="button"
+                        onClick={applyFirstRoomRateToAll}
+                        className="text-[10.5px] font-black text-indigo-700 hover:text-indigo-950 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 rounded-lg border border-indigo-200 cursor-pointer"
+                      >
+                        Copy 1st Room Rate to All
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+                      {form.selectedRooms.map((rId) => {
+                        const rDoc = availRooms.find((x) => x._id === rId);
+                        return (
+                          <div key={rId} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                            <div className="flex items-center justify-between mb-1">
+                              <span className="text-xs font-black text-slate-900">Room {rDoc?.roomNumber || '—'}</span>
+                              <span className="text-[10px] font-bold text-slate-500 truncate max-w-[110px]">{rDoc?.roomType || 'Standard'}</span>
+                            </div>
+                            <div className="relative">
+                              <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-black text-slate-400">₹</span>
+                              <input
+                                type="number"
+                                min="0"
+                                required
+                                placeholder="Rate / night"
+                                value={form.roomRates[rId] ?? ''}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setForm((prev) => ({
+                                    ...prev,
+                                    roomRates: { ...prev.roomRates, [rId]: val },
+                                    rateManuallyEdited: true
+                                  }));
+                                }}
+                                className="w-full pl-6 pr-12 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-black text-slate-900 focus:outline-none focus:border-indigo-600"
+                              />
+                              <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">/ night</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between text-xs font-bold text-slate-600 pt-1 border-t border-slate-100">
+                      <span>Combined Per-Night Rate ({form.selectedRooms.length} Rooms): <strong className="text-indigo-700">₹{modalCalc.perNightTotal.toLocaleString('en-IN')} / night</strong></span>
+                      <span className="font-black text-slate-950">{modalCalc.nights}N Room Subtotal: ₹{modalCalc.roomSub.toLocaleString('en-IN')}</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-3 bg-white rounded-xl border border-indigo-200 grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+                    <div>
+                      <label className="block text-[10px] font-black uppercase text-indigo-900 mb-1">
+                        Combined Rate / Night (All {form.selectedRooms.length} Rooms) *
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        required
+                        placeholder="e.g. 3000"
+                        value={form.ratePerNight}
+                        onChange={(e) => setForm({ ...form, ratePerNight: e.target.value, rateManuallyEdited: true })}
+                        className="w-full px-3 py-2 bg-indigo-50/40 border border-indigo-300 rounded-xl text-xs font-black text-slate-900 focus:outline-none focus:border-indigo-600"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 bg-indigo-50/60 rounded-xl border border-indigo-100 text-xs font-bold text-slate-700">
+                      <span>Avg ≈ ₹{Math.round(modalCalc.perNightTotal / form.selectedRooms.length).toLocaleString('en-IN')} / room / night</span>
+                      <span className="font-black text-slate-950">{modalCalc.nights}N Total: ₹{modalCalc.roomSub.toLocaleString('en-IN')}</span>
+                    </div>
+                  </div>
+                )}
+
+                {/* EXTRAS, DISCOUNT & GST */}
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                   <div>
                     <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Extra Bed / Add-on (₹)</label>
                     <input
@@ -1585,6 +2179,16 @@ export default function Reservations() {
                       placeholder="0"
                       value={form.extraCharges}
                       onChange={(e) => setForm({ ...form, extraCharges: e.target.value })}
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Add-on Note</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Extra mattress"
+                      value={form.extraChargesNote}
+                      onChange={(e) => setForm({ ...form, extraChargesNote: e.target.value })}
                       className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900"
                     />
                   </div>
@@ -1603,7 +2207,7 @@ export default function Reservations() {
                     <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">GST Mode</label>
                     <select
                       value={form.gstType}
-                      onChange={(e) => setForm({ ...form, gstType: e.target.value })}
+                      onChange={(e) => setForm({ ...form, gstType: e.target.value, gstManuallyEdited: true })}
                       className="w-full px-2.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900"
                     >
                       <option value="none">No GST</option>
@@ -1616,7 +2220,7 @@ export default function Reservations() {
                       <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">GST Slab</label>
                       <select
                         value={form.gstRate}
-                        onChange={(e) => setForm({ ...form, gstRate: Number(e.target.value) })}
+                        onChange={(e) => setForm({ ...form, gstRate: Number(e.target.value), gstManuallyEdited: true })}
                         className="w-full px-2.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900"
                       >
                         <option value={5}>5% GST</option>
@@ -1627,7 +2231,7 @@ export default function Reservations() {
                   )}
                 </div>
 
-                {!editingRes && (
+                {!editingRes ? (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
                     <div>
                       <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Advance Received Now (₹)</label>
@@ -1637,8 +2241,15 @@ export default function Reservations() {
                         placeholder="0"
                         value={form.advancePaid}
                         onChange={(e) => setForm({ ...form, advancePaid: e.target.value })}
-                        className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl text-xs font-black text-emerald-800"
+                        className={`w-full px-3 py-2 bg-white border rounded-xl text-xs font-black ${
+                          modalCalc.advExceedsTotal
+                            ? 'border-rose-500 text-rose-700'
+                            : 'border-emerald-300 text-emerald-800'
+                        }`}
                       />
+                      {modalCalc.advExceedsTotal && (
+                        <p className="text-[10px] font-bold text-rose-600 mt-1">Advance cannot exceed total bill.</p>
+                      )}
                     </div>
                     <div>
                       <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Payment Mode</label>
@@ -1664,42 +2275,54 @@ export default function Reservations() {
                       />
                     </div>
                   </div>
+                ) : (
+                  <div className="p-2.5 bg-emerald-50/70 border border-emerald-200 rounded-xl text-xs font-bold text-emerald-900 flex items-center justify-between">
+                    <span>Advance Already Paid: <strong>₹{(Number(editingRes.advancePaid) || 0).toLocaleString('en-IN')}</strong></span>
+                    <span className="text-[11px] text-emerald-700">Use +Adv on the booking card to record additional payments.</span>
+                  </div>
                 )}
-
-                {/* Live Financial Summary Strip */}
-                <div className="p-3 bg-white rounded-xl border border-indigo-200/80 flex flex-wrap items-center justify-between gap-3 text-xs">
-                  <div className="flex items-center gap-3 flex-wrap font-bold text-slate-600">
-                    <span>Room ({modalCalc.nights}N): <strong className="text-slate-900">₹{modalCalc.roomSub.toLocaleString('en-IN')}</strong></span>
-                    {modalCalc.tax > 0 && <span>GST: <strong className="text-slate-900">₹{modalCalc.tax.toLocaleString('en-IN')}</strong></span>}
-                    {modalCalc.disc > 0 && <span className="text-emerald-700">Disc: -₹{modalCalc.disc.toLocaleString('en-IN')}</span>}
-                  </div>
-                  <div className="flex items-center gap-4 font-black">
-                    <span className="text-slate-950 text-sm">Total: ₹{modalCalc.grandTotal.toLocaleString('en-IN')}</span>
-                    <span className="text-emerald-700">Adv: ₹{modalCalc.adv.toLocaleString('en-IN')}</span>
-                    <span className="text-rose-700 bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200">
-                      Balance at Check-In: ₹{modalCalc.balance.toLocaleString('en-IN')}
-                    </span>
-                  </div>
-                </div>
+              </div>
               </div>
 
-              {/* Footer Buttons */}
-              <div className="flex items-center justify-end gap-2.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setShowModal(false)}
-                  className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="px-6 py-2.5 bg-slate-950 hover:bg-slate-800 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 cursor-pointer disabled:opacity-50 shadow-sm"
-                >
-                  <ShieldCheck size={15} />
-                  <span>{saving ? 'Saving...' : editingRes ? 'Update Reservation' : 'Confirm & Generate Voucher'}</span>
-                </button>
+              {/* STICKY FOOTER: LIVE FINANCIAL SUMMARY + ACTIONS */}
+              <div className="px-5 sm:px-6 py-3.5 border-t border-slate-200 bg-slate-50 shrink-0 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                  <span className="font-bold text-slate-600">
+                    Rooms ({modalCalc.roomCount} × {modalCalc.nights}N): <strong className="text-slate-900">₹{modalCalc.roomSub.toLocaleString('en-IN')}</strong>
+                  </span>
+                  {modalCalc.extra > 0 && (
+                    <span className="font-bold text-slate-600">+Extra: <strong className="text-slate-900">₹{modalCalc.extra.toLocaleString('en-IN')}</strong></span>
+                  )}
+                  {modalCalc.disc > 0 && (
+                    <span className="font-bold text-emerald-700">Disc: -₹{modalCalc.disc.toLocaleString('en-IN')}</span>
+                  )}
+                  {modalCalc.tax > 0 && (
+                    <span className="font-bold text-slate-600">GST: <strong className="text-slate-900">₹{modalCalc.tax.toLocaleString('en-IN')}</strong></span>
+                  )}
+                  <span className="font-black text-slate-950 text-sm">Total: ₹{modalCalc.grandTotal.toLocaleString('en-IN')}</span>
+                  <span className="font-black text-emerald-700">Adv: ₹{modalCalc.adv.toLocaleString('en-IN')}</span>
+                  <span className="font-black text-rose-700 bg-rose-50 px-2.5 py-0.5 rounded-lg border border-rose-200">
+                    Due at Check-In: ₹{modalCalc.balance.toLocaleString('en-IN')}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-end gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowModal(false)}
+                    className="px-4 py-2.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving || modalCalc.advExceedsTotal}
+                    className="px-5 py-2.5 bg-slate-950 hover:bg-slate-800 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 cursor-pointer disabled:opacity-50 shadow-sm"
+                  >
+                    <ShieldCheck size={15} />
+                    <span>{saving ? 'Saving...' : editingRes ? 'Update Reservation' : 'Confirm & Generate Voucher'}</span>
+                  </button>
+                </div>
               </div>
             </form>
           </div>

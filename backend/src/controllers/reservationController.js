@@ -12,9 +12,169 @@ const HOSTEL_POPULATE_FIELDS =
   'name logo address city pincode contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode checkInTime checkOutTime billTerms';
 const ROOM_POPULATE_FIELDS = 'roomNumber roomType price24h price12h floor capacity status housekeepingStatus';
 
+const ALLOWED_GROUP_TYPES = ['Corporate', 'Family', 'Tour', 'Event', 'Other'];
+const ALLOWED_PRICING_MODES = ['per_room', 'custom_per_room', 'combined'];
+
 function computeNights(inDate, outDate) {
   const diffMs = outDate.getTime() - inDate.getTime();
   return Math.max(1, Math.ceil(diffMs / (24 * 60 * 60 * 1000)));
+}
+
+function resolveRoomPricingAndFinancials({
+  requestedRoomIds,
+  roomDocs,
+  nights,
+  pricingModeInput,
+  perRoomRateInput,
+  roomRatesInput,
+  ratePerNightInput,
+  roomSubtotalInput,
+  totalAmountInput,
+  extraCharges,
+  discount,
+  gstType,
+  gstRate
+}) {
+  const orderedRooms = requestedRoomIds
+    .map((id) => roomDocs.find((d) => d._id.toString() === id.toString()))
+    .filter(Boolean);
+  const roomCount = Math.max(1, orderedRooms.length);
+
+  const rateByRoomId = new Map();
+  if (Array.isArray(roomRatesInput)) {
+    for (const item of roomRatesInput) {
+      const rId = item?.room?._id || item?.room || item?.roomId;
+      if (rId && item.ratePerNight !== undefined && item.ratePerNight !== '') {
+        rateByRoomId.set(rId.toString(), Math.max(0, Number(item.ratePerNight) || 0));
+      }
+    }
+  }
+
+  let pricingMode = 'per_room';
+  if (roomCount > 1) {
+    if (ALLOWED_PRICING_MODES.includes(pricingModeInput)) {
+      pricingMode = pricingModeInput;
+    } else if (rateByRoomId.size > 0) {
+      pricingMode = 'custom_per_room';
+    } else if (perRoomRateInput !== undefined && perRoomRateInput !== '') {
+      pricingMode = 'per_room';
+    } else {
+      pricingMode = 'combined';
+    }
+  }
+
+  let normalizedRoomRates = [];
+  let combinedPerNightRate = 0;
+
+  if (roomCount === 1) {
+    const rDoc = orderedRooms[0];
+    const rIdStr = rDoc._id.toString();
+    const singleRate = rateByRoomId.has(rIdStr)
+      ? rateByRoomId.get(rIdStr)
+      : perRoomRateInput !== undefined && perRoomRateInput !== ''
+        ? Math.max(0, Number(perRoomRateInput) || 0)
+        : ratePerNightInput !== undefined && ratePerNightInput !== ''
+          ? Math.max(0, Number(ratePerNightInput) || 0)
+          : Math.max(0, Number(rDoc.price24h) || 0);
+    normalizedRoomRates = [{
+      room: rDoc._id,
+      roomNumber: rDoc.roomNumber || '',
+      roomType: rDoc.roomType || '',
+      ratePerNight: Math.round(singleRate * 100) / 100
+    }];
+    combinedPerNightRate = singleRate;
+  } else if (pricingMode === 'per_room') {
+    let singlePerRoomRate = 0;
+    if (perRoomRateInput !== undefined && perRoomRateInput !== '') {
+      singlePerRoomRate = Math.max(0, Number(perRoomRateInput) || 0);
+    } else if (rateByRoomId.size > 0) {
+      singlePerRoomRate = Array.from(rateByRoomId.values())[0] || 0;
+    } else if (ratePerNightInput !== undefined && ratePerNightInput !== '') {
+      singlePerRoomRate = Math.round(((Math.max(0, Number(ratePerNightInput) || 0)) / roomCount) * 100) / 100;
+    } else {
+      singlePerRoomRate = Math.max(0, Number(orderedRooms[0]?.price24h) || 0);
+    }
+    singlePerRoomRate = Math.round(singlePerRoomRate * 100) / 100;
+    normalizedRoomRates = orderedRooms.map((rDoc) => ({
+      room: rDoc._id,
+      roomNumber: rDoc.roomNumber || '',
+      roomType: rDoc.roomType || '',
+      ratePerNight: singlePerRoomRate
+    }));
+    combinedPerNightRate = Math.round(singlePerRoomRate * roomCount * 100) / 100;
+  } else if (pricingMode === 'custom_per_room') {
+    normalizedRoomRates = orderedRooms.map((rDoc) => {
+      const rIdStr = rDoc._id.toString();
+      const rate = rateByRoomId.has(rIdStr)
+        ? rateByRoomId.get(rIdStr)
+        : Math.max(0, Number(rDoc.price24h) || 0);
+      return {
+        room: rDoc._id,
+        roomNumber: rDoc.roomNumber || '',
+        roomType: rDoc.roomType || '',
+        ratePerNight: Math.round(rate * 100) / 100
+      };
+    });
+    combinedPerNightRate = Math.round(
+      normalizedRoomRates.reduce((sum, item) => sum + item.ratePerNight, 0) * 100
+    ) / 100;
+  } else {
+    const defaultCombined = orderedRooms.reduce((sum, r) => sum + (Number(r.price24h) || 0), 0);
+    combinedPerNightRate = ratePerNightInput !== undefined && ratePerNightInput !== ''
+      ? Math.max(0, Number(ratePerNightInput) || 0)
+      : defaultCombined;
+    combinedPerNightRate = Math.round(combinedPerNightRate * 100) / 100;
+
+    const allHaveStd = orderedRooms.every((r) => (Number(r.price24h) || 0) > 0);
+    if (allHaveStd && defaultCombined > 0) {
+      let running = 0;
+      normalizedRoomRates = orderedRooms.map((rDoc, idx) => {
+        const isLast = idx === orderedRooms.length - 1;
+        const share = isLast
+          ? Math.max(0, Math.round((combinedPerNightRate - running) * 100) / 100)
+          : Math.round(((Number(rDoc.price24h) / defaultCombined) * combinedPerNightRate) * 100) / 100;
+        running += share;
+        return {
+          room: rDoc._id,
+          roomNumber: rDoc.roomNumber || '',
+          roomType: rDoc.roomType || '',
+          ratePerNight: share
+        };
+      });
+    } else {
+      const baseEach = Math.floor((combinedPerNightRate / roomCount) * 100) / 100;
+      let running = 0;
+      normalizedRoomRates = orderedRooms.map((rDoc, idx) => {
+        const isLast = idx === orderedRooms.length - 1;
+        const share = isLast ? Math.max(0, Math.round((combinedPerNightRate - running) * 100) / 100) : baseEach;
+        running += share;
+        return {
+          room: rDoc._id,
+          roomNumber: rDoc.roomNumber || '',
+          roomType: rDoc.roomType || '',
+          ratePerNight: share
+        };
+      });
+    }
+  }
+
+  const fin = computeFinancials({
+    nights,
+    roomCount: 1,
+    ratePerNight: combinedPerNightRate,
+    roomSubtotalInput,
+    totalAmountInput,
+    extraCharges,
+    discount,
+    gstType,
+    gstRate
+  });
+
+  return {
+    pricingMode,
+    roomRates: normalizedRoomRates,
+    ...fin
+  };
 }
 
 function computeFinancials({
@@ -100,6 +260,7 @@ async function findRoomReservationConflict(roomIds, inDate, outDate, excludeRese
 }
 
 exports.findRoomReservationConflict = findRoomReservationConflict;
+exports.resolveRoomPricingAndFinancials = resolveRoomPricingAndFinancials;
 
 // @desc    Get reservations list
 // @route   GET /api/reservations
@@ -340,6 +501,9 @@ exports.createReservation = async (req, res, next) => {
       bookingSource,
       externalBookingRef,
       expectedArrivalTime,
+      pricingMode,
+      perRoomRate,
+      roomRates,
       ratePerNight,
       roomSubtotal,
       extraCharges,
@@ -353,6 +517,9 @@ exports.createReservation = async (req, res, next) => {
       paymentReference,
       status,
       holdUntil,
+      isGroupBooking,
+      groupName,
+      groupType,
       specialRequests,
       notes
     } = req.body;
@@ -429,11 +596,14 @@ exports.createReservation = async (req, res, next) => {
     }
 
     const nights = computeNights(inDate, outDate);
-    const defaultCombinedRate = roomDocs.reduce((sum, r) => sum + (Number(r.price24h) || 0), 0);
-    const fin = computeFinancials({
+    const fin = resolveRoomPricingAndFinancials({
+      requestedRoomIds,
+      roomDocs,
       nights,
-      roomCount: 1, // ratePerNight represents combined per-night tariff when multi-room, or single-room rate
-      ratePerNight: ratePerNight !== undefined && ratePerNight !== '' ? ratePerNight : defaultCombinedRate,
+      pricingModeInput: pricingMode,
+      perRoomRateInput: perRoomRate,
+      roomRatesInput: roomRates,
+      ratePerNightInput: ratePerNight,
       roomSubtotalInput: roomSubtotal,
       totalAmountInput: totalAmount,
       extraCharges,
@@ -441,6 +611,16 @@ exports.createReservation = async (req, res, next) => {
       gstType,
       gstRate
     });
+
+    const resolvedIsGroup = requestedRoomIds.length > 1 || Boolean(isGroupBooking);
+    const cleanGroupType = ALLOWED_GROUP_TYPES.includes(groupType)
+      ? groupType
+      : resolvedIsGroup
+        ? ((companyName || '').trim() ? 'Corporate' : 'Family')
+        : '';
+    const cleanGroupName = resolvedIsGroup
+      ? ((groupName || '').trim() || `${(companyName || guestName).trim()}'s Group`)
+      : '';
 
     const cleanAdvance = Math.max(0, Number(advancePaid) || 0);
     if (cleanAdvance > fin.totalAmount + 0.01) {
@@ -482,6 +662,9 @@ exports.createReservation = async (req, res, next) => {
       hostel: hostelId,
       room: requestedRoomIds[0],
       rooms: requestedRoomIds,
+      isGroupBooking: resolvedIsGroup,
+      groupName: cleanGroupName,
+      groupType: cleanGroupType,
       reservationNumber,
       guest: existingGuest ? existingGuest._id : null,
       guestName: guestName.trim(),
@@ -612,10 +795,14 @@ exports.updateReservation = async (req, res, next) => {
     }
 
     const nights = computeNights(inDate, outDate);
-    const fin = computeFinancials({
+    const fin = resolveRoomPricingAndFinancials({
+      requestedRoomIds,
+      roomDocs,
       nights,
-      roomCount: 1,
-      ratePerNight: req.body.ratePerNight !== undefined ? req.body.ratePerNight : existing.ratePerNight,
+      pricingModeInput: req.body.pricingMode !== undefined ? req.body.pricingMode : existing.pricingMode,
+      perRoomRateInput: req.body.perRoomRate,
+      roomRatesInput: req.body.roomRates !== undefined ? req.body.roomRates : existing.roomRates,
+      ratePerNightInput: req.body.ratePerNight !== undefined ? req.body.ratePerNight : existing.ratePerNight,
       roomSubtotalInput: req.body.roomSubtotal,
       totalAmountInput: req.body.totalAmount !== undefined ? req.body.totalAmount : existing.totalAmount,
       extraCharges: req.body.extraCharges !== undefined ? req.body.extraCharges : existing.extraCharges,
@@ -633,6 +820,22 @@ exports.updateReservation = async (req, res, next) => {
 
     existing.room = requestedRoomIds[0];
     existing.rooms = requestedRoomIds;
+    existing.isGroupBooking = requestedRoomIds.length > 1 || Boolean(req.body.isGroupBooking);
+    if (existing.isGroupBooking) {
+      if (req.body.groupName !== undefined) {
+        existing.groupName = String(req.body.groupName).trim();
+      } else if (!existing.groupName) {
+        existing.groupName = `${(req.body.companyName || existing.companyName || req.body.guestName || existing.guestName || 'Guest').trim()}'s Group`;
+      }
+      if (req.body.groupType !== undefined && ALLOWED_GROUP_TYPES.includes(req.body.groupType)) {
+        existing.groupType = req.body.groupType;
+      } else if (!existing.groupType) {
+        existing.groupType = (req.body.companyName || existing.companyName) ? 'Corporate' : 'Family';
+      }
+    } else {
+      existing.groupName = '';
+      existing.groupType = '';
+    }
     existing.checkInDate = inDate;
     existing.checkOutDate = outDate;
     existing.nights = nights;

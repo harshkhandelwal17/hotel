@@ -412,8 +412,13 @@ const CheckIn = () => {
         if (roomIds.length > 1) {
           setIsGroupMode(true);
           setGroupSelectedRooms(roomIds);
-          if (rv.companyName || rv.guestName) {
-            setGroupName(`${rv.companyName || rv.guestName}'s Booking`);
+          if (rv.groupName || rv.companyName || rv.guestName) {
+            setGroupName(rv.groupName || `${rv.companyName || rv.guestName}'s Group`);
+          }
+          if (rv.groupType && ['Corporate', 'Family', 'Tour', 'Event', 'Other'].includes(rv.groupType)) {
+            setGroupType(rv.groupType);
+          } else {
+            setGroupType(rv.companyName ? 'Corporate' : 'Family');
           }
         } else {
           setIsGroupMode(false);
@@ -2344,6 +2349,20 @@ const CheckIn = () => {
         const basePerRoom = roomCount > 0 ? Math.floor(userTotalAmount / roomCount) : 0;
         const remainder = userTotalAmount - (basePerRoom * roomCount);
 
+        const reservedRatesMap = new Map();
+        if (Array.isArray(linkedReservation?.roomRates)) {
+          linkedReservation.roomRates.forEach((rr) => {
+            const id = rr?.room?._id || rr?.room;
+            if (id && Number(rr.ratePerNight) > 0) {
+              reservedRatesMap.set(String(id), Number(rr.ratePerNight) * roomDays);
+            }
+          });
+        }
+        const allRoomsHaveReservedRate = roomCount > 0 && groupSelectedRooms.every((rId) => (reservedRatesMap.get(String(rId)) || 0) > 0);
+        const reservedTotal = allRoomsHaveReservedRate
+          ? groupSelectedRooms.reduce((sum, rId) => sum + (reservedRatesMap.get(String(rId)) || 0), 0)
+          : 0;
+
         // Check if every selected room has a configured price24h > 0 to avoid ₹0 allocation skews
         const allRoomsHaveValidPrice = groupSelectedRooms.every(rId => {
           const doc = rooms.find(r => r._id === rId);
@@ -2369,7 +2388,15 @@ const CheckIn = () => {
 
           let roomRate = 0;
           if (userTotalAmount > 0) {
-            if (standardTotal > 0 && allRoomsHaveValidPrice) {
+            if (allRoomsHaveReservedRate && reservedTotal > 0) {
+              const resRate = reservedRatesMap.get(String(rId)) || 0;
+              if (idx === roomCount - 1) {
+                roomRate = Math.max(1, Math.round((userTotalAmount - allocatedTotal) * 100) / 100);
+              } else {
+                roomRate = Math.max(1, Math.round(((resRate / reservedTotal) * userTotalAmount) * 100) / 100);
+                allocatedTotal += roomRate;
+              }
+            } else if (standardTotal > 0 && allRoomsHaveValidPrice) {
               const stdRate = (Number(rDoc?.price24h) || 0) * roomDays;
               if (idx === roomCount - 1) {
                 roomRate = Math.max(1, userTotalAmount - allocatedTotal);
@@ -3527,8 +3554,8 @@ const CheckIn = () => {
                           {groupSelectedRooms.length} Rooms Selected
                         </span>
                       </div>
-                      <div className="flex items-center gap-1 bg-white p-0.5 rounded-lg border border-purple-200">
-                        {['Corporate', 'Family', 'Tour', 'Other'].map(gt => (
+                      <div className="flex items-center gap-1 bg-white p-0.5 rounded-lg border border-purple-200 flex-wrap">
+                        {['Corporate', 'Family', 'Tour', 'Event', 'Other'].map(gt => (
                           <button
                             key={gt}
                             type="button"
@@ -3860,6 +3887,15 @@ const CheckIn = () => {
                     <div className="text-[11px] font-bold text-purple-200/90 truncate">
                       {groupSelectedRooms.map(id => rooms.find(r => r._id === id)?.roomNumber).filter(Boolean).map(n => `Room ${n}`).join(', ')}
                     </div>
+                    {Array.isArray(linkedReservation?.roomRates) && linkedReservation.roomRates.length > 1 && (
+                      <div className="flex flex-wrap gap-1 pt-1">
+                        {linkedReservation.roomRates.map((rr, idx) => (
+                          <span key={idx} className="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-900/80 border border-purple-700/70 text-purple-100">
+                            Rm {rr.roomNumber || idx + 1}: ₹{Number(rr.ratePerNight || 0).toLocaleString('en-IN')}/N
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
 

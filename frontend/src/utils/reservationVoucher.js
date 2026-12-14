@@ -103,6 +103,7 @@ export function getReservationWhatsAppUrl(r) {
     `────────────────────`,
     `🔖 *Booking Ref:* ${r.reservationNumber}`,
     `👤 *Guest:* ${r.guestName}${r.companyName ? ` (${r.companyName})` : ''}`,
+    (r.isGroupBooking || roomDocs.length > 1) ? `🏢 *Group:* ${r.groupName || `${r.guestName}'s Group`}${r.groupType ? ` (${r.groupType})` : ''} • ${roomDocs.length} Rooms` : '',
     `🛏️ *Room:* Room ${roomNumbers} (${roomTypes})`,
     `👥 *Guests:* ${r.adults || r.occupants || 1} Adult(s)${Number(r.children) > 0 ? `, ${r.children} Child(ren)` : ''}`,
     `🍽️ *Meal Plan:* ${MEAL_PLAN_SHORT[r.mealPlan] || 'Room Only (EP)'}`,
@@ -168,6 +169,47 @@ export function buildReservationVoucherHtml(r, options = {}) {
       taxAmount = Math.round((grossPre * (gstRate / 100)) * 100) / 100;
     }
   }
+
+  const roomRatesList = Array.isArray(r?.roomRates) ? r.roomRates : [];
+  const hasPerRoomRates = roomRatesList.length > 1;
+  const allSamePerRoom = hasPerRoomRates && roomRatesList.every((rr) => Number(rr.ratePerNight) === Number(roomRatesList[0]?.ratePerNight));
+  const tariffRowsHtml = hasPerRoomRates && !allSamePerRoom
+    ? roomRatesList.map((rr, idx) => {
+        const rmRate = Math.max(0, Number(rr.ratePerNight) || 0);
+        const rmSub = Math.round(rmRate * nights * 100) / 100;
+        return `
+          <tr>
+            <td>${idx + 1}</td>
+            <td>
+              <b>Room ${esc(rr.roomNumber || (idx + 1))} (${esc(rr.roomType || 'Standard')})</b>
+              <div style="font-size: 11px; color: #64748b; margin-top: 2px;">
+                ${format(inDate, 'dd MMM yyyy')} to ${format(outDate, 'dd MMM yyyy')} &bull; ${esc(MEAL_PLAN_SHORT[r?.mealPlan] || 'Room Only')}
+              </div>
+            </td>
+            <td class="mono">${esc(hostel.hsnSacCode || '996311')}</td>
+            <td><b>${nights} Night${nights > 1 ? 's' : ''}</b></td>
+            <td class="right mono">₹${rmRate.toLocaleString('en-IN')}</td>
+            <td class="right mono"><b>₹${rmSub.toLocaleString('en-IN')}</b></td>
+          </tr>
+        `;
+      }).join('')
+    : `
+          <tr>
+            <td>1</td>
+            <td>
+              <b>Room Accommodation — Room ${esc(roomNumbers)} (${esc(roomTypes)})</b>
+              <div style="font-size: 11px; color: #64748b; margin-top: 2px;">
+                ${format(inDate, 'dd MMM yyyy')} to ${format(outDate, 'dd MMM yyyy')} &bull; ${esc(MEAL_PLAN_SHORT[r?.mealPlan] || 'Room Only')}
+                ${hasPerRoomRates && allSamePerRoom ? ` &bull; <b>${roomCount} Rooms × ₹${Number(roomRatesList[0].ratePerNight || 0).toLocaleString('en-IN')}/room/night</b>` : ''}
+              </div>
+            </td>
+            <td class="mono">${esc(hostel.hsnSacCode || '996311')}</td>
+            <td><b>${nights} Night${nights > 1 ? 's' : ''}</b></td>
+            <td class="right mono">${hasPerRoomRates && allSamePerRoom ? `₹${Number(roomRatesList[0].ratePerNight || 0).toLocaleString('en-IN')} × ${roomCount}` : `₹${perNightDisplay.toLocaleString('en-IN')}`}</td>
+            <td class="right mono"><b>₹${roomSubtotal.toLocaleString('en-IN')}</b></td>
+          </tr>
+        `;
+  const extraRowIndex = hasPerRoomRates && !allSamePerRoom ? roomRatesList.length + 1 : 2;
 
   const hotelState = (hostel.gstin || '').trim().slice(0, 2) || (hostel.stateCode || '').trim();
   const guestState = (r?.gstin || '').trim().slice(0, 2);
@@ -608,6 +650,7 @@ export function buildReservationVoucherHtml(r, options = {}) {
         <div class="info-card">
           <div class="section-cap">Accommodation &amp; Plan Summary</div>
           <div class="kv-row"><span>Assigned Room${roomCount > 1 ? 's' : ''}</span><span>Room ${esc(roomNumbers)}</span></div>
+          ${(r?.isGroupBooking || roomCount > 1) ? `<div class="kv-row"><span>Group Booking</span><span>${esc(r?.groupName || `${r?.guestName || 'Guest'}'s Group`)}${r?.groupType ? ` (${esc(r.groupType)})` : ''}</span></div>` : ''}
           <div class="kv-row"><span>Room Category</span><span>${esc(roomTypes)}</span></div>
           <div class="kv-row">
             <span>Occupancy</span>
@@ -638,22 +681,10 @@ export function buildReservationVoucherHtml(r, options = {}) {
           </tr>
         </thead>
         <tbody>
-          <tr>
-            <td>1</td>
-            <td>
-              <b>Room Accommodation — Room ${esc(roomNumbers)} (${esc(roomTypes)})</b>
-              <div style="font-size: 11px; color: #64748b; margin-top: 2px;">
-                ${format(inDate, 'dd MMM yyyy')} to ${format(outDate, 'dd MMM yyyy')} &bull; ${esc(MEAL_PLAN_SHORT[r?.mealPlan] || 'Room Only')}
-              </div>
-            </td>
-            <td class="mono">${esc(hostel.hsnSacCode || '996311')}</td>
-            <td><b>${nights} Night${nights > 1 ? 's' : ''}</b></td>
-            <td class="right mono">₹${perNightDisplay.toLocaleString('en-IN')}</td>
-            <td class="right mono"><b>₹${roomSubtotal.toLocaleString('en-IN')}</b></td>
-          </tr>
+          ${tariffRowsHtml}
           ${extraCharges > 0 ? `
           <tr>
-            <td>2</td>
+            <td>${extraRowIndex}</td>
             <td>
               <b>${esc(r?.extraChargesNote || 'Extra Bed / Meal / Additional Services')}</b>
             </td>
