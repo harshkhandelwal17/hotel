@@ -55,7 +55,8 @@ export default function MergedCorporateInvoiceModal({
           const hasGst = fetchedStays.some(s => s.gstApplied);
           if (hasGst) {
             setGstEnabled(true);
-            setTaxInclusive(true);
+            const hasExclusive = fetchedStays.some(s => s.gstApplied && s.gstType === 'exclusive');
+            setTaxInclusive(!hasExclusive);
             const rateStay = fetchedStays.find(s => s.gstRate);
             if (rateStay?.gstRate) setGstRate(Number(rateStay.gstRate));
           }
@@ -135,8 +136,8 @@ export default function MergedCorporateInvoiceModal({
     return primaryStay.gstRate || hostel.gstRate || 12;
   });
   const [taxInclusive, setTaxInclusive] = useState(() => {
-    // Stays booked with GST already include tax in totalAmount; always back-calculate so tax is never doubled!
-    return true;
+    const hasExclusive = selectedStays.some(s => s.gstApplied && s.gstType === 'exclusive');
+    return !hasExclusive;
   });
 
   // Balance settlement toggle

@@ -96,10 +96,12 @@ export const calculateInvoiceData = (stay, payments = [], options = {}) => {
     : Boolean(stay.gstApplied);
 
   const gstRate = Number(options.gstRate ?? stay.gstRate ?? hostel.gstRate ?? 12);
-  // If stay was already booked with GST, totalAmount already contains the tax, so back-calculate (taxInclusive = true)
+  const stayTaxRecorded = Math.max(0, Number(stay.taxAmount) || 0);
+  const stayHasExclusiveTax = Boolean(stay.gstApplied) && stay.gstType === 'exclusive' && stayTaxRecorded > 0;
+  const stayHasInclusiveTax = Boolean(stay.gstApplied) && stay.gstType === 'inclusive' && stayTaxRecorded > 0;
   const taxInclusive = options.taxInclusive !== undefined 
     ? Boolean(options.taxInclusive) 
-    : (stay.gstApplied ? true : (hostel.taxInclusive !== undefined ? Boolean(hostel.taxInclusive) : true));
+    : (stay.gstApplied ? stay.gstType !== 'exclusive' : (hostel.taxInclusive !== undefined ? Boolean(hostel.taxInclusive) : true));
 
   // Dates & Duration
   const checkIn = stay.checkInDate ? new Date(stay.checkInDate) : new Date();
@@ -124,9 +126,11 @@ export const calculateInvoiceData = (stay, payments = [], options = {}) => {
     .filter((c) => (c.description || '').startsWith('Restaurant ('))
     .reduce((s, c) => s + (Number(c.amount) || 0), 0);
   const totalBilled = Number(stay.totalAmount) || 0;
-  const roomBaseForGst = Math.max(0, totalBilled - restaurantChargesTotal);
-  const roomRent = Math.max(0, totalBilled - chargesTotal);
-  const perNightRent = Math.round((roomRent / nights) * 100) / 100;
+  const rawRoomRent = Math.max(0, totalBilled - chargesTotal);
+  const preTaxRoomRent = stayHasExclusiveTax ? Math.max(0, rawRoomRent - stayTaxRecorded) : rawRoomRent;
+  const preTaxRoomBaseForGst = stayHasExclusiveTax
+    ? Math.max(0, totalBilled - restaurantChargesTotal - stayTaxRecorded)
+    : Math.max(0, totalBilled - restaurantChargesTotal);
 
   const discountAmount = Number(options.discountAmount ?? stay.discountAmount ?? 0);
   const paymentsTotal = Array.isArray(payments) && payments.length > 0
@@ -134,27 +138,41 @@ export const calculateInvoiceData = (stay, payments = [], options = {}) => {
     : 0;
   const totalPaid = Math.max(Number(stay.paidAmount) || 0, paymentsTotal);
 
-  let taxableAmount = roomBaseForGst;
+  let roomRent = rawRoomRent;
+  let subTotal = Math.round((roomRent + chargesTotal) * 100) / 100;
+  let taxableAmount = preTaxRoomBaseForGst;
   let totalGst = 0;
   let cgst = 0;
   let sgst = 0;
   let igst = 0;
+  let baseGross = totalBilled;
 
-  const stayAlreadyHasTax = Number(stay.taxAmount) > 0;
+  const sameStayGstRate = Number(gstRate) === Number(stay.gstRate);
 
   if (gstEnabled && gstRate > 0) {
-    if (stayAlreadyHasTax) {
-      // Check-in already computed & included stay.taxAmount inside stay.totalAmount
-      totalGst = Math.round(Number(stay.taxAmount) * 100) / 100;
-      taxableAmount = Math.round(Math.max(0, roomBaseForGst - totalGst) * 100) / 100;
-    } else if (taxInclusive) {
-      // Room tariff includes GST: Back-calculate base taxable amount (excluding already-taxed Restaurant POS charges)
-      taxableAmount = Math.round((roomBaseForGst / (1 + gstRate / 100)) * 100) / 100;
-      totalGst = Math.round((roomBaseForGst - taxableAmount) * 100) / 100;
+    if (taxInclusive) {
+      roomRent = rawRoomRent;
+      subTotal = Math.round((roomRent + chargesTotal) * 100) / 100;
+      const incBase = Math.max(0, totalBilled - restaurantChargesTotal);
+      if ((stayHasInclusiveTax || stayHasExclusiveTax) && sameStayGstRate) {
+        totalGst = Math.round(stayTaxRecorded * 100) / 100;
+        taxableAmount = Math.round(Math.max(0, incBase - totalGst) * 100) / 100;
+      } else {
+        taxableAmount = Math.round((incBase / (1 + gstRate / 100)) * 100) / 100;
+        totalGst = Math.round((incBase - taxableAmount) * 100) / 100;
+      }
+      baseGross = subTotal;
     } else {
-      // GST is added on top of room tariff (excluding already-taxed Restaurant POS charges)
-      taxableAmount = roomBaseForGst;
-      totalGst = Math.round((taxableAmount * (gstRate / 100)) * 100) / 100;
+      // Exclusive GST: display pre-tax room tariff & subtotal, then add GST on top to arrive at Grand Total
+      roomRent = preTaxRoomRent;
+      subTotal = Math.round((roomRent + chargesTotal) * 100) / 100;
+      taxableAmount = Math.round(preTaxRoomBaseForGst * 100) / 100;
+      if (stayHasExclusiveTax && sameStayGstRate) {
+        totalGst = Math.round(stayTaxRecorded * 100) / 100;
+      } else {
+        totalGst = Math.round((taxableAmount * (gstRate / 100)) * 100) / 100;
+      }
+      baseGross = Math.round((subTotal + totalGst) * 100) / 100;
     }
 
     if (isInterState) {
@@ -168,7 +186,7 @@ export const calculateInvoiceData = (stay, payments = [], options = {}) => {
     }
   }
 
-  const baseGross = (stayAlreadyHasTax || taxInclusive || !gstEnabled) ? totalBilled : (taxableAmount + totalGst + restaurantChargesTotal);
+  const perNightRent = Math.round((roomRent / nights) * 100) / 100;
   const grandTotalExact = Math.max(0, baseGross - discountAmount);
 
   // Standard Indian GST Round-Off (to nearest Rupee)
@@ -200,6 +218,7 @@ export const calculateInvoiceData = (stay, payments = [], options = {}) => {
     nights,
     chargesTotal,
     discountAmount,
+    subTotal,
     totalBilled,
     totalPaid: effectivePaid,
     balance,
@@ -924,7 +943,7 @@ export const generateInvoiceHtml = (stay, payments = [], options = {}) => {
           <tbody>
             <tr>
               <td class="muted">Sub Total:</td>
-              <td class="r font-mono">₹${inv.totalBilled.toLocaleString('en-IN')}</td>
+              <td class="r font-mono">₹${(inv.subTotal ?? inv.totalBilled).toLocaleString('en-IN')}</td>
             </tr>
 
             ${inv.discountAmount > 0 ? `
@@ -1119,16 +1138,15 @@ export const calculateMergedInvoiceData = (stays = [], payments = [], options = 
 
   // GST Configuration
   const staysAlreadyHaveGst = stays.some(s => s.gstApplied);
+  const staysHaveExclusiveGst = stays.some(s => s.gstApplied && s.gstType === 'exclusive' && Number(s.taxAmount) > 0);
   const gstEnabled = options.gstEnabled !== undefined
     ? Boolean(options.gstEnabled)
     : (staysAlreadyHaveGst || Boolean(hostel.gstEnabled));
 
   const gstRate = Number(options.gstRate ?? primaryStay.gstRate ?? hostel.gstRate ?? 12);
-  // Stays already booked with GST already include tax in totalAmount; always back-calculate (taxInclusive = true)
-  // so GST is never doubled on top of an already-taxed tariff!
   const taxInclusive = options.taxInclusive !== undefined
     ? Boolean(options.taxInclusive)
-    : (staysAlreadyHaveGst ? true : (hostel.taxInclusive !== undefined ? Boolean(hostel.taxInclusive) : true));
+    : (staysAlreadyHaveGst ? !staysHaveExclusiveGst : (hostel.taxInclusive !== undefined ? Boolean(hostel.taxInclusive) : true));
 
   // Inter-State (IGST) vs Intra-State (CGST + SGST) detection
   const hotelGstin = (hostel.gstin || '').trim().toUpperCase();
@@ -1141,7 +1159,8 @@ export const calculateMergedInvoiceData = (stays = [], payments = [], options = 
     const charges = Array.isArray(s.charges) ? s.charges : [];
     const chargesTotal = charges.reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
     const roomTot = Number(s.totalAmount) || 0;
-    return Math.max(0, roomTot - chargesTotal);
+    const exclusiveTax = (!taxInclusive && s.gstApplied && s.gstType === 'exclusive') ? (Number(s.taxAmount) || 0) : 0;
+    return Math.max(0, Math.round((roomTot - chargesTotal - exclusiveTax) * 100) / 100);
   });
   const totalRentSum = rawRents.reduce((sum, r) => sum + r, 0);
 

@@ -543,8 +543,14 @@ const InvoiceModal = ({ stay, payments = [], onClose }) => {
               <div className="border-t sm:border-t-0 sm:border-l sm:pl-6 border-gray-100 space-y-2 text-xs">
                 <div className="flex justify-between text-gray-600 font-semibold">
                   <span>Sub Total:</span>
-                  <span className="font-mono">₹{inv.totalBilled.toLocaleString('en-IN')}</span>
+                  <span className="font-mono">₹{(inv.subTotal ?? inv.totalBilled).toLocaleString('en-IN')}</span>
                 </div>
+                {inv.discountAmount > 0 && (
+                  <div className="flex justify-between text-emerald-700 font-semibold">
+                    <span>Discount:</span>
+                    <span className="font-mono">-₹{inv.discountAmount.toLocaleString('en-IN')}</span>
+                  </div>
+                )}
 
                 {gstEnabled ? (
                   taxInclusive ? (
