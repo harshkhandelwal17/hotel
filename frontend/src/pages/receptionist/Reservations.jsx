@@ -327,6 +327,7 @@ export default function Reservations() {
         setForm((prev) => ({
           ...prev,
           guestName: prev.guestName || hit.fullName || '',
+          guestEmail: prev.guestEmail || hit.email || '',
           guestAddress: prev.guestAddress || hit.address || '',
           idProofType: hit.idProofType || prev.idProofType,
           idProofNumber: prev.idProofNumber || hit.idProofNumber || '',
@@ -476,15 +477,15 @@ export default function Reservations() {
     setGuestLookupHit(null);
     setErrorMsg('');
     const roomIds = Array.isArray(r.rooms) && r.rooms.length > 0
-      ? r.rooms.map((rm) => rm?._id || rm)
+      ? r.rooms.map((rm) => String(rm?._id || rm))
       : r.room
-        ? [r.room?._id || r.room]
+        ? [String(r.room?._id || r.room)]
         : [];
     const savedRoomRates = {};
     if (Array.isArray(r.roomRates)) {
       r.roomRates.forEach((rr) => {
         const id = rr?.room?._id || rr?.room;
-        if (id) savedRoomRates[id] = String(rr.ratePerNight ?? '');
+        if (id) savedRoomRates[String(id)] = String(rr.ratePerNight ?? '');
       });
     }
     const inferredMode = roomIds.length <= 1
@@ -498,7 +499,7 @@ export default function Reservations() {
         ? String(savedRoomRates[roomIds[0]] ?? (r.ratePerNight ? Math.round((Number(r.ratePerNight) / roomIds.length) * 100) / 100 : ''))
         : '';
 
-    setShowCorporateFields(Boolean(r.companyName || r.gstin || r.externalBookingRef));
+    setShowCorporateFields(Boolean(r.companyName || r.gstin || r.externalBookingRef || r.expectedArrivalTime));
     setModalRoomTypeFilter('All');
     setForm({
       selectedRooms: roomIds,
@@ -863,6 +864,7 @@ export default function Reservations() {
         if (res.data?.success) {
           setShowModal(false);
           apiCache.invalidate('rooms');
+          apiCache.invalidate('reservations');
           fetchReservations();
           if (viewMode === 'calendar') fetchCalendar();
         }
@@ -871,6 +873,7 @@ export default function Reservations() {
         if (res.data?.success) {
           setShowModal(false);
           apiCache.invalidate('rooms');
+          apiCache.invalidate('reservations');
           fetchReservations();
           if (viewMode === 'calendar') fetchCalendar();
           // Open live voucher preview immediately so receptionist can print PDF or send WhatsApp!
@@ -898,6 +901,7 @@ export default function Reservations() {
       if (res.data?.success) {
         setAdvanceModalRes(null);
         setAdvForm({ amount: '', paymentMethod: 'UPI', reference: '', note: '' });
+        apiCache.invalidate('reservations');
         fetchReservations();
         if (viewMode === 'calendar') fetchCalendar();
       }
@@ -920,6 +924,7 @@ export default function Reservations() {
       });
       setCancelModalRes(null);
       apiCache.invalidate('rooms');
+      apiCache.invalidate('reservations');
       fetchReservations();
       if (viewMode === 'calendar') fetchCalendar();
     } catch (err) {
@@ -1835,13 +1840,13 @@ export default function Reservations() {
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <div>
                     <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Mobile Number *</label>
                     <input
                       type="tel"
                       required
-                      placeholder="10-digit mobile (auto-fills repeat guest)"
+                      placeholder="10-digit mobile"
                       value={form.guestPhone}
                       onChange={(e) => {
                         setForm({ ...form, guestPhone: e.target.value });
@@ -1862,12 +1867,22 @@ export default function Reservations() {
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Guest Email / City</label>
+                    <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Guest City</label>
                     <input
                       type="text"
-                      placeholder="City or Email (optional)"
+                      placeholder="City (optional)"
                       value={form.guestCity}
                       onChange={(e) => setForm({ ...form, guestCity: e.target.value })}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Guest Email</label>
+                    <input
+                      type="email"
+                      placeholder="Email (optional)"
+                      value={form.guestEmail}
+                      onChange={(e) => setForm({ ...form, guestEmail: e.target.value })}
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:bg-white"
                     />
                   </div>
@@ -1930,7 +1945,7 @@ export default function Reservations() {
                     {showCorporateFields ? '− Hide Corporate GST / OTA Ref / Arrival Time' : '+ Add Corporate GSTIN / OTA Ref / Arrival Time'}
                   </button>
                   {showCorporateFields && (
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-2.5 p-3 bg-slate-50 rounded-2xl border border-slate-200/80">
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 mt-2.5 p-3 bg-slate-50 rounded-2xl border border-slate-200/80">
                       <div>
                         <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Company Name</label>
                         <input
@@ -1952,12 +1967,22 @@ export default function Reservations() {
                         />
                       </div>
                       <div>
-                        <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">OTA / Ref # or ETA</label>
+                        <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">OTA / Booking Ref #</label>
                         <input
                           type="text"
-                          placeholder="e.g. MMT-98231 or 2:00 PM"
+                          placeholder="e.g. MMT-98231"
                           value={form.externalBookingRef}
                           onChange={(e) => setForm({ ...form, externalBookingRef: e.target.value })}
+                          className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Expected Arrival (ETA)</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. 2:00 PM"
+                          value={form.expectedArrivalTime}
+                          onChange={(e) => setForm({ ...form, expectedArrivalTime: e.target.value })}
                           className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold"
                         />
                       </div>

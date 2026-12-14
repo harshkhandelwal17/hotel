@@ -100,6 +100,14 @@ const CheckIn = () => {
     return s >= 1 && s <= 3 ? s : 1;
   });
 
+  const [allRooms, setAllRooms] = useState(() => {
+    try {
+      const prop = localStorage.getItem('adminGlobalProperty') || 'all';
+      const cached = apiCache.get(`rooms_${prop}`);
+      if (Array.isArray(cached)) return cached;
+    } catch (_) {}
+    return [];
+  });
   const [rooms, setRooms] = useState(() => {
     try {
       const prop = localStorage.getItem('adminGlobalProperty') || 'all';
@@ -404,9 +412,9 @@ const CheckIn = () => {
 
         setLinkedReservation(rv);
         const roomIds = Array.isArray(rv.rooms) && rv.rooms.length > 0
-          ? rv.rooms.map((rm) => rm?._id || rm)
+          ? rv.rooms.map((rm) => String(rm?._id || rm))
           : rv.room
-            ? [rv.room?._id || rv.room]
+            ? [String(rv.room?._id || rv.room)]
             : [];
 
         if (roomIds.length > 1) {
@@ -455,13 +463,14 @@ const CheckIn = () => {
         const primaryGuest = {
           fullName: rv.guestName || gProfile.fullName || '',
           mobileNumber: normPhone,
+          email: rv.guestEmail || gProfile.email || '',
           idProofType: gProfile.idProofType || rv.idProofType || 'Aadhaar',
           idProofNumber: gProfile.idProofNumber || rv.idProofNumber || '',
           idProofImage: gProfile.idProofImage || '',
           idProofImageBack: gProfile.idProofImageBack || '',
           gender: gProfile.gender || '',
           dateOfBirth: gProfile.dateOfBirth || '',
-          address: rv.guestAddress || gProfile.address || '',
+          address: [rv.guestAddress, rv.guestCity].filter(Boolean).join(', ') || gProfile.address || '',
           companyName: rv.companyName || gProfile.companyName || '',
           gstin: rv.gstin || gProfile.gstin || '',
           ledgerBalance: gProfile.ledgerBalance || 0,
@@ -735,6 +744,7 @@ const CheckIn = () => {
       const cacheKey = `rooms_${globalProperty}`;
       const cached = apiCache.get(cacheKey);
       if (cached && !forceSpinner) {
+        setAllRooms(cached);
         setRooms(cached.filter((room) => room.status === 'Active' && !room.isOccupied));
         setLoadingRooms(false); // Instant render in 0ms!
       } else if (!cached) {
@@ -765,10 +775,11 @@ const CheckIn = () => {
           })
           .catch(() => {});
 
-        const allRooms = (await roomsPromise) ?? apiCache.get(cacheKey);
-        if (Array.isArray(allRooms)) {
+        const fetchedRooms = (await roomsPromise) ?? apiCache.get(cacheKey);
+        if (Array.isArray(fetchedRooms)) {
+          setAllRooms(fetchedRooms);
           setRooms(
-            allRooms.filter(
+            fetchedRooms.filter(
               (room) => room.status === 'Active' && !room.isOccupied
             )
           );
@@ -806,21 +817,58 @@ const CheckIn = () => {
     (room) => room._id === stayInfo.room
   );
 
-  const currentHostel = activeHostel || (typeof selectedRoomDetails?.hostel === 'object' ? selectedRoomDetails.hostel : null);
+  const resolveRoomMeta = useCallback((rId) => {
+    const idStr = String(rId || '');
+    const vacantDoc = rooms.find((r) => String(r._id) === idStr);
+    if (vacantDoc) return { ...vacantDoc, isVacant: true };
+    const fullDoc = allRooms.find((r) => String(r._id) === idStr);
+    if (fullDoc) return { ...fullDoc, isVacant: false };
+    const resRooms = Array.isArray(linkedReservation?.rooms) ? linkedReservation.rooms : [];
+    const resMatch = resRooms.find((rm) => String(rm?._id || rm) === idStr);
+    if (resMatch && typeof resMatch === 'object') return { ...resMatch, isVacant: false };
+    if (linkedReservation?.room && String(linkedReservation.room?._id || linkedReservation.room) === idStr && typeof linkedReservation.room === 'object') {
+      return { ...linkedReservation.room, isVacant: false };
+    }
+    const rateMatch = Array.isArray(linkedReservation?.roomRates)
+      ? linkedReservation.roomRates.find((rr) => String(rr?.room?._id || rr?.room) === idStr)
+      : null;
+    if (rateMatch) {
+      return { _id: idStr, roomNumber: rateMatch.roomNumber || '—', roomType: rateMatch.roomType || '', isVacant: false };
+    }
+    return { _id: idStr, roomNumber: idStr.slice(-4), roomType: '', isVacant: false };
+  }, [rooms, allRooms, linkedReservation]);
+
+  const linkedHostelObj = typeof linkedReservation?.hostel === 'object' ? linkedReservation.hostel : null;
+  const linkedHostelId = linkedHostelObj?._id ? String(linkedHostelObj._id) : (linkedReservation?.hostel ? String(linkedReservation.hostel) : '');
+
+  const currentHostel = activeHostel
+    || (typeof selectedRoomDetails?.hostel === 'object' ? selectedRoomDetails.hostel : null)
+    || linkedHostelObj
+    || (typeof allRooms.find((r) => String(r._id) === String(groupSelectedRooms[0]))?.hostel === 'object'
+      ? allRooms.find((r) => String(r._id) === String(groupSelectedRooms[0])).hostel
+      : null)
+    || (typeof rooms[0]?.hostel === 'object' ? rooms[0].hostel : null);
+
+  const scopedVacantRooms = useMemo(() => {
+    const base = rooms.filter((r) => !r.isOccupied);
+    if (linkedHostelId && globalProperty === 'all') {
+      return base.filter((r) => String(r.hostel?._id || r.hostel || '') === linkedHostelId);
+    }
+    return base;
+  }, [rooms, linkedHostelId, globalProperty]);
 
   const availableFloors = useMemo(() => {
     const floorMap = {};
-    rooms.filter(r => !r.isOccupied).forEach(r => {
+    scopedVacantRooms.forEach(r => {
       const fl = (r.floor || '1').toString().trim();
       floorMap[fl] = (floorMap[fl] || 0) + 1;
     });
     return Object.entries(floorMap).map(([floor, count]) => ({ floor, count }));
-  }, [rooms]);
+  }, [scopedVacantRooms]);
 
   const availableRoomTypes = useMemo(() => {
     const typeMap = {};
-    rooms
-      .filter((r) => !r.isOccupied)
+    scopedVacantRooms
       .filter((r) => {
         if (selectedFloorFilter === 'All') return true;
         return (r.floor || '1').toString().trim() === selectedFloorFilter;
@@ -830,11 +878,10 @@ const CheckIn = () => {
         typeMap[rt] = (typeMap[rt] || 0) + 1;
       });
     return Object.entries(typeMap).map(([roomType, count]) => ({ roomType, count }));
-  }, [rooms, selectedFloorFilter]);
+  }, [scopedVacantRooms, selectedFloorFilter]);
 
   const filteredRooms = useMemo(() => {
-    return rooms
-      .filter((r) => !r.isOccupied)
+    return scopedVacantRooms
       .filter((r) => {
         if (selectedFloorFilter !== 'All') {
           const fl = (r.floor || '1').toString().trim();
@@ -853,7 +900,7 @@ const CheckIn = () => {
         }
         return true;
       });
-  }, [rooms, selectedFloorFilter, selectedRoomTypeFilter, roomSearchQuery]);
+  }, [scopedVacantRooms, selectedFloorFilter, selectedRoomTypeFilter, roomSearchQuery]);
 
   const expectedOutPreviewFormatted = useMemo(() => {
     if (stayInfo.isAlreadyCheckedOut && stayInfo.actualCheckOutDate) {
@@ -958,7 +1005,7 @@ const CheckIn = () => {
   const rawHostel =
     globalProperty !== 'all' && globalProperty
       ? globalProperty
-      : selectedRoomDetails?.hostel || user?.assignedHostel || (rooms.length > 0 ? rooms[0]?.hostel : '');
+      : linkedHostelId || selectedRoomDetails?.hostel || user?.assignedHostel || (rooms.length > 0 ? rooms[0]?.hostel : '');
 
   const hostelId =
     typeof rawHostel === 'object' && rawHostel !== null
@@ -2459,7 +2506,7 @@ const CheckIn = () => {
           commissionPhone: stayInfo.commissionPhone || '',
           commissionAmount: Number(stayInfo.commissionAmount) || 0,
           reservationId: linkedReservation?._id || undefined,
-          notes: ''
+          notes: (linkedReservation?.specialRequests || linkedReservation?.notes || '').trim()
         };
 
         const groupRes = await axios.post(`${API}/api/stays/group-checkin`, groupPayload);
@@ -2921,11 +2968,32 @@ const CheckIn = () => {
                     </div>
                     {!loadingRooms && (isGroupMode
                       ? groupSelectedRooms.some((id) => !rooms.some((r) => r._id === id))
-                      : !selectedRoomDetails) && (
-                      <div className="text-[11px] font-black text-amber-300 bg-amber-500/15 border border-amber-400/30 rounded-lg px-2.5 py-1 mt-1">
-                        ⚠️ Reserved room ({linkedReservation.room?.roomNumber || 'assigned'}) is currently occupied by an active guest. Check out the previous guest first or pick an alternate vacant room below.
-                      </div>
-                    )}
+                      : !selectedRoomDetails) && (() => {
+                      const occupiedList = isGroupMode
+                        ? groupSelectedRooms.filter((id) => !rooms.some((r) => r._id === id)).map((id) => resolveRoomMeta(id))
+                        : [resolveRoomMeta(stayInfo.room)];
+                      const occupiedLabels = occupiedList.map((rm) => rm.roomNumber).filter(Boolean).join(', ') || 'assigned';
+                      return (
+                        <div className="text-[11px] font-black text-amber-200 bg-amber-500/15 border border-amber-400/30 rounded-lg px-2.5 py-1.5 mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            ⚠️ Reserved room{occupiedList.length > 1 ? 's' : ''} ({occupiedLabels}) {occupiedList.length > 1 ? 'are' : 'is'} currently occupied by an active guest. Check out the previous guest first or pick alternate vacant room(s) below.
+                          </span>
+                          {isGroupMode && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const remaining = groupSelectedRooms.filter((id) => rooms.some((r) => r._id === id));
+                                setGroupSelectedRooms(remaining);
+                                setStayInfo((p) => ({ ...p, room: remaining[0] || '' }));
+                              }}
+                              className="px-2 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-black hover:bg-amber-300 cursor-pointer shrink-0"
+                            >
+                              Remove Occupied ({occupiedLabels})
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                   <button
                     type="button"
@@ -3440,7 +3508,7 @@ const CheckIn = () => {
                       2. Select Room
                     </h2>
                     <span className="text-xs font-black text-emerald-800 bg-emerald-100 px-3 py-1 rounded-full">
-                      {rooms.filter((r) => !r.isOccupied).length} Vacant
+                      {scopedVacantRooms.length} Vacant
                     </span>
 
                     {/* SINGLE vs MULTI-ROOM / GROUP SWITCH */}
@@ -3594,18 +3662,35 @@ const CheckIn = () => {
                             </span>
                           ) : (
                             groupSelectedRooms.map(rId => {
-                              const rDoc = rooms.find(r => r._id === rId);
+                              const rMeta = resolveRoomMeta(rId);
                               return (
                                 <span
                                   key={rId}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-purple-300 text-xs font-black text-purple-950 shadow-2xs"
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-black shadow-2xs ${
+                                    rMeta.isVacant
+                                      ? 'bg-white border-purple-300 text-purple-950'
+                                      : 'bg-amber-50 border-amber-300 text-amber-950'
+                                  }`}
                                 >
-                                  Room {rDoc?.roomNumber || rId}
+                                  Room {rMeta.roomNumber}
+                                  {!rMeta.isVacant && (
+                                    <span className="text-[9px] font-black px-1 py-0.2 bg-rose-100 text-rose-700 rounded">
+                                      Occupied
+                                    </span>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      toggleGroupRoom(rDoc || { _id: rId });
+                                      if (rMeta.isVacant) {
+                                        toggleGroupRoom(rMeta);
+                                      } else {
+                                        setGroupSelectedRooms((prev) => {
+                                          const next = prev.filter((x) => x !== rId);
+                                          setStayInfo((p) => ({ ...p, room: next[0] || '' }));
+                                          return next;
+                                        });
+                                      }
                                     }}
                                     className="text-purple-400 hover:text-rose-600 cursor-pointer ml-1 text-sm font-black leading-none"
                                     title="Remove room"
@@ -3635,7 +3720,7 @@ const CheckIn = () => {
                           : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
                       }`}
                     >
-                      All ({rooms.filter((r) => !r.isOccupied).length})
+                      All ({scopedVacantRooms.length})
                     </button>
                     {availableFloors.map(({ floor, count }) => (
                       <button
@@ -3696,7 +3781,7 @@ const CheckIn = () => {
                 ) : filteredRooms.length === 0 ? (
                   <div className="text-center py-12 bg-amber-50 text-amber-800 rounded-2xl font-bold text-sm space-y-2">
                     <div>
-                      {rooms.filter((r) => !r.isOccupied).length === 0
+                      {scopedVacantRooms.length === 0
                         ? 'No vacant rooms available right now. All rooms are booked.'
                         : 'No rooms match this floor, room type, or search.'}
                     </div>
@@ -3798,7 +3883,31 @@ const CheckIn = () => {
 
                 {/* SELECTED ROOM STATUS BANNER */}
                 <div className="p-3 rounded-xl bg-gray-800/80 border border-gray-700/60 flex items-center justify-between gap-2">
-                  {selectedRoomDetails ? (
+                  {isGroupMode ? (
+                    groupSelectedRooms.length > 0 ? (
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="w-2 h-2 rounded-full bg-purple-400 animate-pulse"></span>
+                          <h4 className="font-black text-sm text-white tracking-wide truncate">
+                            Group • {groupSelectedRooms.map((id) => `Rm ${resolveRoomMeta(id).roomNumber}`).join(', ')}
+                          </h4>
+                          {groupSelectedRooms.some((id) => !resolveRoomMeta(id).isVacant) && (
+                            <span className="text-[9.5px] bg-rose-500/20 text-rose-300 border border-rose-500/40 font-black px-1.5 py-0.5 rounded">
+                              Room Occupied
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] font-bold text-gray-400 mt-0.5 truncate">
+                          {stayInfo.occupants} Occupant{Number(stayInfo.occupants) > 1 ? 's' : ''} • {groupName || groupType || 'Group Booking'}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2 py-1 text-amber-300">
+                        <Bed size={16} className="animate-bounce" />
+                        <span className="text-xs font-black">👈 Select rooms for Group</span>
+                      </div>
+                    )
+                  ) : selectedRoomDetails ? (
                     <div>
                       <div className="flex items-center gap-1.5">
                         <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
@@ -3820,7 +3929,7 @@ const CheckIn = () => {
                     </div>
                   )}
 
-                  {selectedRoomDetails && (
+                  {!isGroupMode && selectedRoomDetails && (
                     <div className="text-right">
                       <span className="text-[9px] uppercase tracking-wider text-gray-400 block font-bold">Standard</span>
                       <span className="text-xs font-black text-white font-mono">
@@ -3885,15 +3994,30 @@ const CheckIn = () => {
                       <span className="font-black text-white">{groupSelectedRooms.length} Rooms</span>
                     </div>
                     <div className="text-[11px] font-bold text-purple-200/90 truncate">
-                      {groupSelectedRooms.map(id => rooms.find(r => r._id === id)?.roomNumber).filter(Boolean).map(n => `Room ${n}`).join(', ')}
+                      {groupSelectedRooms.map((id) => `Room ${resolveRoomMeta(id).roomNumber}`).join(', ')}
                     </div>
-                    {Array.isArray(linkedReservation?.roomRates) && linkedReservation.roomRates.length > 1 && (
-                      <div className="flex flex-wrap gap-1 pt-1">
-                        {linkedReservation.roomRates.map((rr, idx) => (
-                          <span key={idx} className="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-900/80 border border-purple-700/70 text-purple-100">
-                            Rm {rr.roomNumber || idx + 1}: ₹{Number(rr.ratePerNight || 0).toLocaleString('en-IN')}/N
-                          </span>
-                        ))}
+                    {Array.isArray(linkedReservation?.roomRates) && linkedReservation.roomRates.length > 0 && (
+                      <div className="space-y-1 pt-1">
+                        <div className="flex flex-wrap gap-1">
+                          {linkedReservation.roomRates.map((rr, idx) => (
+                            <span key={idx} className="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-900/80 border border-purple-700/70 text-purple-100">
+                              Rm {rr.roomNumber || idx + 1}: ₹{Number(rr.ratePerNight || 0).toLocaleString('en-IN')}/N
+                            </span>
+                          ))}
+                        </div>
+                        {(Number(linkedReservation.extraCharges) > 0 || Number(linkedReservation.discount) > 0 || Number(linkedReservation.taxAmount) > 0) && (
+                          <div className="text-[10px] font-bold text-purple-200/80 flex flex-wrap gap-x-2">
+                            {Number(linkedReservation.extraCharges) > 0 && (
+                              <span>+ Extra: ₹{Number(linkedReservation.extraCharges).toLocaleString('en-IN')}</span>
+                            )}
+                            {Number(linkedReservation.discount) > 0 && (
+                              <span className="text-emerald-300">- Disc: ₹{Number(linkedReservation.discount).toLocaleString('en-IN')}</span>
+                            )}
+                            {Number(linkedReservation.taxAmount) > 0 && (
+                              <span>GST ({linkedReservation.gstRate}% {linkedReservation.gstType}): ₹{Number(linkedReservation.taxAmount).toLocaleString('en-IN')}</span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -5830,7 +5954,7 @@ const CheckIn = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                 {groupSelectedRooms.map((rId, idx) => {
-                  const rDoc = rooms.find(r => r._id === rId);
+                  const rDoc = resolveRoomMeta(rId);
                   const rNum = rDoc?.roomNumber || `Room ${idx + 1}`;
                   const assignment = groupRoomAssignments[rId] || { sameAsBooker: true, guestName: '', guestMobile: '' };
                   const isLeaderRoom = idx === 0;

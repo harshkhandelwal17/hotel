@@ -69,6 +69,13 @@ export function getReservationRoomsList(r) {
   if (r?.room && typeof r.room === 'object') {
     return [r.room];
   }
+  if (Array.isArray(r?.roomRates) && r.roomRates.length > 0) {
+    return r.roomRates.map((rr) => ({
+      _id: rr.room,
+      roomNumber: rr.roomNumber,
+      roomType: rr.roomType
+    }));
+  }
   return [];
 }
 
@@ -97,6 +104,13 @@ export function getReservationWhatsAppUrl(r) {
     r.status === 'Cancelled' ? '❌ *BOOKING CANCELLED*' :
     `📋 *BOOKING STATUS: ${r.status}*`;
 
+  const roomRatesList = Array.isArray(r.roomRates) ? r.roomRates : [];
+  const rateBreakdownText = roomRatesList.length > 1
+    ? (roomRatesList.every((rr) => Number(rr.ratePerNight) === Number(roomRatesList[0]?.ratePerNight))
+      ? `₹${Number(roomRatesList[0]?.ratePerNight || 0).toLocaleString('en-IN')}/room × ${roomRatesList.length} rooms = ₹${(Number(r.ratePerNight) || 0).toLocaleString('en-IN')}/night`
+      : roomRatesList.map((rr) => `Rm ${rr.roomNumber}: ₹${Number(rr.ratePerNight || 0).toLocaleString('en-IN')}/N`).join(', '))
+    : (Number(r.ratePerNight) > 0 ? `₹${Number(r.ratePerNight).toLocaleString('en-IN')}/night` : '');
+
   const lines = [
     `🏨 *${hotelName.toUpperCase()}*`,
     statusEmoji,
@@ -105,6 +119,7 @@ export function getReservationWhatsAppUrl(r) {
     `👤 *Guest:* ${r.guestName}${r.companyName ? ` (${r.companyName})` : ''}`,
     (r.isGroupBooking || roomDocs.length > 1) ? `🏢 *Group:* ${r.groupName || `${r.guestName}'s Group`}${r.groupType ? ` (${r.groupType})` : ''} • ${roomDocs.length} Rooms` : '',
     `🛏️ *Room:* Room ${roomNumbers} (${roomTypes})`,
+    rateBreakdownText ? `🏷️ *Room Tariff:* ${rateBreakdownText}` : '',
     `👥 *Guests:* ${r.adults || r.occupants || 1} Adult(s)${Number(r.children) > 0 ? `, ${r.children} Child(ren)` : ''}`,
     `🍽️ *Meal Plan:* ${MEAL_PLAN_SHORT[r.mealPlan] || 'Room Only (EP)'}`,
     ``,
@@ -112,6 +127,9 @@ export function getReservationWhatsAppUrl(r) {
     `📅 *Check-Out:* ${outStr}`,
     `🌙 *Duration:* ${nights} Night${nights > 1 ? 's' : ''}`,
     `────────────────────`,
+    Number(r.extraCharges) > 0 ? `➕ *Extra / Add-on:* ₹${Number(r.extraCharges).toLocaleString('en-IN')}${r.extraChargesNote ? ` (${r.extraChargesNote})` : ''}` : '',
+    Number(r.discount) > 0 ? `🎁 *Discount:* -₹${Number(r.discount).toLocaleString('en-IN')}` : '',
+    Number(r.taxAmount) > 0 ? `🧾 *GST (${r.gstRate || 0}% ${r.gstType === 'inclusive' ? 'Incl.' : 'Excl.'}):* ₹${Number(r.taxAmount).toLocaleString('en-IN')}` : '',
     `💰 *Total Tariff:* ₹${total.toLocaleString('en-IN')}`,
     `✅ *Advance Paid:* ₹${adv.toLocaleString('en-IN')}${adv > 0 && r.paymentMethod ? ` (${r.paymentMethod})` : ''}`,
     `📌 *Balance at Check-In:* ₹${due.toLocaleString('en-IN')}`,
@@ -672,12 +690,12 @@ export function buildReservationVoucherHtml(r, options = {}) {
       <table class="tariff-table">
         <thead>
           <tr>
-            <th style="width: 6%;">#</th>
-            <th style="width: 46%;">Particulars / Accommodation Description</th>
-            <th style="width: 12%;">SAC</th>
+            <th style="width: 5%;">#</th>
+            <th style="width: 41%;">Particulars / Accommodation Description</th>
+            <th style="width: 10%;">SAC</th>
             <th style="width: 14%;">Nights</th>
-            <th class="right" style="width: 11%;">Rate</th>
-            <th class="right" style="width: 11%;">Amount</th>
+            <th class="right" style="width: 16%;">Rate</th>
+            <th class="right" style="width: 14%;">Amount</th>
           </tr>
         </thead>
         <tbody>
@@ -724,9 +742,15 @@ export function buildReservationVoucherHtml(r, options = {}) {
 
         <div class="totals-box">
           <div class="tot-row">
-            <span>Accommodation Subtotal:</span>
-            <span class="mono"><b>₹${(roomSubtotal + extraCharges).toLocaleString('en-IN')}</b></span>
+            <span>Room Subtotal${gstType === 'inclusive' && gstRate > 0 ? ' (Incl. GST)' : ''}:</span>
+            <span class="mono"><b>₹${roomSubtotal.toLocaleString('en-IN')}</b></span>
           </div>
+          ${extraCharges > 0 ? `
+          <div class="tot-row">
+            <span>Extra / Add-on Charges:</span>
+            <span class="mono"><b>+ ₹${extraCharges.toLocaleString('en-IN')}</b></span>
+          </div>
+          ` : ''}
           ${discount > 0 ? `
           <div class="tot-row" style="color: #047857;">
             <span>Special Discount:</span>
