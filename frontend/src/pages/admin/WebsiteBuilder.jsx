@@ -342,7 +342,7 @@ export default function WebsiteBuilder() {
   const bs = website.bookingSettings || {};
 
   return (
-    <div className="max-w-[1360px] mx-auto w-full space-y-5 pb-24">
+    <div className="max-w-[1520px] mx-auto w-full space-y-5 pb-24">
       {/* ─── TOP STUDIO HEADER ─── */}
       <div className="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200 shadow-2xs flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div className="space-y-1">

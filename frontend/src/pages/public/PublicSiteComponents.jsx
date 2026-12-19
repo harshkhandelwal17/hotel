@@ -25,7 +25,7 @@ function getAmenityIcon(title = '') {
   return Sparkles;
 }
 
-const CONTAINER = 'max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 w-full';
+const CONTAINER = 'max-w-[1480px] mx-auto px-4 sm:px-6 lg:px-10 xl:px-12 w-full';
 
 export function PublicNavbar({
   site,

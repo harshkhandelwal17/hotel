@@ -408,7 +408,7 @@ export default function PublicBookingEngine({
   }
 
   return (
-    <div className="max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14 space-y-8 w-full">
+    <div className="max-w-[1480px] mx-auto px-4 sm:px-6 lg:px-10 xl:px-12 py-10 sm:py-14 space-y-8 w-full">
       {/* Guided Stepper & Title */}
       <div className="border-b pb-6 flex flex-col lg:flex-row lg:items-end justify-between gap-5" style={{ borderColor: 'color-mix(in srgb, var(--site-primary) 12%, transparent)' }}>
         <div className="space-y-3">

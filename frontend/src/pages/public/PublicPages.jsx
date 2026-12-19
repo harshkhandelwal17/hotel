@@ -18,7 +18,7 @@ import {
 
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
 
-const CONTAINER = 'max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 w-full';
+const CONTAINER = 'max-w-[1480px] mx-auto px-4 sm:px-6 lg:px-10 xl:px-12 w-full';
 
 export function PublicRoomsPage({
   slug,
