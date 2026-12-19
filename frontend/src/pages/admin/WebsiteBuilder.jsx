@@ -1743,25 +1743,165 @@ export default function WebsiteBuilder() {
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold"
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Instagram URL</label>
                 <input
                   type="text"
+                  placeholder="https://instagram.com/yourhotel"
                   value={website.contact?.instagramUrl || ''}
                   onChange={(e) => updateNested('contact', 'instagramUrl', e.target.value)}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold"
                 />
               </div>
               <div>
-                <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">SEO Meta Title</label>
+                <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Facebook URL</label>
                 <input
                   type="text"
+                  placeholder="https://facebook.com/yourhotel"
+                  value={website.contact?.facebookUrl || ''}
+                  onChange={(e) => updateNested('contact', 'facebookUrl', e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold"
+                />
+              </div>
+            </div>
+
+            {/* Dedicated Google SEO & Social Share Configuration */}
+            <div className="pt-4 border-t border-slate-100 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-black uppercase tracking-wider text-slate-800">
+                  Google SEO, Schema.org &amp; Social Share Preview
+                </h3>
+                {website.slug && (
+                  <a
+                    href={`${API}/api/public/site/${website.slug}/sitemap.xml`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[10px] font-black uppercase text-indigo-700 hover:underline inline-flex items-center gap-1"
+                  >
+                    <ExternalLink size={11} /> View Sitemap XML
+                  </a>
+                )}
+              </div>
+
+              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-1">
+                <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                  Live Google Search Preview
+                </div>
+                <div className="text-xs text-emerald-700 font-medium truncate">
+                  {website.customDomain && website.domainStatus === 'verified'
+                    ? `https://${website.customDomain}`
+                    : fullLiveUrl}
+                </div>
+                <div className="text-sm font-bold text-indigo-700 leading-snug line-clamp-1">
+                  {website.seo?.metaTitle || `${website.brand?.displayName || hostelInfo?.name || 'Hotel'} | Official Direct Website`}
+                </div>
+                <div className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
+                  {website.seo?.metaDescription || website.hero?.subtitle || hostelInfo?.description || 'Direct hotel room booking with instant confirmation.'}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[10px] font-black uppercase text-slate-500">SEO Meta Title</label>
+                  <span className="text-[10px] font-bold text-slate-400">{(website.seo?.metaTitle || '').length} / 60</span>
+                </div>
+                <input
+                  type="text"
+                  placeholder="Hotel Name City | Official Direct Booking Website"
                   value={website.seo?.metaTitle || ''}
                   onChange={(e) => updateNested('seo', 'metaTitle', e.target.value)}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold"
                 />
               </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[10px] font-black uppercase text-slate-500">SEO Meta Description</label>
+                  <span className="text-[10px] font-bold text-slate-400">{(website.seo?.metaDescription || '').length} / 160</span>
+                </div>
+                <textarea
+                  rows={2}
+                  placeholder="Concise summary with location landmarks and direct booking benefits..."
+                  value={website.seo?.metaDescription || ''}
+                  onChange={(e) => updateNested('seo', 'metaDescription', e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Target Keywords (comma separated)</label>
+                <input
+                  type="text"
+                  placeholder="e.g. hotel in ujjain, hotel near mahakal temple, family suite ujjain"
+                  value={website.seo?.keywords || ''}
+                  onChange={(e) => updateNested('seo', 'keywords', e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Price Range (Schema.org)</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. ₹2,500 - ₹6,500"
+                    value={website.seo?.priceRange || ''}
+                    onChange={(e) => updateNested('seo', 'priceRange', e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Google Search Verification Code</label>
+                  <input
+                    type="text"
+                    placeholder="Optional Search Console meta content"
+                    value={website.seo?.googleSiteVerification || ''}
+                    onChange={(e) => updateNested('seo', 'googleSiteVerification', e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-black uppercase text-slate-500 mb-1">Social Share Image (WhatsApp / Facebook OG Image)</label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    placeholder="Defaults to Hero Photo if blank"
+                    value={website.seo?.ogImageUrl || ''}
+                    onChange={(e) => updateNested('seo', 'ogImageUrl', e.target.value)}
+                    className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold"
+                  />
+                  <label className="px-3 py-2 bg-slate-900 text-white rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer shrink-0">
+                    {uploadingKey === 'og_img' ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
+                    <span>Upload</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) =>
+                        handleUploadImage(e.target.files?.[0], 'og_img', (url) => updateNested('seo', 'ogImageUrl', url))
+                      }
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <label className="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-xl cursor-pointer">
+                <div>
+                  <div className="text-xs font-black text-slate-900">Allow Google &amp; Search Engine Indexing</div>
+                  <div className="text-[10.5px] font-semibold text-slate-500">
+                    Turn off only if this website is a private test draft.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={!website.seo?.noIndex}
+                  onChange={(e) => updateNested('seo', 'noIndex', !e.target.checked)}
+                  className="w-4 h-4 accent-slate-950"
+                />
+              </label>
             </div>
           </div>
 

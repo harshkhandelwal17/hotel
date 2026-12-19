@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { buildThemeStyle } from './siteTheme';
+import { buildHotelPageSeoMeta, applyDocumentSeo } from './siteSeo';
 import {
   PublicNavbar,
   PublicFooter,
@@ -95,17 +96,18 @@ export default function HotelWebsite({ customDomainHost = '' }) {
     };
   }, [routeSlug, customDomainHost]);
 
-  // Dynamic page title & meta description
+  // Dynamic per-page SEO, OpenGraph, Canonical & Schema.org JSON-LD
   useEffect(() => {
     if (!site) return;
-    const brandName = site.brand?.displayName || site.hostel?.name || 'Hotel Direct';
-    const title = site.seo?.metaTitle || `${brandName} | Official Direct Website`;
-    document.title = title;
-    const metaDesc = document.querySelector('meta[name="description"]');
-    if (metaDesc && site.seo?.metaDescription) {
-      metaDesc.setAttribute('content', site.seo.metaDescription);
-    }
-  }, [site]);
+    const seoMeta = buildHotelPageSeoMeta({
+      site,
+      roomCatalog,
+      activePage,
+      slug,
+      isCustomDomainMode,
+    });
+    applyDocumentSeo(seoMeta);
+  }, [site, roomCatalog, activePage, slug, isCustomDomainMode]);
 
   // Sync booking prefill from URL query parameters (?checkIn=...&checkOut=...&adults=...&roomType=...)
   useEffect(() => {

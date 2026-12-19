@@ -231,7 +231,12 @@ const hotelWebsiteSchema = new mongoose.Schema({
 
   seo: {
     metaTitle: { type: String, trim: true, default: '' },
-    metaDescription: { type: String, trim: true, default: '' }
+    metaDescription: { type: String, trim: true, default: '' },
+    keywords: { type: String, trim: true, default: '' },
+    ogImageUrl: { type: String, trim: true, default: '' },
+    priceRange: { type: String, trim: true, default: '' },
+    googleSiteVerification: { type: String, trim: true, default: '' },
+    noIndex: { type: Boolean, default: false }
   },
 
   updatedBy: {

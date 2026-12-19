@@ -7,7 +7,10 @@ const {
   createRazorpayOrderForSite,
   verifyRazorpayAndBook,
   bookPayAtHotel,
-  getPublicBookingVoucher
+  getPublicBookingVoucher,
+  getPublicSitemapXml,
+  getPublicRobotsTxt,
+  getPublicSeoCrawlerHtml
 } = require('../controllers/websiteController');
 
 const router = express.Router();
@@ -25,6 +28,10 @@ const bookingLimiter = createRateLimiter({
 });
 
 router.get('/resolve/by-host', readLimiter, getPublicSiteByHost);
+router.get('/resolve/seo-html', readLimiter, getPublicSeoCrawlerHtml);
+router.get('/:slug/sitemap.xml', readLimiter, getPublicSitemapXml);
+router.get('/:slug/robots.txt', readLimiter, getPublicRobotsTxt);
+router.get('/:slug/seo-html', readLimiter, getPublicSeoCrawlerHtml);
 router.get('/:slug', readLimiter, getPublicSite);
 router.get('/:slug/availability', readLimiter, getPublicAvailability);
 router.post('/:slug/razorpay/create-order', bookingLimiter, createRazorpayOrderForSite);

@@ -1357,8 +1357,213 @@ exports.getPublicBookingVoucher = async (req, res, next) => {
   }
 };
 
+function escMeta(val) {
+  return String(val || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function resolveSiteCanonicalBase(req, site) {
+  const incomingHost = normalizeDomainHostname(req.query.host || req.headers['x-forwarded-host'] || req.headers.host);
+  if (site?.customDomain && incomingHost && getDomainVariants(site.customDomain).includes(incomingHost)) {
+    return { baseUrl: `https://${site.customDomain}`, pathPrefix: '' };
+  }
+  if (site?.customDomain && site?.domainStatus === 'verified') {
+    return { baseUrl: `https://${site.customDomain}`, pathPrefix: '' };
+  }
+  const platformBase = (process.env.FRONTEND_URL || 'https://nxhotel.nexisparkx.com').replace(/\/+$/, '');
+  return { baseUrl: platformBase, pathPrefix: `/site/${site.slug}` };
+}
+
+function buildSitemapXmlString({ baseUrl, pathPrefix, updatedAt }) {
+  const lastmod = (updatedAt ? new Date(updatedAt) : new Date()).toISOString().split('T')[0];
+  const pages = [
+    { path: '', freq: 'weekly', priority: '1.0' },
+    { path: '/rooms', freq: 'daily', priority: '0.9' },
+    { path: '/amenities', freq: 'monthly', priority: '0.8' },
+    { path: '/gallery', freq: 'monthly', priority: '0.7' },
+    { path: '/about', freq: 'monthly', priority: '0.8' }
+  ];
+  const urls = pages
+    .map((p) => {
+      const loc = `${baseUrl}${pathPrefix}${p.path}` || baseUrl;
+      return `  <url>\n    <loc>${escMeta(loc)}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>${p.freq}</changefreq>\n    <priority>${p.priority}</priority>\n  </url>`;
+    })
+    .join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>`;
+}
+
+// @desc    Generate dynamic sitemap.xml for a hotel website (slug or incoming host)
+// @route   GET /api/public/site/:slug/sitemap.xml | GET /sitemap.xml
+// @access  Public
+exports.getPublicSitemapXml = async (req, res, next) => {
+  try {
+    let site;
+    if (req.params.slug) {
+      const loaded = await loadPublishedSiteBySlug(req.params.slug);
+      site = loaded.site;
+    } else {
+      const rawHost = req.query.host || req.headers['x-forwarded-host'] || req.headers.host;
+      const cleanHost = normalizeDomainHostname(rawHost);
+      const variants = getDomainVariants(cleanHost);
+      site = await HotelWebsite.findOne({ customDomain: { $in: variants }, isPublished: true }).lean();
+      if (!site) {
+        const allSites = await HotelWebsite.find({ isPublished: true, 'seo.noIndex': { $ne: true } })
+          .select('slug customDomain domainStatus updatedAt')
+          .lean();
+        const platformBase = (process.env.FRONTEND_URL || 'https://nxhotel.nexisparkx.com').replace(/\/+$/, '');
+        const lastmod = new Date().toISOString().split('T')[0];
+        const urlEntries = allSites.map((s) => {
+          const loc = s.customDomain && s.domainStatus === 'verified'
+            ? `https://${s.customDomain}`
+            : `${platformBase}/site/${s.slug}`;
+          const lm = (s.updatedAt ? new Date(s.updatedAt) : new Date()).toISOString().split('T')[0];
+          return `  <url>\n    <loc>${escMeta(loc)}</loc>\n    <lastmod>${lm}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.9</priority>\n  </url>`;
+        }).join('\n');
+        res.set('Content-Type', 'application/xml; charset=utf-8');
+        return res.status(200).send(
+          `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlEntries}\n</urlset>`
+        );
+      }
+    }
+
+    if (site?.seo?.noIndex) {
+      res.set('Content-Type', 'application/xml; charset=utf-8');
+      return res.status(200).send('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>');
+    }
+
+    const { baseUrl, pathPrefix } = resolveSiteCanonicalBase(req, site);
+    const xml = buildSitemapXmlString({ baseUrl, pathPrefix, updatedAt: site.updatedAt });
+    res.set('Content-Type', 'application/xml; charset=utf-8');
+    res.status(200).send(xml);
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Generate dynamic robots.txt for hotel website
+// @route   GET /api/public/site/:slug/robots.txt | GET /robots.txt
+// @access  Public
+exports.getPublicRobotsTxt = async (req, res, next) => {
+  try {
+    let site = null;
+    if (req.params.slug) {
+      const loaded = await loadPublishedSiteBySlug(req.params.slug);
+      site = loaded.site;
+    } else {
+      const rawHost = req.query.host || req.headers['x-forwarded-host'] || req.headers.host;
+      const cleanHost = normalizeDomainHostname(rawHost);
+      site = await HotelWebsite.findOne({ customDomain: { $in: getDomainVariants(cleanHost) }, isPublished: true }).lean();
+    }
+
+    res.set('Content-Type', 'text/plain; charset=utf-8');
+    if (site?.seo?.noIndex) {
+      return res.status(200).send('User-agent: *\nDisallow: /\n');
+    }
+
+    const { baseUrl, pathPrefix } = site
+      ? resolveSiteCanonicalBase(req, site)
+      : { baseUrl: (process.env.FRONTEND_URL || 'https://nxhotel.nexisparkx.com').replace(/\/+$/, ''), pathPrefix: '' };
+    const disallowPrefix = pathPrefix || '';
+    const sitemapUrl = site && req.params.slug
+      ? `${baseUrl}/api/public/site/${site.slug}/sitemap.xml`
+      : `${baseUrl}/sitemap.xml`;
+
+    res.status(200).send(
+      `User-agent: *\nAllow: ${pathPrefix || '/'}\nDisallow: ${disallowPrefix}/book\nDisallow: ${disallowPrefix}/booking/\nDisallow: /admin/\nDisallow: /login\nSitemap: ${sitemapUrl}\n`
+    );
+  } catch (err) {
+    next(err);
+  }
+};
+
+// @desc    Render SEO/OpenGraph HTML shell for search & social crawlers (WhatsApp / Google / Facebook)
+// @route   GET /api/public/site/:slug/seo-html | GET /api/public/site/resolve/seo-html
+// @access  Public
+exports.getPublicSeoCrawlerHtml = async (req, res, next) => {
+  try {
+    let loaded;
+    if (req.params.slug) {
+      loaded = await loadPublishedSiteBySlug(req.params.slug);
+    } else {
+      const cleanHost = normalizeDomainHostname(req.query.host || req.headers['x-forwarded-host'] || req.headers.host);
+      const siteDoc = await HotelWebsite.findOne({ customDomain: { $in: getDomainVariants(cleanHost) }, isPublished: true }).lean();
+      if (!siteDoc) return res.status(404).send('Not Found');
+      const hostelDoc = await Hostel.findById(siteDoc.hostel).select(HOSTEL_PUBLIC_FIELDS).lean();
+      if (!hostelDoc || !hostelDoc.isActive || hostelDoc.websiteEnabled === false) return res.status(404).send('Unavailable');
+      loaded = { site: siteDoc, hostel: hostelDoc };
+    }
+
+    const { site, hostel } = loaded;
+    const hotelName = site.brand?.displayName || hostel.name || 'Hotel';
+    const city = site.contact?.city || hostel.city || '';
+    const title = site.seo?.metaTitle || `${hotelName}${city ? ` — ${city}` : ''} | Official Direct Website`;
+    const description = site.seo?.metaDescription || site.hero?.subtitle || hostel.description || `Book rooms directly at ${hotelName}${city ? ` in ${city}` : ''}.`;
+    const keywords = site.seo?.keywords || '';
+    const ogImg = site.seo?.ogImageUrl || site.hero?.heroImageUrl || site.brand?.logoUrl || hostel.logo || '';
+    const { baseUrl, pathPrefix } = resolveSiteCanonicalBase(req, site);
+    const subPath = String(req.query.path || '').replace(/^\/+/, '');
+    const canonical = `${baseUrl}${pathPrefix}${subPath ? `/${subPath}` : ''}`;
+
+    const jsonLd = {
+      '@context': 'https://schema.org',
+      '@type': 'Hotel',
+      name: hotelName,
+      description,
+      url: canonical,
+      ...(ogImg ? { image: ogImg } : {}),
+      ...(site.contact?.phone || hostel.contactNumber ? { telephone: site.contact?.phone || hostel.contactNumber } : {}),
+      ...(site.contact?.email || hostel.email ? { email: site.contact?.email || hostel.email } : {}),
+      address: {
+        '@type': 'PostalAddress',
+        streetAddress: site.contact?.address || hostel.address || '',
+        addressLocality: city,
+        postalCode: site.contact?.pincode || hostel.pincode || '',
+        addressCountry: 'IN'
+      },
+      checkinTime: site.policies?.checkInTime || hostel.checkInTime || '12:00 PM',
+      checkoutTime: site.policies?.checkOutTime || hostel.checkOutTime || '11:00 AM'
+    };
+
+    res.set('Content-Type', 'text/html; charset=utf-8');
+    res.status(200).send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escMeta(title)}</title>
+  <meta name="description" content="${escMeta(description)}" />
+  ${keywords ? `<meta name="keywords" content="${escMeta(keywords)}" />` : ''}
+  <meta name="robots" content="${site.seo?.noIndex ? 'noindex, nofollow' : 'index, follow'}" />
+  <link rel="canonical" href="${escMeta(canonical)}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="${escMeta(hotelName)}" />
+  <meta property="og:title" content="${escMeta(title)}" />
+  <meta property="og:description" content="${escMeta(description)}" />
+  <meta property="og:url" content="${escMeta(canonical)}" />
+  ${ogImg ? `<meta property="og:image" content="${escMeta(ogImg)}" />` : ''}
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="${escMeta(title)}" />
+  <meta name="twitter:description" content="${escMeta(description)}" />
+  ${ogImg ? `<meta name="twitter:image" content="${escMeta(ogImg)}" />` : ''}
+  <script type="application/ld+json">${JSON.stringify(jsonLd)}</script>
+</head>
+<body>
+  <h1>${escMeta(hotelName)}</h1>
+  <p>${escMeta(description)}</p>
+  <a href="${escMeta(canonical)}">Visit Official Website</a>
+</body>
+</html>`);
+  } catch (err) {
+    next(err);
+  }
+};
+
 exports.calculatePublicQuote = calculatePublicQuote;
 exports.slugifyText = slugifyText;
 exports.normalizeDomainHostname = normalizeDomainHostname;
 exports.isValidCustomDomain = isValidCustomDomain;
 exports.getDomainVariants = getDomainVariants;
+exports.buildSitemapXmlString = buildSitemapXmlString;

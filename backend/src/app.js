@@ -91,10 +91,15 @@ app.use((req, res, next) => {
   next();
 });
 
+const websiteController = require('./controllers/websiteController');
+
 // Basic route
 app.get('/api/health', (req, res) => {
   res.status(200).json({ success: true, message: 'API is running...' });
 });
+
+app.get('/sitemap.xml', websiteController.getPublicSitemapXml);
+app.get('/robots.txt', websiteController.getPublicRobotsTxt);
 
 // Import Routes
 const authRoutes = require('./routes/authRoutes');
