@@ -48,6 +48,41 @@ const InvoiceModal = ({ stay, payments = [], onClose }) => {
   const [activeStaysList, setActiveStaysList] = useState([]);
   const [savingTax, setSavingTax] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [assignedInvState, setAssignedInvState] = useState({
+    gst: stay.gstInvoiceNumber || '',
+    nonGst: stay.nonGstInvoiceNumber || ''
+  });
+
+  const ensureOfficialInvoiceNumber = async (isGstMode) => {
+    const existing = isGstMode
+      ? (assignedInvState.gst || stay.gstInvoiceNumber)
+      : (assignedInvState.nonGst || stay.nonGstInvoiceNumber);
+    if (existing) return existing;
+
+    try {
+      const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
+      const res = await axios.post(`${API}/api/stays/${stay._id}/invoice-number`, {
+        gstEnabled: Boolean(isGstMode)
+      });
+      const d = res.data?.data || {};
+      if (d.gstInvoiceNumber) stay.gstInvoiceNumber = d.gstInvoiceNumber;
+      if (d.nonGstInvoiceNumber) stay.nonGstInvoiceNumber = d.nonGstInvoiceNumber;
+      if (d.gstInvoiceSeq !== undefined && stay.hostel && typeof stay.hostel === 'object') {
+        stay.hostel.gstInvoiceSeq = d.gstInvoiceSeq;
+      }
+      if (d.nonGstInvoiceSeq !== undefined && stay.hostel && typeof stay.hostel === 'object') {
+        stay.hostel.nonGstInvoiceSeq = d.nonGstInvoiceSeq;
+      }
+      setAssignedInvState({
+        gst: d.gstInvoiceNumber || assignedInvState.gst,
+        nonGst: d.nonGstInvoiceNumber || assignedInvState.nonGst
+      });
+      return d.invoiceNumber || '';
+    } catch (err) {
+      console.error('Failed to assign sequential invoice number:', err);
+      return '';
+    }
+  };
 
   const saveGstDetailsToStay = async () => {
     try {
@@ -57,10 +92,13 @@ const InvoiceModal = ({ stay, payments = [], onClose }) => {
       const cleanCompany = guestCompany.trim();
       const cleanAddress = billingAddress.trim();
       const currentRate = Number(gstRate) || 0;
-      const type = !gstEnabled || currentRate === 0 ? 'none' : (taxInclusive ? 'inclusive' : 'exclusive');
+      const isGstActive = gstEnabled && currentRate > 0;
+      const type = !isGstActive ? 'none' : (taxInclusive ? 'inclusive' : 'exclusive');
+
+      await ensureOfficialInvoiceNumber(isGstActive);
 
       const payload = {
-        gstApplied: gstEnabled && currentRate > 0,
+        gstApplied: isGstActive,
         gstRate: currentRate,
         gstType: type,
         taxAmount: inv.totalGst ?? inv.taxAmount ?? 0,
@@ -70,7 +108,6 @@ const InvoiceModal = ({ stay, payments = [], onClose }) => {
       };
 
       await axios.put(`${API}/api/stays/${stay._id}`, payload);
-      // Mutate local stay object in place so callers receive updated values
       stay.gstApplied = payload.gstApplied;
       stay.gstRate = payload.gstRate;
       stay.gstType = payload.gstType;
@@ -106,6 +143,8 @@ const InvoiceModal = ({ stay, payments = [], onClose }) => {
     };
   }, []);
 
+  const activeAssignedNumber = gstEnabled ? assignedInvState.gst : assignedInvState.nonGst;
+
   const invOptions = {
     gstEnabled,
     gstRate: Number(gstRate),
@@ -115,7 +154,8 @@ const InvoiceModal = ({ stay, payments = [], onClose }) => {
     billingAddress: billingAddress.trim(),
     discountAmount: Number(discountAmount) || 0,
     showPaymentHistory,
-    invoiceDate: effectiveInvoiceDate
+    invoiceDate: effectiveInvoiceDate,
+    ...(activeAssignedNumber ? { invoiceNumber: activeAssignedNumber } : {})
   };
 
   const inv = calculateInvoiceData(stay, payments, invOptions);
@@ -124,9 +164,18 @@ const InvoiceModal = ({ stay, payments = [], onClose }) => {
   const checkOutFormatted = format(new Date(outDate), 'dd MMM yyyy, hh:mm a');
   const waUrl = getStayWhatsAppUrl(stay, 'bill', invOptions);
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
+    const isGstActive = gstEnabled && Number(gstRate) > 0;
+    const assigned = await ensureOfficialInvoiceNumber(isGstActive);
     saveGstDetailsToStay();
-    printInvoice(stay, payments, invOptions);
+    printInvoice(stay, payments, { ...invOptions, ...(assigned ? { invoiceNumber: assigned } : {}) });
+  };
+
+  const handleWhatsAppShare = async () => {
+    const isGstActive = gstEnabled && Number(gstRate) > 0;
+    const assigned = await ensureOfficialInvoiceNumber(isGstActive);
+    const url = getStayWhatsAppUrl(stay, 'bill', { ...invOptions, ...(assigned ? { invoiceNumber: assigned } : {}) });
+    if (url) window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   return createPortal(
@@ -659,14 +708,13 @@ const InvoiceModal = ({ stay, payments = [], onClose }) => {
 
           <div className="flex items-center gap-2.5 w-full sm:w-auto">
             {waUrl && (
-              <a 
-                href={waUrl} 
-                target="_blank" 
-                rel="noreferrer"
-                className="flex-1 sm:flex-initial px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2 transition-all shadow-sm active:scale-95"
+              <button
+                type="button"
+                onClick={handleWhatsAppShare}
+                className="flex-1 sm:flex-initial px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2 transition-all shadow-sm active:scale-95 cursor-pointer"
               >
                 <Share2 size={15} /> WhatsApp Bill
-              </a>
+              </button>
             )}
 
             <button 

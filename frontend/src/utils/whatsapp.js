@@ -42,13 +42,12 @@ export const getStayWhatsAppUrl = (stay, type = 'bill', options = {}) => {
   const companyName = (options.guestCompany || stay.companyName || guest.companyName || '').trim();
   const gstin = (options.guestGstin || stay.gstin || guest.gstin || '').trim().toUpperCase();
 
-  // Invoice Number
-  const prefix = hostel.invoicePrefix || 'INV';
-  const stayDate = stay.createdAt ? new Date(stay.createdAt) : new Date();
-  const dateStr = format(stayDate, 'yyyyMMdd');
-  const roomStr = stay.room?.roomNumber || 'RM';
-  const idStr = stay._id ? stay._id.toString().slice(-4).toUpperCase() : '001';
-  const invoiceNumber = options.invoiceNumber || `${prefix}-${dateStr}-${roomStr}-${idStr}`;
+  // Official separate sequential Invoice Number (GST vs Non-GST)
+  const activePrefix = gstApplied ? (hostel.invoicePrefix || 'INV') : (hostel.nonGstInvoicePrefix || 'BIL');
+  const assignedNum = gstApplied ? stay.gstInvoiceNumber : stay.nonGstInvoiceNumber;
+  const nextSeqCount = ((gstApplied ? Number(hostel.gstInvoiceSeq) : Number(hostel.nonGstInvoiceSeq)) || 0) + 1;
+  const seqPreview = `${String(activePrefix).trim().toUpperCase()}-${String(nextSeqCount).padStart(3, '0')}`;
+  const invoiceNumber = options.invoiceNumber || assignedNum || seqPreview;
 
   let taxBreakdown = [];
   if (gstApplied && gstRate > 0) {

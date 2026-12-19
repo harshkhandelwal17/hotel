@@ -183,6 +183,21 @@ const hostelSchema = new mongoose.Schema({
     trim: true,
     default: 'INV'
   },
+  nonGstInvoicePrefix: {
+    type: String,
+    trim: true,
+    default: 'BIL'
+  },
+  gstInvoiceSeq: {
+    type: Number,
+    default: 0,
+    min: 0
+  },
+  nonGstInvoiceSeq: {
+    type: Number,
+    default: 0,
+    min: 0
+  },
   autoApplyGstOnCheckin: {
     type: Boolean,
     default: true

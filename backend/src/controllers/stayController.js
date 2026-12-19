@@ -12,6 +12,7 @@ const { sendWebPushToUsers } = require('../config/webPush');
 const { assertHostelAccess, getHostelFilter, userCanAccessHostel } = require('../utils/hostelAccess');
 const { recordLedgerImpact } = require('../utils/ledgerHelper');
 const { emitHotelEvent } = require('../services/realtimeHub');
+const { ensureStayInvoiceNumber, ensureMergedInvoiceNumber } = require('../utils/invoiceSequence');
 
 const OPEN_STATUSES = ['Upcoming', 'Active', 'Checkout Due', 'Overdue'];
 const VALID_SPLIT_METHODS = ['Cash', 'UPI', 'Card', 'Bank Transfer', 'Wallet', 'Khata', 'Other'];
@@ -456,11 +457,11 @@ exports.getStays = async (req, res, next) => {
     // Fast Financial & Operating Reports mode (no group rebalance write-lock, compact fields, capped at latest 1500 stays)
     if (req.query.reports === 'true') {
       const reportStays = await Stay.find(filter)
-        .select('guest coGuests hostel room checkInDate expectedCheckOutDate actualCheckOutDate status totalAmount paidAmount occupants commissionTo commissionAmount bookingNumber bookingSource gstApplied gstType gstRate taxAmount companyName gstin billingAddress charges createdBy createdAt')
+        .select('guest coGuests hostel room checkInDate expectedCheckOutDate actualCheckOutDate status totalAmount paidAmount occupants commissionTo commissionAmount bookingNumber bookingSource gstApplied gstType gstRate taxAmount gstInvoiceNumber nonGstInvoiceNumber mergedGstInvoiceNumber mergedNonGstInvoiceNumber companyName gstin billingAddress charges createdBy createdAt')
         .populate('guest', 'fullName mobileNumber idProofType idProofNumber address companyName gstin isForeignGuest nationality passportNumber visaNumber cFormNumber cFormStatus')
         .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber address isForeignGuest nationality passportNumber visaNumber cFormNumber cFormStatus')
         .populate('room', 'roomNumber roomType category')
-        .populate('hostel', 'name gstin state stateCode invoicePrefix laundryEnabled restaurantPosEnabled')
+        .populate('hostel', 'name gstin state stateCode invoicePrefix nonGstInvoicePrefix gstInvoiceSeq nonGstInvoiceSeq laundryEnabled restaurantPosEnabled')
         .populate('createdBy', 'name role')
         .sort('-checkInDate')
         .limit(1500)
@@ -472,7 +473,7 @@ exports.getStays = async (req, res, next) => {
       .populate('guest', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
       .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
       .populate('room', 'roomNumber roomType price24h extraPerPerson24h')
-      .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix billTerms autoApplyGstOnCheckin')
+      .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix nonGstInvoicePrefix gstInvoiceSeq nonGstInvoiceSeq billTerms autoApplyGstOnCheckin')
       .populate('createdBy', 'name role')
       .sort(req.query.status === 'Checked Out' ? '-actualCheckOutDate -expectedCheckOutDate' : '-expectedCheckOutDate');
 
@@ -499,7 +500,7 @@ exports.getStays = async (req, res, next) => {
           .populate('guest', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
           .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
           .populate('room', 'roomNumber price24h extraPerPerson24h')
-          .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix billTerms autoApplyGstOnCheckin')
+          .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix nonGstInvoicePrefix gstInvoiceSeq nonGstInvoiceSeq billTerms autoApplyGstOnCheckin')
           .populate('createdBy', 'name role')
           .sort('-expectedCheckOutDate')
           .lean();
@@ -547,7 +548,7 @@ exports.getStay = async (req, res, next) => {
         .populate('guest', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
         .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
         .populate('room', 'roomNumber roomType price24h extraPerPerson24h')
-        .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix billTerms autoApplyGstOnCheckin')
+        .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix nonGstInvoicePrefix gstInvoiceSeq nonGstInvoiceSeq billTerms autoApplyGstOnCheckin')
         .lean(),
       Payment.find({ stay: stayId }).sort('paymentDate').lean()
     ]);
@@ -566,7 +567,7 @@ exports.getStay = async (req, res, next) => {
         .populate('guest', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
         .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
         .populate('room', 'roomNumber roomType price24h extraPerPerson24h')
-        .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix billTerms autoApplyGstOnCheckin')
+        .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix nonGstInvoicePrefix gstInvoiceSeq nonGstInvoiceSeq billTerms autoApplyGstOnCheckin')
         .lean();
       if (refreshed) stay = refreshed;
       payments = await Payment.find({ stay: stayId }).sort('paymentDate').lean();
@@ -863,13 +864,20 @@ exports.checkout = async (req, res, next) => {
       }
     }
 
+    // Assign official sequential GST / Non-GST invoice number on checkout if not yet assigned
+    try {
+      await ensureStayInvoiceNumber({ stayId: flipped._id, gstEnabled: Boolean(flipped.gstApplied) });
+    } catch (seqErr) {
+      console.warn('Invoice sequence assignment warning on checkout:', seqErr.message);
+    }
+
     const [payments, populated] = await Promise.all([
       Payment.find({ stay: stay._id }).sort('paymentDate').lean(),
       Stay.findById(flipped._id)
         .populate('guest', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
         .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
         .populate('room', 'roomNumber price24h extraPerPerson24h')
-        .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix billTerms autoApplyGstOnCheckin')
+        .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix nonGstInvoicePrefix gstInvoiceSeq nonGstInvoiceSeq billTerms autoApplyGstOnCheckin')
         .lean()
     ]);
 
@@ -1745,7 +1753,7 @@ exports.updateStay = async (req, res, next) => {
       .populate('guest', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
       .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
       .populate('room', 'roomNumber price24h extraPerPerson24h')
-      .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix billTerms autoApplyGstOnCheckin');
+      .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix nonGstInvoicePrefix gstInvoiceSeq nonGstInvoiceSeq billTerms autoApplyGstOnCheckin');
 
     res.status(200).json({
       success: true,
@@ -2270,7 +2278,7 @@ exports.createGroupStay = async (req, res, next) => {
       .populate('guest', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
       .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
       .populate('room', 'roomNumber roomType price24h extraPerPerson24h')
-      .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix billTerms autoApplyGstOnCheckin')
+      .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix nonGstInvoicePrefix gstInvoiceSeq nonGstInvoiceSeq billTerms autoApplyGstOnCheckin')
       .populate('createdBy', 'name role')
       .lean();
 
@@ -2311,7 +2319,7 @@ exports.getGroupStays = async (req, res, next) => {
       .populate('guest', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
       .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
       .populate('room', 'roomNumber roomType price24h extraPerPerson24h')
-      .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix billTerms autoApplyGstOnCheckin')
+      .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix nonGstInvoicePrefix gstInvoiceSeq nonGstInvoiceSeq billTerms autoApplyGstOnCheckin')
       .populate('createdBy', 'name role')
       .sort('createdAt')
       .lean();
@@ -2460,6 +2468,13 @@ exports.groupCheckout = async (req, res, next) => {
         paymentDate: checkOutTimestamp,
         userId: req.user._id
       });
+    }
+
+    try {
+      const anyGst = activeStays.some(s => Boolean(s.gstApplied));
+      await ensureMergedInvoiceNumber({ stayIds: activeStayIds, gstEnabled: anyGst });
+    } catch (seqErr) {
+      console.warn('Group invoice sequence warning:', seqErr.message);
     }
 
     // 3. Dispatch Web Push & In-app Notifications (Non-blocking background dispatch)
@@ -3101,6 +3116,43 @@ exports.groupAddCharge = async (req, res, next) => {
       success: true,
       message: `Added ₹${amt.toLocaleString('en-IN')} (${String(title).trim()}) to ${leaderStay.groupName || 'group'} folio!`
     });
+  } catch (error) {
+    sendError(res, next, error);
+  }
+};
+
+// @desc    Assign / retrieve continuous sequential GST or Non-GST invoice number for a single Stay
+// @route   POST /api/stays/:id/invoice-number
+// @access  Private (Receptionist, Admin, Superadmin)
+exports.assignInvoiceNumber = async (req, res, next) => {
+  try {
+    const stay = await loadAuthorizedStay(req);
+    await assertHostelAccess(req.user, stay.hostel, false);
+    const gstEnabled = req.body.gstEnabled !== undefined ? Boolean(req.body.gstEnabled) : Boolean(stay.gstApplied);
+    const result = await ensureStayInvoiceNumber({ stayId: stay._id, gstEnabled });
+    res.status(200).json({ success: true, data: result });
+  } catch (error) {
+    sendError(res, next, error);
+  }
+};
+
+// @desc    Assign / retrieve continuous sequential GST or Non-GST invoice number for a merged multi-room corporate invoice
+// @route   POST /api/stays/group-invoice-number
+// @access  Private (Receptionist, Admin, Superadmin)
+exports.assignGroupInvoiceNumber = async (req, res, next) => {
+  try {
+    const stayIds = Array.isArray(req.body.stayIds) ? req.body.stayIds.filter(Boolean) : [];
+    if (stayIds.length === 0) {
+      return res.status(400).json({ success: false, message: 'stayIds array is required' });
+    }
+    const firstStay = await Stay.findById(stayIds[0]).select('hostel gstApplied').lean();
+    if (!firstStay) {
+      return res.status(404).json({ success: false, message: 'Stay not found' });
+    }
+    await assertHostelAccess(req.user, firstStay.hostel, false);
+    const gstEnabled = req.body.gstEnabled !== undefined ? Boolean(req.body.gstEnabled) : Boolean(firstStay.gstApplied);
+    const result = await ensureMergedInvoiceNumber({ stayIds, gstEnabled });
+    res.status(200).json({ success: true, data: result });
   } catch (error) {
     sendError(res, next, error);
   }

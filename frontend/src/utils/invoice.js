@@ -197,13 +197,14 @@ export const calculateInvoiceData = (stay, payments = [], options = {}) => {
   const effectivePaid = options.markAllPaid ? grandTotal : totalPaid;
   const balance = Math.max(0, Math.round((grandTotal - effectivePaid) * 100) / 100);
 
-  // Auto-generate invoice number if not explicitly provided
-  const prefix = hostel.invoicePrefix || 'INV';
-  const stayDate = stay.createdAt ? new Date(stay.createdAt) : new Date();
-  const dateStr = format(stayDate, 'yyyyMMdd');
-  const roomStr = room.roomNumber || 'RM';
-  const idStr = stay._id ? stay._id.toString().slice(-4).toUpperCase() : '001';
-  const invoiceNumber = options.invoiceNumber || `${prefix}-${dateStr}-${roomStr}-${idStr}`;
+  // Official separate sequential invoice number (GST vs Non-GST)
+  const gstSeqPrefix = hostel.invoicePrefix || 'INV';
+  const nonGstSeqPrefix = hostel.nonGstInvoicePrefix || 'BIL';
+  const activePrefix = gstEnabled ? gstSeqPrefix : nonGstSeqPrefix;
+  const assignedSeqNum = gstEnabled ? stay.gstInvoiceNumber : stay.nonGstInvoiceNumber;
+  const nextSeqCount = ((gstEnabled ? Number(hostel.gstInvoiceSeq) : Number(hostel.nonGstInvoiceSeq)) || 0) + 1;
+  const seqPreview = `${String(activePrefix).trim().toUpperCase()}-${String(nextSeqCount).padStart(3, '0')}`;
+  const invoiceNumber = options.invoiceNumber || assignedSeqNum || seqPreview;
 
   // Co-guests array
   const coGuests = Array.isArray(stay.coGuests) ? stay.coGuests.filter(Boolean) : [];
@@ -1263,12 +1264,16 @@ export const calculateMergedInvoiceData = (stays = [], payments = [], options = 
   const effectivePaid = options.markAllPaid ? grandTotal : totalPaid;
   const balance = Math.max(0, Math.round((grandTotal - effectivePaid) * 100) / 100);
 
-  // Auto-generate Master Corporate Invoice Number
-  const prefix = hostel.invoicePrefix || 'CORP';
-  const dateStr = format(new Date(), 'yyyyMMdd');
-  const roomCountStr = `${stays.length}RMS`;
-  const randSuffix = primaryStay._id ? primaryStay._id.toString().slice(-4).toUpperCase() : '001';
-  const invoiceNumber = options.invoiceNumber || `${prefix}-${dateStr}-${roomCountStr}-${randSuffix}`;
+  // Official separate sequential invoice number for Consolidated Corporate Bill
+  const gstSeqPrefix = hostel.invoicePrefix || 'INV';
+  const nonGstSeqPrefix = hostel.nonGstInvoicePrefix || 'BIL';
+  const activePrefix = gstEnabled ? gstSeqPrefix : nonGstSeqPrefix;
+  const assignedMergedNum = gstEnabled
+    ? (primaryStay.mergedGstInvoiceNumber || stays.find(s => s.mergedGstInvoiceNumber)?.mergedGstInvoiceNumber)
+    : (primaryStay.mergedNonGstInvoiceNumber || stays.find(s => s.mergedNonGstInvoiceNumber)?.mergedNonGstInvoiceNumber);
+  const nextSeqCount = ((gstEnabled ? Number(hostel.gstInvoiceSeq) : Number(hostel.nonGstInvoiceSeq)) || 0) + 1;
+  const seqPreview = `${String(activePrefix).trim().toUpperCase()}-${String(nextSeqCount).padStart(3, '0')}`;
+  const invoiceNumber = options.invoiceNumber || assignedMergedNum || seqPreview;
 
   return {
     hostel,

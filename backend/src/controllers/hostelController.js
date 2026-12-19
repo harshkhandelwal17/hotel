@@ -242,6 +242,12 @@ exports.updateHostel = async (req, res, next) => {
     if (typeof updateData.upiPayeeName === 'string') {
       updateData.upiPayeeName = updateData.upiPayeeName.trim();
     }
+    if (updateData.gstInvoiceSeq !== undefined) {
+      updateData.gstInvoiceSeq = Math.max(0, Math.floor(Number(updateData.gstInvoiceSeq) || 0));
+    }
+    if (updateData.nonGstInvoiceSeq !== undefined) {
+      updateData.nonGstInvoiceSeq = Math.max(0, Math.floor(Number(updateData.nonGstInvoiceSeq) || 0));
+    }
     if (updateData.maxRooms !== undefined) {
       updateData.maxRooms = Math.max(1, Number(updateData.maxRooms) || 20);
     }

@@ -93,6 +93,29 @@ const staySchema = new mongoose.Schema({
     type: Number,
     default: 0
   },
+  // Sequential official invoice numbers (separate sequences for GST & Non-GST)
+  gstInvoiceNumber: {
+    type: String,
+    trim: true,
+    default: '',
+    index: true
+  },
+  nonGstInvoiceNumber: {
+    type: String,
+    trim: true,
+    default: '',
+    index: true
+  },
+  mergedGstInvoiceNumber: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  mergedNonGstInvoiceNumber: {
+    type: String,
+    trim: true,
+    default: ''
+  },
   // Corporate Billing details
   companyName: {
     type: String,

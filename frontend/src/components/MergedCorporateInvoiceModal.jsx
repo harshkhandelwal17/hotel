@@ -150,6 +150,43 @@ export default function MergedCorporateInvoiceModal({
   const [showPaymentHistory, setShowPaymentHistory] = useState(false);
 
   const [showConfig, setShowConfig] = useState(true);
+  const [assignedMergedState, setAssignedMergedState] = useState({
+    gst: primaryStay.mergedGstInvoiceNumber || '',
+    nonGst: primaryStay.mergedNonGstInvoiceNumber || ''
+  });
+
+  const ensureOfficialMergedNumber = async (isGstMode) => {
+    const existing = isGstMode
+      ? (assignedMergedState.gst || selectedStays.find(s => s.mergedGstInvoiceNumber)?.mergedGstInvoiceNumber)
+      : (assignedMergedState.nonGst || selectedStays.find(s => s.mergedNonGstInvoiceNumber)?.mergedNonGstInvoiceNumber);
+    if (existing) return existing;
+
+    try {
+      const stayIds = selectedStays.map(s => s._id).filter(Boolean);
+      if (stayIds.length === 0) return '';
+      const res = await axios.post(`${API}/api/stays/group-invoice-number`, {
+        stayIds,
+        gstEnabled: Boolean(isGstMode)
+      });
+      const d = res.data?.data || {};
+      selectedStays.forEach((s) => {
+        if (d.mergedGstInvoiceNumber) s.mergedGstInvoiceNumber = d.mergedGstInvoiceNumber;
+        if (d.mergedNonGstInvoiceNumber) s.mergedNonGstInvoiceNumber = d.mergedNonGstInvoiceNumber;
+        if (s.hostel && typeof s.hostel === 'object') {
+          if (d.gstInvoiceSeq !== undefined) s.hostel.gstInvoiceSeq = d.gstInvoiceSeq;
+          if (d.nonGstInvoiceSeq !== undefined) s.hostel.nonGstInvoiceSeq = d.nonGstInvoiceSeq;
+        }
+      });
+      setAssignedMergedState({
+        gst: d.mergedGstInvoiceNumber || assignedMergedState.gst,
+        nonGst: d.mergedNonGstInvoiceNumber || assignedMergedState.nonGst
+      });
+      return d.invoiceNumber || '';
+    } catch (err) {
+      console.error('Failed to assign sequential merged invoice number:', err);
+      return '';
+    }
+  };
 
   // Lock body scroll while modal is open
   useEffect(() => {
@@ -202,6 +239,8 @@ export default function MergedCorporateInvoiceModal({
     });
   };
 
+  const activeAssignedMerged = gstEnabled ? assignedMergedState.gst : assignedMergedState.nonGst;
+
   // Calculate invoice data
   const invoiceOptions = useMemo(() => ({
     hostel,
@@ -218,8 +257,9 @@ export default function MergedCorporateInvoiceModal({
     showPaymentHistory,
     markAllPaid: markBalancePaid,
     balancePaymentMethod,
-    invoiceDate: effectiveMergedDate
-  }), [hostel, guestCompany, guestGstin, billingAddress, bookerName, bookerPhone, poNumber, gstEnabled, gstRate, taxInclusive, rateDisplayMode, showPaymentHistory, markBalancePaid, balancePaymentMethod, effectiveMergedDate]);
+    invoiceDate: effectiveMergedDate,
+    ...(activeAssignedMerged ? { invoiceNumber: activeAssignedMerged } : {})
+  }), [hostel, guestCompany, guestGstin, billingAddress, bookerName, bookerPhone, poNumber, gstEnabled, gstRate, taxInclusive, rateDisplayMode, showPaymentHistory, markBalancePaid, balancePaymentMethod, effectiveMergedDate, activeAssignedMerged]);
 
   const inv = useMemo(() => {
     if (selectedStays.length === 0) return null;
@@ -286,10 +326,26 @@ export default function MergedCorporateInvoiceModal({
     }
   };
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
     if (selectedStays.length === 0) return;
+    const isGstActive = gstEnabled && Number(gstRate) > 0;
+    const assigned = await ensureOfficialMergedNumber(isGstActive);
     syncCorporateToStays();
-    printMergedInvoice(selectedStays, groupPayments, invoiceOptions);
+    printMergedInvoice(selectedStays, groupPayments, {
+      ...invoiceOptions,
+      ...(assigned ? { invoiceNumber: assigned } : {})
+    });
+  };
+
+  const handleWhatsAppShare = async () => {
+    const isGstActive = gstEnabled && Number(gstRate) > 0;
+    const assigned = await ensureOfficialMergedNumber(isGstActive);
+    const url = getMergedInvoiceWhatsAppUrl(selectedStays, {
+      ...invoiceOptions,
+      payments: groupPayments,
+      ...(assigned ? { invoiceNumber: assigned } : {})
+    });
+    if (url) window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   const waShareUrl = useMemo(() => {
@@ -905,14 +961,13 @@ export default function MergedCorporateInvoiceModal({
               Close
             </button>
             {waShareUrl && (
-              <a
-                href={waShareUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all shadow-2xs active:scale-95"
+              <button
+                type="button"
+                onClick={handleWhatsAppShare}
+                className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all shadow-2xs active:scale-95 cursor-pointer"
               >
                 <Share2 size={14} /> WhatsApp Bill
-              </a>
+              </button>
             )}
             <button
               type="button"

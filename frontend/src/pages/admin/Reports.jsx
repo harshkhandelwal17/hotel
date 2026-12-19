@@ -993,7 +993,7 @@ const Reports = () => {
       const dateStr = format(stayDate, 'yyyyMMdd');
       const roomStr = stay.room?.roomNumber || 'RM';
       const idStr = stay._id.toString().slice(-4).toUpperCase();
-      const invoiceNumber = `${prefix}-${dateStr}-${roomStr}-${idStr}`;
+      const invoiceNumber = stay.gstInvoiceNumber || `${prefix}-${dateStr}-${roomStr}-${idStr}`;
 
       records.push({
         stay,

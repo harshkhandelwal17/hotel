@@ -445,7 +445,7 @@ exports.getGstReport = async (req, res, next) => {
       const dateStr = istStayDate.toISOString().slice(0, 10).replace(/-/g, '');
       const roomStr = stay.room?.roomNumber || 'RM';
       const idStr = stay._id.toString().slice(-4).toUpperCase();
-      const invoiceNumber = `${prefix}-${dateStr}-${roomStr}-${idStr}`;
+      const invoiceNumber = stay.gstInvoiceNumber || `${prefix}-${dateStr}-${roomStr}-${idStr}`;
 
       records.push({
         _id: stay._id,

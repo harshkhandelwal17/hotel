@@ -20,7 +20,8 @@ const ManageProperties = () => {
   const initialFormState = {
     name: '', address: '', city: '', pincode: '', contactNumber: '', email: '', upiId: '', upiPayeeName: '',
     gstEnabled: false, gstin: '', taxInclusive: true, gstRate: 12, hsnSacCode: '996311',
-    state: '', invoicePrefix: 'INV', autoApplyGstOnCheckin: true, logo: ''
+    state: '', invoicePrefix: 'INV', nonGstInvoicePrefix: 'BIL', gstInvoiceSeq: 0, nonGstInvoiceSeq: 0,
+    autoApplyGstOnCheckin: true, logo: ''
   };
   const [formData, setFormData] = useState(initialFormState);
 
@@ -76,6 +77,9 @@ const ManageProperties = () => {
       hsnSacCode: prop.hsnSacCode || '996311',
       state: prop.state || '',
       invoicePrefix: prop.invoicePrefix || 'INV',
+      nonGstInvoicePrefix: prop.nonGstInvoicePrefix || 'BIL',
+      gstInvoiceSeq: Number(prop.gstInvoiceSeq) || 0,
+      nonGstInvoiceSeq: Number(prop.nonGstInvoiceSeq) || 0,
       autoApplyGstOnCheckin: prop.autoApplyGstOnCheckin !== undefined ? Boolean(prop.autoApplyGstOnCheckin) : true,
       logo: prop.logo || ''
     });
@@ -529,14 +533,50 @@ const ManageProperties = () => {
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-1">
-                            Invoice No Prefix
+                            GST Invoice Prefix
                           </label>
                           <input 
                             type="text" 
                             className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-600 outline-none font-mono font-bold text-xs text-gray-900"
-                            placeholder="INV or HTL" 
+                            placeholder="INV" 
                             value={formData.invoicePrefix} 
                             onChange={e => setFormData({ ...formData, invoicePrefix: e.target.value.toUpperCase() })} 
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-1">
+                            Non-GST Bill Prefix
+                          </label>
+                          <input 
+                            type="text" 
+                            className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-600 outline-none font-mono font-bold text-xs text-gray-900"
+                            placeholder="BIL" 
+                            value={formData.nonGstInvoicePrefix} 
+                            onChange={e => setFormData({ ...formData, nonGstInvoicePrefix: e.target.value.toUpperCase() })} 
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-1">
+                            Last GST Seq # (Next: {(formData.invoicePrefix || 'INV')}-{String((Number(formData.gstInvoiceSeq) || 0) + 1).padStart(3, '0')})
+                          </label>
+                          <input 
+                            type="number" 
+                            min="0"
+                            className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-600 outline-none font-mono font-bold text-xs text-gray-900"
+                            value={formData.gstInvoiceSeq} 
+                            onChange={e => setFormData({ ...formData, gstInvoiceSeq: Math.max(0, Number(e.target.value) || 0) })} 
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-700 uppercase tracking-wide mb-1">
+                            Last Non-GST Seq # (Next: {(formData.nonGstInvoicePrefix || 'BIL')}-{String((Number(formData.nonGstInvoiceSeq) || 0) + 1).padStart(3, '0')})
+                          </label>
+                          <input 
+                            type="number" 
+                            min="0"
+                            className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-600 outline-none font-mono font-bold text-xs text-gray-900"
+                            value={formData.nonGstInvoiceSeq} 
+                            onChange={e => setFormData({ ...formData, nonGstInvoiceSeq: Math.max(0, Number(e.target.value) || 0) })} 
                           />
                         </div>
                       </div>
