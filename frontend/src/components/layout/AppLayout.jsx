@@ -424,6 +424,13 @@ const AppLayout = ({ children }) => {
   const isOtaSyncEnabledForUser = isFeatureEnabledForUser('otaSyncEnabled');
   const isAiVoiceEnabledForUser = isFeatureEnabledForUser('aiVoiceEnabled');
   const isBanquetEnabledForUser = isFeatureEnabledForUser('banquetEnabled');
+  const isWebsiteEnabledForUser =
+    user?.role === 'superadmin' ||
+    (user?.role === 'receptionist'
+      ? activeHostel?.websiteEnabled !== false
+      : (globalProperty !== 'all'
+          ? activeHostel?.websiteEnabled !== false
+          : hostels.length === 0 || hostels.some(h => h?.websiteEnabled !== false)));
 
   // Global Keyboard Shortcuts (⌘K / Ctrl+K, single-key navigation & cheatsheet)
   useEffect(() => {
@@ -653,6 +660,7 @@ const AppLayout = ({ children }) => {
     { name: t('nav.propertySettings', 'Properties'), desc: isHindi ? 'होटल ब्रांचेस मैनेज करें' : 'Manage hotel branches', path: '/admin/hostels', icon: Building, color: 'text-blue-600' },
     { name: t('nav.manageStaff', 'Staff Management'), desc: isHindi ? 'रिसेप्शनिस्ट लॉगिन व राइट्स' : 'Receptionist logins & access', path: '/admin/staff', icon: ShieldCheck, color: 'text-purple-600' },
     { name: t('nav.manageRooms', 'Manage Rooms'), desc: isHindi ? 'कमरे, किराया व टाइप सेटअप' : 'Room setup, pricing & types', path: '/admin/rooms', icon: Bed, color: 'text-amber-600' },
+    ...(isWebsiteEnabledForUser ? [{ name: t('nav.hotelWebsite', 'Hotel Website & Razorpay'), desc: isHindi ? 'डायरेक्ट बुकिंग वेबसाइट एडिटर' : 'White-label site & booking engine', path: '/admin/website', icon: Globe, color: 'text-indigo-600' }] : []),
   ];
 
   const isAdminRouteActive = adminMenuItems.some(item => location.pathname.startsWith(item.path));
@@ -770,6 +778,9 @@ const AppLayout = ({ children }) => {
       navItems.push({ id: 'hostels', name: t('nav.propertySettings', 'Properties'), path: '/admin/hostels', icon: Building });
       navItems.push({ id: 'staff', name: t('nav.manageStaff', 'Staff'), path: '/admin/staff', icon: ShieldCheck });
       navItems.push({ id: 'rooms_admin', name: t('nav.manageRooms', 'Manage Rooms'), path: '/admin/rooms', icon: Bed });
+      if (isWebsiteEnabledForUser) {
+        navItems.push({ id: 'hotel_website', name: t('nav.hotelWebsite', 'Hotel Website'), path: '/admin/website', icon: Globe });
+      }
     }
   }
 

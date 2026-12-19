@@ -217,7 +217,8 @@ exports.updateHostel = async (req, res, next) => {
           'otaSyncEnabled',
           'whatsappSyncEnabled',
           'aiVoiceEnabled',
-          'banquetEnabled'
+          'banquetEnabled',
+          'websiteEnabled'
         ];
         protectedFields.forEach(field => delete updateData[field]);
       } else {
@@ -274,7 +275,8 @@ const TENANT_MODELS_FOR_CLEANUP = [
   'Reservation', 'DailyRegister', 'MenuItem', 'RestaurantOrder',
   'BanquetHall', 'BanquetPackage', 'BanquetBooking', 'LaundryOrder',
   'StaffEmployee', 'StaffAttendance', 'StaffPayroll', 'OtaConfig',
-  'Notification', 'VoiceAgentMemory', 'VoiceAuditLog', 'WhatsAppMedia', 'DeletedArchive'
+  'Notification', 'VoiceAgentMemory', 'VoiceAuditLog', 'WhatsAppMedia', 'DeletedArchive',
+  'HotelWebsite'
 ];
 
 /** Cleanly remove all tenant data & front-desk staff belonging to a deleted property */

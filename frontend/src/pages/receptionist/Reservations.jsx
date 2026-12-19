@@ -51,6 +51,7 @@ const MEAL_PLANS = [
 const BOOKING_SOURCES = [
   'Phone Call',
   'WhatsApp',
+  'Direct Website',
   'Direct / Walk-In',
   'MakeMyTrip / Goibibo',
   'Booking.com',
@@ -1377,8 +1378,19 @@ export default function Reservations() {
                               {r.mealPlan || 'EP'}
                             </span>
                             {r.bookingSource && (
-                              <span className="text-[10.5px] font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md">
-                                {r.bookingSource}
+                              <span
+                                className={`text-[10.5px] font-bold px-2 py-0.5 rounded-md ${
+                                  r.bookingSource === 'Direct Website'
+                                    ? 'text-amber-900 bg-amber-50 border border-amber-200'
+                                    : 'text-indigo-700 bg-indigo-50'
+                                }`}
+                              >
+                                {r.bookingSource === 'Direct Website' ? '🌐 Direct Website' : r.bookingSource}
+                              </span>
+                            )}
+                            {r.onlinePayment?.paymentStatus?.toLowerCase() === 'paid' && r.onlinePayment?.paymentId && (
+                              <span className="text-[10px] font-black text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                                Razorpay Paid
                               </span>
                             )}
                             <span className="text-[11px] font-mono font-bold text-slate-400">#{r.reservationNumber}</span>

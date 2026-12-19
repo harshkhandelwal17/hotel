@@ -151,6 +151,7 @@ const reservationSchema = new mongoose.Schema({
     type: String,
     enum: [
       'Direct / Walk-In',
+      'Direct Website',
       'Phone Call',
       'WhatsApp',
       'MakeMyTrip / Goibibo',
@@ -246,6 +247,14 @@ const reservationSchema = new mongoose.Schema({
     type: String,
     trim: true,
     default: ''
+  },
+  onlinePayment: {
+    provider: { type: String, trim: true, default: '' },
+    orderId: { type: String, trim: true, default: '' },
+    paymentId: { type: String, trim: true, default: '' },
+    signature: { type: String, trim: true, default: '' },
+    amountPaidOnline: { type: Number, default: 0, min: 0 },
+    paymentStatus: { type: String, trim: true, default: '' }
   },
   advanceHistory: {
     type: [advanceEntrySchema],

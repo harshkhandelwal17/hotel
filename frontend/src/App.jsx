@@ -30,11 +30,14 @@ const DailyRegister = lazyWithRetry(() => import('./pages/receptionist/DailyRegi
 const RestaurantPos = lazyWithRetry(() => import('./pages/receptionist/RestaurantPos'));
 const OtaSyncPage = lazyWithRetry(() => import('./pages/admin/OtaSyncPage'));
 const BanquetHalls = lazyWithRetry(() => import('./pages/receptionist/BanquetHalls'));
+const WebsiteBuilder = lazyWithRetry(() => import('./pages/admin/WebsiteBuilder'));
+const HotelWebsite = lazyWithRetry(() => import('./pages/public/HotelWebsite'));
 const SuperAdminDashboard = lazyWithRetry(() => import('./pages/admin/SuperAdminDashboard'));
 const SalesDashboard = lazyWithRetry(() => import('./pages/sales/SalesDashboard'));
 
 import { ToastProvider } from './components/ui/Toast';
 import { LanguageProvider } from './context/LanguageContext';
+import { isCustomDomainHost } from './utils/customDomain';
 
 // Role-aware root redirect component
 const RootRedirect = () => {
@@ -53,6 +56,31 @@ const RootRedirect = () => {
 };
 
 function App() {
+  const customDomainHost = typeof window !== 'undefined' && isCustomDomainHost(window.location.hostname)
+    ? window.location.hostname
+    : '';
+
+  if (customDomainHost) {
+    return (
+      <AuthProvider>
+        <LanguageProvider>
+          <ToastProvider>
+            <Router>
+              <RouteErrorBoundary>
+                <Suspense fallback={<div className="flex items-center justify-center h-screen w-screen bg-[#FAF8F5]"><div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#1F2421]"></div></div>}>
+                  <Routes>
+                    <Route path="/site/:slug/*" element={<HotelWebsite />} />
+                    <Route path="/*" element={<HotelWebsite customDomainHost={customDomainHost} />} />
+                  </Routes>
+                </Suspense>
+              </RouteErrorBoundary>
+            </Router>
+          </ToastProvider>
+        </LanguageProvider>
+      </AuthProvider>
+    );
+  }
+
   return (
     <AuthProvider>
       <LanguageProvider>
@@ -62,6 +90,7 @@ function App() {
         <Suspense fallback={<div className="flex items-center justify-center h-screen w-screen bg-[#F9FAFB]"><div className="animate-spin rounded-full h-10 w-10 border-b-2 border-black"></div></div>}>
           <Routes>
           <Route path="/login" element={<Login />} />
+          <Route path="/site/:slug/*" element={<HotelWebsite />} />
 
           {/* Shared staff routes (Only for receptionists and hotel admins) */}
           <Route element={<ProtectedRoute allowedRoles={['receptionist', 'admin']} />}>
@@ -92,6 +121,7 @@ function App() {
               <Route path="/admin/rooms" element={<ManageRooms />} />
               <Route path="/admin/reports" element={<Reports />} />
               <Route path="/admin/staff" element={<ManageStaff />} />
+              <Route path="/admin/website" element={<WebsiteBuilder />} />
             </Route>
           </Route>
 

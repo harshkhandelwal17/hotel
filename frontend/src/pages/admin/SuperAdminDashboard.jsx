@@ -505,6 +505,16 @@ const SuperAdminDashboard = () => {
     }
   };
 
+  const handleToggleWebsite = async (hostelId) => {
+    try {
+      const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
+      const res = await axios.put(`${API}/api/superadmin/hostels/${hostelId}/toggle-website`);
+      setHostels(prev => prev.map(h => h._id === hostelId ? { ...h, websiteEnabled: res.data.data.websiteEnabled } : h));
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to toggle White-Label Website & Booking Engine module');
+    }
+  };
+
   const openPlanModal = (h) => {
     setSelectedPlanHostel(h);
     const startIso = h.planStartDate ? new Date(h.planStartDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
@@ -930,6 +940,7 @@ const SuperAdminDashboard = () => {
           onToggleOtaSync={handleToggleOtaSync}
           onToggleAiVoice={handleToggleAiVoice}
           onToggleBanquet={handleToggleBanquet}
+          onToggleWebsite={handleToggleWebsite}
           onOpenOtaSync={setSelectedOtaHostel}
           onOpenCreateStaffForHotel={openCreateStaffForHotel}
           onOpenCreateOwner={() => {
@@ -1491,6 +1502,18 @@ const SuperAdminDashboard = () => {
                           >
                             <Sparkles size={11} className={h.banquetEnabled ? 'text-purple-600' : 'text-gray-400'} />
                             {h.banquetEnabled ? 'Banquet On' : 'Banquet Off'}
+                          </button>
+                          <button
+                            onClick={() => handleToggleWebsite(h._id)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase transition-all shadow-sm active:scale-95 ${
+                              h.websiteEnabled !== false
+                                ? 'bg-amber-50 text-amber-800 border border-amber-300'
+                                : 'bg-gray-100 text-gray-400 border border-gray-200'
+                            }`}
+                            title="Toggle White-Label Direct Website & Razorpay Booking Engine"
+                          >
+                            <Globe size={11} className={h.websiteEnabled !== false ? 'text-amber-700' : 'text-gray-400'} />
+                            {h.websiteEnabled !== false ? 'Website On' : 'Website Off'}
                           </button>
                           <button
                             onClick={() => handleToggleDigitalAadhaar(h._id)}

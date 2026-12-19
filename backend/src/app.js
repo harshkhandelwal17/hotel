@@ -21,9 +21,35 @@ const explicitCorsOrigins = new Set([
   ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL.trim()] : [])
 ]);
 
+const HotelWebsite = require('./models/HotelWebsite');
+
+const customDomainCorsCache = new Map(); // hostname -> { allowed, ts }
+async function isAllowedCustomDomainOrigin(origin) {
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    const now = Date.now();
+    const cached = customDomainCorsCache.get(host);
+    if (cached && now - cached.ts < 60000) return cached.allowed;
+
+    const bare = host.startsWith('www.') ? host.slice(4) : host;
+    const variants = [host, bare, `www.${bare}`];
+    const match = await HotelWebsite.exists({
+      customDomain: { $in: variants },
+      isPublished: true
+    });
+    const allowed = Boolean(match);
+    customDomainCorsCache.set(host, { allowed, ts: now });
+    return allowed;
+  } catch (_) {
+    return false;
+  }
+}
+
 // Middlewares
 app.use(cors({
-  origin: (origin, callback) => {
+  origin: async (origin, callback) => {
     // Allow non-browser / Electron file:// requests (no Origin or 'null')
     if (!origin || origin === 'null') return callback(null, true);
     if (
@@ -32,6 +58,10 @@ app.use(cors({
       /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin) ||
       /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
     ) {
+      return callback(null, true);
+    }
+    const allowedCustom = await isAllowedCustomDomainOrigin(origin);
+    if (allowedCustom) {
       return callback(null, true);
     }
     return callback(new Error('CORS origin not allowed'));
@@ -102,6 +132,8 @@ app.use('/api/daily-register', dailyRegisterRoutes);
 app.use('/api/restaurant', restaurantRoutes);
 app.use('/api/ota', otaRoutes);
 app.use('/api/banquet', banquetRoutes);
+app.use('/api/website', require('./routes/websiteRoutes'));
+app.use('/api/public/site', require('./routes/publicSiteRoutes'));
 app.use('/api/reports', reportRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/staff-payroll', require('./routes/staffPayrollRoutes'));
