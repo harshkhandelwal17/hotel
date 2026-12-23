@@ -277,8 +277,8 @@ const ReceptionistDashboard = () => {
         <div>
           <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="text-xl sm:text-2xl font-black text-gray-950 tracking-tight flex items-center gap-1.5">
-              <span>{getGreeting()}</span>
-              <span className="text-gray-400 font-bold">, {user?.name || 'Reception'}</span>
+              <span>{getGreeting()},</span>
+              <span className="text-gray-500 font-bold">{user?.name || 'Reception'}</span>
               <span>👋</span>
             </h1>
             <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded-md border border-emerald-200/80 flex items-center gap-1 shadow-2xs">

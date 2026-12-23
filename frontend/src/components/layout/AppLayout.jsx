@@ -45,10 +45,24 @@ const AppLayout = ({ children }) => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => localStorage.getItem('nx_sidebar_collapsed') === 'true');
+  const [expandOnCompactRoute, setExpandOnCompactRoute] = useState(false);
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine !== false : true));
   const userMenuRef = useRef(null);
 
+  const isCompactWorkspaceRoute = ['/pos', '/restaurant', '/admin/website'].some((p) =>
+    location.pathname.startsWith(p)
+  );
+  const effectiveCollapsed = isCompactWorkspaceRoute ? !expandOnCompactRoute : isSidebarCollapsed;
+
+  useEffect(() => {
+    setExpandOnCompactRoute(false);
+  }, [location.pathname]);
+
   const toggleSidebarCollapsed = () => {
+    if (isCompactWorkspaceRoute) {
+      setExpandOnCompactRoute((v) => !v);
+      return;
+    }
     setIsSidebarCollapsed((prev) => {
       const next = !prev;
       localStorage.setItem('nx_sidebar_collapsed', String(next));
@@ -686,10 +700,12 @@ const AppLayout = ({ children }) => {
   } else {
     coreNavItems = [
       { id: 'dashboard', name: t('nav.dashboard', 'Dashboard'), path: '/dashboard', icon: Home },
+      { id: 'checkin', name: isHindi ? 'नया चेक-इन' : 'Check-In', path: '/checkin', icon: PlusCircle },
       { id: 'stays', name: t('nav.stays', 'Stays'), path: '/checkouts', icon: Bed },
       { id: 'rooms', name: t('nav.rooms', 'Rooms'), path: '/rooms', icon: LayoutGrid },
       { id: 'reservations', name: isHindi ? 'एडवांस बुकिंग' : 'Bookings', path: '/reservations', icon: CalendarCheck },
       { id: 'history', name: t('nav.history', 'History'), path: '/guests', icon: Users },
+      { id: 'payments', name: t('nav.payments', 'Payments'), path: '/payments', icon: CreditCard },
     ];
 
     if (isRestaurantPosEnabledForUser) {
@@ -751,19 +767,6 @@ const AppLayout = ({ children }) => {
         badgeClass: 'bg-cyan-100 text-cyan-800 border border-cyan-200'
       });
     }
-
-    serviceNavItems.push({
-      id: 'payments',
-      name: t('nav.payments', 'Payments & Billing'),
-      desc: isHindi ? 'लेन-देन, इनवॉइस व पेमेंट रिकॉर्ड्स' : 'Folio invoices, payouts & transactions',
-      path: '/payments',
-      icon: CreditCard,
-      bg: 'bg-emerald-50',
-      border: 'border-emerald-100',
-      color: 'text-emerald-600',
-      badge: 'Billing',
-      badgeClass: 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-    });
 
     if (isOtaSyncEnabledForUser) {
       serviceNavItems.push({
@@ -943,14 +946,14 @@ const AppLayout = ({ children }) => {
           className={`hidden lg:flex lg:flex-col shrink-0 bg-white border-r border-slate-200/90 sticky ${
             isImpersonating ? 'top-[40px] h-[calc(100vh-40px)]' : 'top-0 h-screen'
           } z-30 transition-all duration-200 select-none ${
-            isSidebarCollapsed ? 'w-[74px]' : 'w-60 xl:w-64'
+            effectiveCollapsed ? 'w-[72px]' : 'w-60'
           }`}
         >
           {/* Sidebar Brand Header */}
           <div className="h-14 sm:h-16 px-3.5 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0">
             <Link
               to={user?.role === 'superadmin' ? '/superadmin' : '/dashboard'}
-              className={`flex items-center gap-2.5 min-w-0 ${isSidebarCollapsed ? 'mx-auto' : ''}`}
+              className={`flex items-center gap-2.5 min-w-0 ${effectiveCollapsed ? 'mx-auto' : ''}`}
               title="NXHotel"
             >
               <img
@@ -958,7 +961,7 @@ const AppLayout = ({ children }) => {
                 alt="NXHotel Logo"
                 className="w-8 h-8 rounded-xl object-contain shadow-2xs shrink-0 bg-white border border-slate-200/80 p-0.5"
               />
-              {!isSidebarCollapsed && (
+              {!effectiveCollapsed && (
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
                     <span className="font-extrabold text-slate-950 text-base tracking-tight">
@@ -972,7 +975,7 @@ const AppLayout = ({ children }) => {
               )}
             </Link>
 
-            {!isSidebarCollapsed && (
+            {!effectiveCollapsed && (
               <button
                 type="button"
                 onClick={toggleSidebarCollapsed}
@@ -984,7 +987,7 @@ const AppLayout = ({ children }) => {
             )}
           </div>
 
-          {isSidebarCollapsed && (
+          {effectiveCollapsed && (
             <div className="px-2 pt-2.5 flex justify-center shrink-0">
               <button
                 type="button"
@@ -1001,7 +1004,7 @@ const AppLayout = ({ children }) => {
           <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4 custom-scrollbar">
             {/* Front Desk Section */}
             <div>
-              {!isSidebarCollapsed && (
+              {!effectiveCollapsed && (
                 <p className="px-2.5 text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1.5">
                   {isHindi ? 'फ्रंट डेस्क' : 'Front Desk'}
                 </p>
@@ -1017,15 +1020,15 @@ const AppLayout = ({ children }) => {
                       onMouseEnter={() => prefetchRoute(item.path, globalProperty)}
                       title={item.name}
                       className={`px-2.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2.5 ${
-                        isSidebarCollapsed ? 'justify-center' : ''
+                        effectiveCollapsed ? 'justify-center' : ''
                       } ${
                         isActive
                           ? 'bg-slate-900 text-white shadow-xs'
                           : 'text-slate-600 hover:text-slate-950 hover:bg-slate-100'
                       }`}
                     >
-                      <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
-                      {!isSidebarCollapsed && <span className="truncate">{item.name}</span>}
+                      <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : item.id === 'checkin' ? 'text-emerald-600' : 'text-slate-400'}`} />
+                      {!effectiveCollapsed && <span className="truncate">{item.name}</span>}
                     </Link>
                   );
                 })}
@@ -1035,9 +1038,9 @@ const AppLayout = ({ children }) => {
             {/* Services & Operations Section */}
             {user?.role !== 'superadmin' && serviceNavItems.length > 0 && (
               <div className="pt-2 border-t border-slate-100">
-                {!isSidebarCollapsed && (
+                {!effectiveCollapsed && (
                   <p className="px-2.5 text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1.5 flex items-center justify-between">
-                    <span>{isHindi ? 'सेवाएं व बिलिंग' : 'Services & POS'}</span>
+                    <span>{isHindi ? 'सेवाएं व ऑपरेशन्स' : 'Services & Ops'}</span>
                     <span className="text-[9px] font-bold bg-slate-100 text-slate-500 px-1.5 py-0.2 rounded-full">
                       {serviceNavItems.length}
                     </span>
@@ -1054,7 +1057,7 @@ const AppLayout = ({ children }) => {
                         onMouseEnter={() => prefetchRoute(item.path, globalProperty)}
                         title={item.name}
                         className={`px-2.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-between gap-2 ${
-                          isSidebarCollapsed ? 'justify-center' : ''
+                          effectiveCollapsed ? 'justify-center' : ''
                         } ${
                           isActive
                             ? 'bg-slate-900 text-white shadow-xs'
@@ -1063,9 +1066,9 @@ const AppLayout = ({ children }) => {
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : item.color || 'text-slate-400'}`} />
-                          {!isSidebarCollapsed && <span className="truncate">{item.name}</span>}
+                          {!effectiveCollapsed && <span className="truncate">{item.name}</span>}
                         </div>
-                        {!isSidebarCollapsed && item.badge && !isActive && (
+                        {!effectiveCollapsed && item.badge && !isActive && (
                           <span className={`text-[9px] font-black uppercase tracking-wider px-1.5 py-0.2 rounded shrink-0 ${item.badgeClass}`}>
                             {item.badge}
                           </span>
@@ -1080,7 +1083,7 @@ const AppLayout = ({ children }) => {
             {/* Hotel Administration Section */}
             {user?.role === 'admin' && (
               <div className="pt-2 border-t border-slate-100">
-                {!isSidebarCollapsed && (
+                {!effectiveCollapsed && (
                   <p className="px-2.5 text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1.5">
                     {isHindi ? 'मैनेजमेंट' : 'Administration'}
                   </p>
@@ -1095,7 +1098,7 @@ const AppLayout = ({ children }) => {
                         to={item.path}
                         title={item.name}
                         className={`px-2.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2.5 ${
-                          isSidebarCollapsed ? 'justify-center' : ''
+                          effectiveCollapsed ? 'justify-center' : ''
                         } ${
                           isActive
                             ? 'bg-slate-900 text-white shadow-xs'
@@ -1103,7 +1106,7 @@ const AppLayout = ({ children }) => {
                         }`}
                       >
                         <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : item.color || 'text-slate-400'}`} />
-                        {!isSidebarCollapsed && <span className="truncate">{item.name}</span>}
+                        {!effectiveCollapsed && <span className="truncate">{item.name}</span>}
                       </Link>
                     );
                   })}
@@ -1112,29 +1115,19 @@ const AppLayout = ({ children }) => {
             )}
           </nav>
 
-          {/* Pinned Sidebar Footer: Quick Check-In + Police Report */}
+          {/* Pinned Sidebar Footer: Subtle Police Compliance Action */}
           {user && user.role !== 'superadmin' && (
-            <div className="p-2.5 border-t border-slate-100 space-y-1.5 shrink-0 bg-slate-50/50">
-              <Link
-                to="/checkin"
-                title={isHindi ? 'नया चेक-इन' : 'New Check-In'}
-                className={`w-full flex items-center gap-2 px-2.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-black tracking-wide shadow-2xs transition-all ${
-                  isSidebarCollapsed ? 'justify-center' : ''
-                }`}
-              >
-                <PlusCircle size={15} className="shrink-0 text-emerald-400" />
-                {!isSidebarCollapsed && <span className="truncate">{isHindi ? 'नया चेक-इन' : 'New Check-In'}</span>}
-              </Link>
+            <div className="p-2.5 border-t border-slate-100 shrink-0">
               <button
                 type="button"
                 onClick={() => setShowPoliceModal(true)}
                 title={t('nav.policeReport', 'Police Verification Report')}
-                className={`w-full flex items-center gap-2 px-2.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-2xs transition-all cursor-pointer ${
-                  isSidebarCollapsed ? 'justify-center' : ''
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 bg-indigo-50/80 hover:bg-indigo-100 text-indigo-800 border border-indigo-200/80 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  effectiveCollapsed ? 'justify-center' : ''
                 }`}
               >
-                <ShieldCheck size={15} className="shrink-0" />
-                {!isSidebarCollapsed && <span className="truncate">{t('nav.policeReport', 'Police Report')}</span>}
+                <ShieldCheck size={15} className="shrink-0 text-indigo-600" />
+                {!effectiveCollapsed && <span className="truncate">{t('nav.policeReport', 'Police Report')}</span>}
               </button>
             </div>
           )}
