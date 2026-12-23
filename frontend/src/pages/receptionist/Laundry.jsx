@@ -967,9 +967,10 @@ Hotel me *${item.itemName}* ka stock critically low hai:
           <button
             type="button"
             onClick={openDispatchModal}
-            className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-xs transition-all active:scale-95 flex items-center gap-2"
+            className="px-4 py-2.5 bg-slate-950 hover:bg-black text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-xs transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer"
           >
-            <Plus size={16} /> + Send to Laundry
+            <Plus size={15} />
+            <span>Send to Laundry</span>
           </button>
         </div>
       </div>
@@ -1040,22 +1041,22 @@ Hotel me *${item.itemName}* ka stock critically low hai:
       {/* KPI Stats Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* 1. Clothes at Laundry */}
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-gray-100 shadow-xs space-y-2">
-          <div className="flex justify-between items-center text-xs font-bold text-orange-600 uppercase tracking-wider">
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-2">
+          <div className="flex justify-between items-center text-[11px] font-bold text-orange-700 uppercase tracking-wider">
             <span>With Vendor (Pending)</span>
-            <span className="p-2 bg-orange-50 rounded-xl"><Shirt size={16} /></span>
+            <span className="p-2 bg-orange-50 rounded-xl border border-orange-100"><Shirt size={16} /></span>
           </div>
-          <div className="flex items-baseline gap-2 flex-wrap">
-            <p className="text-2xl sm:text-3xl font-black text-gray-900">
-              {stats.clothesAtLaundry} <span className="text-xs font-bold text-gray-400">pcs</span>
+          <div className="flex items-baseline gap-2 flex-wrap tabular-nums">
+            <p className="text-2xl sm:text-3xl font-black text-slate-950">
+              {stats.clothesAtLaundry} <span className="text-xs font-bold text-slate-400">pcs</span>
             </p>
             {overdueBatchesCount > 0 && (
-              <span className="px-2 py-0.5 bg-red-100 text-red-700 text-[10px] font-black rounded-md animate-pulse border border-red-200">
+              <span className="px-2 py-0.5 bg-rose-100 text-rose-700 text-[10px] font-black rounded-md animate-pulse border border-rose-200">
                 ⚠️ {overdueBatchesCount} Overdue
               </span>
             )}
           </div>
-          <p className="text-[11px] font-semibold text-gray-500">Clothes currently at laundry/dhobi</p>
+          <p className="text-[11px] font-semibold text-slate-500">Clothes currently at laundry/dhobi</p>
         </div>
 
         {/* 2. Monthly Expense */}

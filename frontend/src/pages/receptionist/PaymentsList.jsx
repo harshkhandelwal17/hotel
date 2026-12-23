@@ -187,33 +187,34 @@ const PaymentsList = () => {
   }).reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
 
   return (
-    <div className="space-y-5 sm:space-y-6">
-      {/* Header & Tabs */}
-      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 pb-1 border-b border-slate-200">
+    <div className="space-y-5 animate-in fade-in duration-300">
+      {/* Executive Header & Tabs */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 px-4 py-3.5 sm:px-5 sm:py-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
         <div>
           <div className="flex items-center gap-2.5 flex-wrap">
-            <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">Payments & Ledger</h1>
+            <h1 className="text-lg sm:text-xl font-black text-slate-950 tracking-tight">Payments &amp; Ledger</h1>
             {activeTab === 'pending' ? (
-              <span className="px-2.5 py-0.5 bg-rose-50 text-rose-700 border border-rose-200 rounded-full text-xs font-bold">
+              <span className="px-2.5 py-0.5 bg-rose-50 text-rose-700 border border-rose-200 rounded-full text-xs font-bold tabular-nums">
                 ₹{totalPending.toLocaleString('en-IN')} Due
               </span>
             ) : (
-              <span className="px-2.5 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full text-xs font-bold">
+              <span className="px-2.5 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full text-xs font-bold tabular-nums">
                 ₹{totalHistoryAmount.toLocaleString('en-IN')} Collected
               </span>
             )}
           </div>
+          <p className="text-xs text-slate-500 font-medium mt-0.5">Collect pending balances &amp; track payment day-book</p>
         </div>
 
         {/* Tab Switcher */}
-        <div className="flex items-center bg-slate-100 p-1 rounded-2xl border border-slate-200 shrink-0">
+        <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200/80 shrink-0">
           <button
             type="button"
             onClick={() => { setActiveTab('pending'); setSearch(''); }}
-            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer ${
+            className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
               activeTab === 'pending'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-white text-slate-950 shadow-xs font-black'
+                : 'text-slate-600 hover:text-slate-950'
             }`}
           >
             💰 Pending Dues ({stays.length})
@@ -221,10 +222,10 @@ const PaymentsList = () => {
           <button
             type="button"
             onClick={() => { setActiveTab('history'); setSearch(''); }}
-            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer ${
+            className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
               activeTab === 'history'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-white text-slate-950 shadow-xs font-black'
+                : 'text-slate-600 hover:text-slate-950'
             }`}
           >
             📜 Payment History ({paymentsHistory.length})
@@ -272,39 +273,40 @@ const PaymentsList = () => {
       {activeTab === 'pending' && (
         loading ? (
           <div className="flex justify-center items-center h-64">
-            <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-black"></div>
+            <div className="animate-spin rounded-full h-9 w-9 border-[3px] border-slate-900 border-t-transparent"></div>
           </div>
         ) : filteredStays.length === 0 ? (
           <div className="bg-white rounded-2xl p-12 text-center border border-slate-200/80 shadow-2xs">
-            <div className="inline-flex items-center justify-center w-14 h-14 rounded-full bg-emerald-50 text-emerald-600 mb-3 border border-emerald-200">
+            <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 mb-3 border border-emerald-200">
               <CreditCard size={26} />
             </div>
-            <h3 className="text-base font-bold text-slate-900">All payments cleared!</h3>
+            <h3 className="text-base font-black text-slate-900">All payments cleared!</h3>
             <p className="text-xs text-slate-500 mt-1">No outstanding balances across active in-house stays.</p>
           </div>
         ) : (
-          <div className="bg-white rounded-2xl shadow-2xs border border-slate-200/80 divide-y divide-slate-100 overflow-hidden">
+          <div className="bg-white rounded-2xl shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] border border-slate-200/90 divide-y divide-slate-100 overflow-hidden">
             {filteredStays.map(stay => {
               const balance = Math.max(0, (Number(stay.totalAmount) || 0) - (Number(stay.paidAmount) || 0));
               return (
-                <div key={stay._id} className="p-4 sm:p-5 hover:bg-gray-50/50 transition-colors">
+                <div key={stay._id} className="p-4 sm:p-5 hover:bg-slate-50/70 transition-colors">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
-                    <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-                      <div className="h-10 w-10 rounded-full bg-red-50 flex items-center justify-center text-red-700 font-bold shrink-0">
-                        {stay.guest?.fullName?.charAt(0) || 'G'}
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-14 h-14 rounded-2xl bg-gradient-to-b from-slate-800 to-slate-950 text-white flex flex-col items-center justify-center shrink-0 shadow-sm">
+                        <span className="text-[9px] font-bold uppercase tracking-wider opacity-75 leading-none">Room</span>
+                        <span className="text-base font-black leading-tight mt-0.5 tabular-nums">{stay.room?.roomNumber || '—'}</span>
                       </div>
                       <div className="min-w-0">
-                        <p className="font-bold text-gray-900 text-sm truncate">{stay.guest?.fullName}</p>
-                        <p className="text-xs text-gray-500 mt-0.5 truncate">
-                          Room <span className="font-black text-indigo-600">{stay.room?.roomNumber}</span> &bull; {stay.guest?.mobileNumber}
+                        <p className="font-black text-slate-950 text-[15px] truncate">{stay.guest?.fullName || 'Guest'}</p>
+                        <p className="text-xs text-slate-500 font-semibold mt-0.5 truncate font-mono">
+                          {stay.guest?.mobileNumber || 'No mobile'}
                         </p>
                       </div>
                     </div>
-                    <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-4 pt-2 sm:pt-0 border-t sm:border-0 border-gray-100">
-                      <div className="text-left sm:text-right">
-                        <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">Balance Due</p>
-                        <p className="text-base sm:text-lg font-black text-red-600">₹{balance}</p>
-                        <p className="text-[10px] text-gray-400 font-medium">Paid: ₹{stay.paidAmount} / ₹{stay.totalAmount}</p>
+                    <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-4 pt-2.5 sm:pt-0 border-t sm:border-0 border-slate-100">
+                      <div className="text-left sm:text-right tabular-nums">
+                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Balance Due</p>
+                        <p className="text-base sm:text-lg font-black text-rose-600">₹{balance.toLocaleString('en-IN')}</p>
+                        <p className="text-[10.5px] text-slate-500 font-semibold">Paid ₹{Number(stay.paidAmount || 0).toLocaleString('en-IN')} / ₹{Number(stay.totalAmount || 0).toLocaleString('en-IN')}</p>
                       </div>
                       <button
                         onClick={() => {
@@ -315,7 +317,7 @@ const PaymentsList = () => {
                           setPayNotes('');
                           setPayError('');
                         }}
-                        className="flex items-center gap-1.5 bg-black text-white text-xs font-bold px-4 py-2.5 rounded-xl hover:bg-gray-800 transition-colors shadow-sm active:scale-95 shrink-0 cursor-pointer"
+                        className="flex items-center gap-1.5 bg-slate-950 hover:bg-black text-white text-xs font-black uppercase tracking-wider px-4 py-2.5 rounded-xl transition-all shadow-sm active:scale-95 shrink-0 cursor-pointer"
                       >
                         <Plus size={14} /> Collect
                       </button>

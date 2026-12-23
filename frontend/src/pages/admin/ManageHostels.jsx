@@ -123,18 +123,19 @@ const ManageProperties = () => {
   );
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-1">
+    <div className="space-y-5 animate-in fade-in duration-300">
+      <div className="bg-white rounded-2xl border border-slate-200/90 px-4 py-3.5 sm:px-5 sm:py-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">Property Profiles & Business Licensing</h1>
+          <h1 className="text-lg sm:text-xl font-black text-slate-950 tracking-tight">Property Profiles &amp; Business Licensing</h1>
+          <p className="text-xs text-slate-500 font-medium mt-0.5">Manage property details, GSTIN, UPI QR payment settings &amp; OTA calendar sync</p>
         </div>
         {isSuperAdmin ? (
           <button onClick={() => { setFormError(''); setIsModalOpen(true); }}
-            className="w-full sm:w-auto justify-center bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-xl flex items-center gap-1.5 transition-all shadow-xs font-bold text-xs uppercase tracking-wider active:scale-95 cursor-pointer">
+            className="w-full sm:w-auto justify-center bg-slate-950 hover:bg-black text-white px-4 py-2 rounded-xl flex items-center gap-1.5 transition-all shadow-xs font-bold text-xs uppercase tracking-wider active:scale-95 cursor-pointer">
             <Plus size={14} /> Add Property
           </button>
         ) : (
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-bold text-emerald-800">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-bold text-emerald-800 shrink-0">
             <ShieldCheck size={15} className="text-emerald-600" />
             <span>Verified Hotel Property</span>
           </div>
@@ -148,9 +149,9 @@ const ManageProperties = () => {
           const daysLeft = property.planEndDate ? Math.max(0, Math.ceil((new Date(property.planEndDate) - new Date()) / (1000 * 60 * 60 * 24))) : null;
 
           return (
-            <div key={property._id} className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden hover:border-slate-300 transition-all flex flex-col justify-between">
+            <div key={property._id} className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_4px_16px_-6px_rgba(15,23,42,0.08)] overflow-hidden hover:border-slate-300 transition-all flex flex-col justify-between">
               <div>
-                <div className="bg-slate-900 px-5 py-4 text-white">
+                <div className="bg-gradient-to-b from-slate-900 to-slate-950 px-5 py-4 text-white">
                   <div className="flex justify-between items-start gap-2">
                     <div>
                       <h3 className="font-black text-white text-base">{property.name}</h3>

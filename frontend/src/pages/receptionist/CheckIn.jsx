@@ -2875,70 +2875,72 @@ const CheckIn = () => {
   return (
     <div className="w-full mx-auto pb-44 md:pb-12 animate-in fade-in duration-500 transition-all">
 
-      {/* HEADER */}
-
-      <div className="mb-6">
-        <div className="flex justify-between items-center pb-1">
+      {/* EXECUTIVE HEADER & STEPPER */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 px-4 py-3.5 sm:px-5 sm:py-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] mb-5 space-y-3.5">
+        <div className="flex justify-between items-center gap-3">
           <div>
-            <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+            <h1 className="text-lg sm:text-xl font-black text-slate-950 tracking-tight">
               {isHindi ? 'अतिथि चेक-इन' : 'Guest Check-In'}
             </h1>
+            <p className="text-xs text-slate-500 font-medium mt-0.5">
+              {isHindi ? 'कमरा चुनें, टैरिफ सेट करें और पहचान पत्र जोड़ें' : 'Select room, confirm tariff & attach verified guest ID'}
+            </p>
           </div>
           <button 
             onClick={resetForm}
-            className="px-3.5 py-2 bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 rounded-xl font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+            className="px-3.5 py-2 bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 rounded-xl font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer shrink-0"
           >
             <RefreshCw size={13} />
             <span>{isHindi ? 'फॉर्म रीसेट' : 'Reset Form'}</span>
           </button>
         </div>
 
-        <div className="flex items-center gap-3 mt-3">
-
+        <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
             onClick={() => step === 2 && setStep(1)}
-            className={`flex-1 flex flex-col gap-1.5 text-left ${step === 2 ? 'cursor-pointer hover:opacity-80' : 'cursor-default'}`}
+            className={`p-2.5 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
+              step === 1
+                ? 'bg-slate-950 text-white border-slate-950 shadow-xs'
+                : 'bg-emerald-50/70 text-emerald-900 border-emerald-200 hover:bg-emerald-100/70 cursor-pointer'
+            }`}
           >
-            <div
-              className={`h-2 rounded-full transition-all ${
-                step >= 1
-                  ? 'bg-slate-900'
-                  : 'bg-slate-200'
-              }`}
-            />
-
-            <span
-              className={`text-[10px] font-black uppercase tracking-wider ${
-                step >= 1
-                  ? 'text-slate-900'
-                  : 'text-slate-400'
-              }`}
-            >
-              {isHindi ? '1. कमरा व स्टे' : '1. Room & Stay'}
+            <span className={`w-6 h-6 rounded-lg text-xs font-black flex items-center justify-center shrink-0 ${
+              step === 1 ? 'bg-white/15 text-white' : 'bg-emerald-600 text-white'
+            }`}>
+              {step > 1 ? '✓' : '1'}
             </span>
+            <div className="min-w-0">
+              <span className="block text-[11px] font-black uppercase tracking-wider truncate">
+                {isHindi ? 'कमरा व स्टे' : 'Room & Stay'}
+              </span>
+              <span className={`block text-[10px] font-semibold truncate ${step === 1 ? 'text-slate-300' : 'text-emerald-700'}`}>
+                {selectedRoomDetails ? `Room ${selectedRoomDetails.roomNumber}` : 'Select room & tariff'}
+              </span>
+            </div>
           </button>
 
-          <div className="flex-1 flex flex-col gap-1.5">
-            <div
-              className={`h-2 rounded-full transition-all ${
-                step >= 2
-                  ? 'bg-slate-900'
-                  : 'bg-slate-200'
-              }`}
-            />
-
-            <span
-              className={`text-[10px] font-black uppercase tracking-wider ${
-                step >= 2
-                  ? 'text-slate-900'
-                  : 'text-slate-400'
-              }`}
-            >
-              {isHindi ? '2. अतिथि पहचान' : '2. Guest Details & ID'}
+          <div
+            className={`p-2.5 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
+              step === 2
+                ? 'bg-slate-950 text-white border-slate-950 shadow-xs'
+                : 'bg-slate-50 text-slate-500 border-slate-200/80'
+            }`}
+          >
+            <span className={`w-6 h-6 rounded-lg text-xs font-black flex items-center justify-center shrink-0 ${
+              step === 2 ? 'bg-white/15 text-white' : 'bg-slate-200 text-slate-600'
+            }`}>
+              2
             </span>
+            <div className="min-w-0">
+              <span className="block text-[11px] font-black uppercase tracking-wider truncate">
+                {isHindi ? 'अतिथि पहचान' : 'Guest Details & ID'}
+              </span>
+              <span className={`block text-[10px] font-semibold truncate ${step === 2 ? 'text-slate-300' : 'text-slate-400'}`}>
+                {stayInfo.occupants} Guest{Number(stayInfo.occupants) > 1 ? 's' : ''} • ID &amp; OCR
+              </span>
+            </div>
           </div>
-
         </div>
       </div>
 
@@ -3016,11 +3018,12 @@ const CheckIn = () => {
 
               {/* TODAY'S PENDING RESERVATION ARRIVALS QUICK-LOAD BAR */}
               {!linkedReservation && todaysPendingArrivals.length > 0 && (
-                <div className="p-3.5 bg-indigo-50/80 border border-indigo-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                  <div className="text-xs font-black text-indigo-950 shrink-0">
-                    📅 Expected Arrivals ({todaysPendingArrivals.length}):
+                <div className="p-3.5 bg-white border border-slate-200/90 border-l-4 border-l-indigo-600 rounded-2xl shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="text-xs font-black text-slate-950 shrink-0 flex items-center gap-1.5">
+                    <span>📅 Expected Arrivals</span>
+                    <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-bold">{todaysPendingArrivals.length}</span>
                   </div>
-                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 flex-1">
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 flex-1 no-scrollbar">
                     {todaysPendingArrivals.slice(0, 6).map((rv) => {
                       const rNum = Array.isArray(rv.rooms) && rv.rooms.length > 1
                         ? rv.rooms.map((rm) => rm?.roomNumber).filter(Boolean).join('+')
@@ -3030,10 +3033,10 @@ const CheckIn = () => {
                           key={rv._id}
                           type="button"
                           onClick={() => navigate(`/checkin?reservationId=${rv._id}`)}
-                          className="px-2.5 py-1.5 bg-white hover:bg-indigo-600 hover:text-white text-indigo-950 border border-indigo-200 rounded-xl text-[11px] font-black whitespace-nowrap transition-colors cursor-pointer shadow-2xs"
+                          className="px-2.5 py-1.5 bg-slate-50 hover:bg-indigo-600 hover:text-white text-slate-900 border border-slate-200 hover:border-indigo-600 rounded-xl text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer"
                           title={`Click to pre-fill Check-In for ${rv.guestName} (#${rv.reservationNumber})`}
                         >
-                          Room {rNum} • {rv.guestName} →
+                          Rm {rNum} • {rv.guestName} →
                         </button>
                       );
                     })}
@@ -3071,7 +3074,7 @@ const CheckIn = () => {
               )}
 
               {/* 1. GUESTS & DURATION */}
-              <div className="bg-white p-5 sm:p-6 rounded-2xl border border-gray-100 shadow-xs space-y-4">
+              <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] space-y-4">
                 <div className="flex items-center justify-between">
                   <h2 className="text-base sm:text-lg font-black text-gray-900 flex items-center gap-2">
                     <Users className="text-gray-400" size={20} />
@@ -3839,9 +3842,9 @@ const CheckIn = () => {
                               ? 'border-rose-200 bg-rose-50/70 text-gray-500 opacity-85 cursor-not-allowed'
                               : active
                                 ? isGroupMode
-                                  ? 'border-purple-600 bg-purple-600 text-white shadow-xl scale-[1.03]'
-                                  : 'border-black bg-black text-white shadow-xl scale-[1.03]'
-                                : 'border-gray-200 hover:border-black bg-white hover:shadow-md'
+                                  ? 'border-purple-600 bg-purple-600 text-white shadow-lg ring-2 ring-purple-300/60'
+                                  : 'border-slate-950 bg-slate-950 text-white shadow-lg ring-2 ring-slate-300/60'
+                                : 'border-slate-200 hover:border-slate-900 bg-white hover:shadow-sm'
                           }`}
                         >
                           {active && !resConflict && (
@@ -4518,11 +4521,20 @@ const CheckIn = () => {
         <div className="space-y-6 animate-in slide-in-from-right-4 duration-300">
 
           {/* TOP BAR */}
-          <div className="flex items-center justify-between pb-1 mb-1">
-            <h2 className="text-base sm:text-lg font-black text-slate-900 flex items-center gap-2">
-              <Users className="text-gray-400" size={18} />
-              <span>{stayInfo.occupants} Guest{Number(stayInfo.occupants) > 1 ? 's' : ''}</span>
-            </h2>
+          <div className="bg-white rounded-2xl border border-slate-200/90 px-4 py-3 sm:px-5 sm:py-3.5 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setStep(1)}
+                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+              >
+                ← {isHindi ? 'कमरा/टैरिफ' : 'Room & Tariff'}
+              </button>
+              <h2 className="text-sm sm:text-base font-black text-slate-950 flex items-center gap-1.5">
+                <Users className="text-slate-400" size={17} />
+                <span>{stayInfo.occupants} Guest{Number(stayInfo.occupants) > 1 ? 's' : ''}</span>
+              </h2>
+            </div>
 
             {waSyncEnabled && (
               <button
