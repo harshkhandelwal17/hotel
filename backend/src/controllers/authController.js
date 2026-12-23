@@ -53,6 +53,7 @@ exports.login = async (req, res, next) => {
         email: user.email,
         role: user.role,
         assignedHostel: user.assignedHostel,
+        policeProfile: user.policeProfile,
         token: generateToken(user)
       }
     });

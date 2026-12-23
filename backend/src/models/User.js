@@ -29,8 +29,24 @@ const userSchema = new mongoose.Schema({
   },
   role: {
     type: String,
-    enum: ['superadmin', 'admin', 'receptionist', 'sales'],
+    enum: ['superadmin', 'admin', 'receptionist', 'sales', 'police'],
     default: 'receptionist'
+  },
+  policeProfile: {
+    policeStationId: {
+      type: mongoose.Schema.ObjectId,
+      ref: 'PoliceStation',
+      default: null
+    },
+    rank: { type: String, trim: true, default: '' },
+    badgeNumber: { type: String, trim: true, default: '' },
+    policeStation: { type: String, trim: true, default: '' },
+    policeZone: { type: String, trim: true, default: '' },
+    district: { type: String, trim: true, default: '' },
+    assignedHostels: [{
+      type: mongoose.Schema.ObjectId,
+      ref: 'Hostel'
+    }]
   },
   assignedHostel: {
     type: mongoose.Schema.ObjectId,

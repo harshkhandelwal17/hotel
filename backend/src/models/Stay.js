@@ -225,6 +225,18 @@ const staySchema = new mongoose.Schema({
     ref: 'User'
   },
   notes: String,
+  policeInspection: {
+    status: {
+      type: String,
+      enum: ['Pending', 'Verified', 'Flagged'],
+      default: 'Pending'
+    },
+    remark: { type: String, trim: true, default: '' },
+    inspectedBy: { type: mongoose.Schema.ObjectId, ref: 'User' },
+    inspectedByName: { type: String, trim: true, default: '' },
+    inspectedByStation: { type: String, trim: true, default: '' },
+    inspectedAt: Date
+  },
   createdBy: {
     type: mongoose.Schema.ObjectId,
     ref: 'User'

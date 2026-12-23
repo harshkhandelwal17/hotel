@@ -28,6 +28,11 @@ exports.createHostel = async (req, res, next) => {
       if (req.user.role === 'sales') {
         payload.assignedSalesAgent = req.user._id;
       }
+      if (req.user.role !== 'superadmin') {
+        delete payload.policeStation;
+        delete payload.policeZone;
+        delete payload.policeDistrict;
+      }
     }
     if (payload.assignedSalesAgent === '' || payload.assignedSalesAgent === 'unassigned') {
       delete payload.assignedSalesAgent;
@@ -218,7 +223,10 @@ exports.updateHostel = async (req, res, next) => {
           'whatsappSyncEnabled',
           'aiVoiceEnabled',
           'banquetEnabled',
-          'websiteEnabled'
+          'websiteEnabled',
+          'policeStation',
+          'policeZone',
+          'policeDistrict'
         ];
         protectedFields.forEach(field => delete updateData[field]);
       } else {

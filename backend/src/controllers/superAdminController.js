@@ -4,6 +4,7 @@ const Stay = require('../models/Stay');
 const Payment = require('../models/Payment');
 const Room = require('../models/Room');
 const SalesLead = require('../models/SalesLead');
+const PoliceStation = require('../models/PoliceStation');
 const jwt = require('jsonwebtoken');
 const env = require('../config/env');
 
@@ -202,7 +203,8 @@ exports.impersonateUser = async (req, res, next) => {
         email: user.email,
         role: user.role,
         assignedHostel: user.assignedHostel ? user.assignedHostel._id : null,
-        hostelName: user.assignedHostel ? user.assignedHostel.name : null
+        hostelName: user.assignedHostel ? user.assignedHostel.name : null,
+        policeProfile: user.policeProfile || null
       }
     });
   } catch (error) {
@@ -292,7 +294,7 @@ exports.getAllHostels = async (req, res, next) => {
 
 exports.createUser = async (req, res, next) => {
   try {
-    const { name, email, password, phone, role, assignedHostel } = req.body;
+    const { name, email, password, phone, role, assignedHostel, policeProfile } = req.body;
 
     if (!name || !email || !password) {
       return res.status(400).json({ success: false, message: 'Please provide name, email, and password' });
@@ -303,18 +305,43 @@ exports.createUser = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'A user with this email already exists' });
     }
 
-    const user = await User.create({
+    const userPayload = {
       name,
       email,
       password,
       phone: phone || '',
       role: role || 'admin',
       assignedHostel: assignedHostel || null
-    });
+    };
+
+    if ((role || 'admin') === 'police') {
+      const pp = policeProfile || {};
+      let stationDoc = null;
+      if (pp.policeStationId) {
+        stationDoc = await PoliceStation.findById(pp.policeStationId).lean();
+      }
+      userPayload.policeProfile = {
+        policeStationId: stationDoc ? stationDoc._id : null,
+        rank: String(pp.rank || '').trim(),
+        badgeNumber: String(pp.badgeNumber || '').trim(),
+        policeStation: stationDoc ? stationDoc.stationName : String(pp.policeStation || '').trim(),
+        policeZone: stationDoc ? stationDoc.zone : String(pp.policeZone || '').trim(),
+        district: stationDoc ? stationDoc.district : String(pp.district || '').trim(),
+        assignedHostels: Array.isArray(pp.assignedHostels) ? pp.assignedHostels.filter(Boolean) : []
+      };
+    }
+
+    const user = await User.create(userPayload);
+
+    const roleTitle = user.role === 'admin'
+      ? 'Hotel Owner (Admin)'
+      : user.role === 'police'
+      ? 'Police Department Officer'
+      : 'User';
 
     res.status(201).json({
       success: true,
-      message: `${user.role === 'admin' ? 'Hotel Owner (Admin)' : 'User'} created successfully`,
+      message: `${roleTitle} created successfully`,
       data: user
     });
   } catch (error) {
@@ -360,7 +387,7 @@ exports.deleteUser = async (req, res, next) => {
 
 exports.updateUser = async (req, res, next) => {
   try {
-    const { name, email, phone, role, assignedHostel } = req.body;
+    const { name, email, phone, role, assignedHostel, policeProfile } = req.body;
     const user = await User.findById(req.params.id);
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found' });
@@ -381,6 +408,27 @@ exports.updateUser = async (req, res, next) => {
         user.assignedHostel = nextHostel;
         privilegeChanged = true;
       }
+    }
+    if (policeProfile && (user.role === 'police' || role === 'police')) {
+      let stationDoc = null;
+      if (policeProfile.policeStationId) {
+        stationDoc = await PoliceStation.findById(policeProfile.policeStationId).lean();
+      }
+      const nextStationId = policeProfile.policeStationId === null || policeProfile.policeStationId === ''
+        ? null
+        : (stationDoc ? stationDoc._id : (user.policeProfile?.policeStationId || null));
+      user.policeProfile = {
+        policeStationId: nextStationId,
+        rank: String(policeProfile.rank ?? user.policeProfile?.rank ?? '').trim(),
+        badgeNumber: String(policeProfile.badgeNumber ?? user.policeProfile?.badgeNumber ?? '').trim(),
+        policeStation: stationDoc ? stationDoc.stationName : String(policeProfile.policeStation ?? user.policeProfile?.policeStation ?? '').trim(),
+        policeZone: stationDoc ? stationDoc.zone : String(policeProfile.policeZone ?? user.policeProfile?.policeZone ?? '').trim(),
+        district: stationDoc ? stationDoc.district : String(policeProfile.district ?? user.policeProfile?.district ?? '').trim(),
+        assignedHostels: Array.isArray(policeProfile.assignedHostels)
+          ? policeProfile.assignedHostels.filter(Boolean)
+          : (user.policeProfile?.assignedHostels || [])
+      };
+      privilegeChanged = true;
     }
     if (privilegeChanged) {
       user.tokenVersion = (user.tokenVersion || 0) + 1;
@@ -1124,6 +1172,205 @@ exports.assignHostelSalesAgent = async (req, res, next) => {
       message: hostel.assignedSalesAgent ? `Property assigned to ${hostel.assignedSalesAgent.name}` : 'Sales assignment cleared (Direct/No Sales Rep)',
       data: hostel
     });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// =========================================================================
+// 🛡️ SUPERADMIN POLICE STATION REGISTRATION & HOTEL ACCESS CONTROL
+// =========================================================================
+
+exports.getPoliceStations = async (req, res, next) => {
+  try {
+    const stations = await PoliceStation.find()
+      .populate('assignedHostels', 'name address city contactNumber policeStation policeZone isActive')
+      .sort('-createdAt')
+      .lean();
+
+    const officers = await User.find({ role: 'police' })
+      .select('name email phone isActive policeProfile')
+      .lean();
+
+    const enriched = stations.map((st) => {
+      const linkedOfficers = officers.filter(
+        (o) => String(o.policeProfile?.policeStationId || '') === String(st._id)
+      );
+      return {
+        ...st,
+        assignedHostels: (st.assignedHostels || []).filter(Boolean),
+        officersCount: linkedOfficers.length,
+        officers: linkedOfficers
+      };
+    });
+
+    res.status(200).json({ success: true, data: enriched });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.createPoliceStation = async (req, res, next) => {
+  try {
+    const {
+      stationName,
+      stationCode = '',
+      zone = '',
+      district = '',
+      state = '',
+      address = '',
+      contactNumber = '',
+      shoName = '',
+      assignedHostels = []
+    } = req.body;
+
+    if (!stationName || !String(stationName).trim()) {
+      return res.status(400).json({ success: false, message: 'Police Station name is required' });
+    }
+
+    const cleanIds = Array.isArray(assignedHostels) ? Array.from(new Set(assignedHostels.filter(Boolean))) : [];
+    const station = await PoliceStation.create({
+      stationName: String(stationName).trim(),
+      stationCode: String(stationCode).trim().toUpperCase(),
+      zone: String(zone).trim(),
+      district: String(district).trim(),
+      state: String(state).trim(),
+      address: String(address).trim(),
+      contactNumber: String(contactNumber).trim(),
+      shoName: String(shoName).trim(),
+      assignedHostels: cleanIds,
+      createdBy: req.user._id
+    });
+
+    if (cleanIds.length > 0) {
+      await Hostel.updateMany(
+        { _id: { $in: cleanIds } },
+        {
+          $set: {
+            policeStation: station.stationName,
+            policeZone: station.zone,
+            policeDistrict: station.district
+          }
+        }
+      );
+    }
+
+    await station.populate('assignedHostels', 'name address city contactNumber policeStation policeZone isActive');
+    res.status(201).json({
+      success: true,
+      message: `Police Station "${station.stationName}" registered with ${cleanIds.length} hotel(s)`,
+      data: { ...station.toObject(), officersCount: 0, officers: [] }
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.updatePoliceStation = async (req, res, next) => {
+  try {
+    const station = await PoliceStation.findById(req.params.id);
+    if (!station) {
+      return res.status(404).json({ success: false, message: 'Police Station not found' });
+    }
+
+    const prevName = station.stationName;
+    const prevHostelIds = (station.assignedHostels || []).map((id) => String(id));
+
+    const {
+      stationName,
+      stationCode,
+      zone,
+      district,
+      state,
+      address,
+      contactNumber,
+      shoName,
+      isActive,
+      assignedHostels
+    } = req.body;
+
+    if (typeof stationName === 'string' && stationName.trim()) station.stationName = stationName.trim();
+    if (stationCode !== undefined) station.stationCode = String(stationCode).trim().toUpperCase();
+    if (zone !== undefined) station.zone = String(zone).trim();
+    if (district !== undefined) station.district = String(district).trim();
+    if (state !== undefined) station.state = String(state).trim();
+    if (address !== undefined) station.address = String(address).trim();
+    if (contactNumber !== undefined) station.contactNumber = String(contactNumber).trim();
+    if (shoName !== undefined) station.shoName = String(shoName).trim();
+    if (isActive !== undefined) station.isActive = Boolean(isActive);
+
+    if (Array.isArray(assignedHostels)) {
+      station.assignedHostels = Array.from(new Set(assignedHostels.filter(Boolean)));
+    }
+
+    await station.save();
+
+    const nextIds = (station.assignedHostels || []).map((id) => String(id));
+    const removedIds = prevHostelIds.filter((id) => !nextIds.includes(id));
+
+    if (removedIds.length > 0) {
+      await Hostel.updateMany(
+        { _id: { $in: removedIds }, policeStation: prevName },
+        { $set: { policeStation: '', policeZone: '', policeDistrict: '' } }
+      );
+    }
+    if (nextIds.length > 0) {
+      await Hostel.updateMany(
+        { _id: { $in: nextIds } },
+        {
+          $set: {
+            policeStation: station.stationName,
+            policeZone: station.zone,
+            policeDistrict: station.district
+          }
+        }
+      );
+    }
+
+    // Keep linked officer profiles synced
+    await User.updateMany(
+      { role: 'police', 'policeProfile.policeStationId': station._id },
+      {
+        $set: {
+          'policeProfile.policeStation': station.stationName,
+          'policeProfile.policeZone': station.zone,
+          'policeProfile.district': station.district
+        }
+      }
+    );
+
+    await station.populate('assignedHostels', 'name address city contactNumber policeStation policeZone isActive');
+    res.status(200).json({
+      success: true,
+      message: `Updated "${station.stationName}" (${nextIds.length} hotel access granted)`,
+      data: station
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.deletePoliceStation = async (req, res, next) => {
+  try {
+    const station = await PoliceStation.findById(req.params.id);
+    if (!station) {
+      return res.status(404).json({ success: false, message: 'Police Station not found' });
+    }
+
+    await User.updateMany(
+      { role: 'police', 'policeProfile.policeStationId': station._id },
+      { $set: { 'policeProfile.policeStationId': null } }
+    );
+
+    if (station.assignedHostels && station.assignedHostels.length > 0) {
+      await Hostel.updateMany(
+        { _id: { $in: station.assignedHostels }, policeStation: station.stationName },
+        { $set: { policeStation: '', policeZone: '', policeDistrict: '' } }
+      );
+    }
+
+    await PoliceStation.findByIdAndDelete(station._id);
+    res.status(200).json({ success: true, message: `Police Station "${station.stationName}" deleted` });
   } catch (err) {
     next(err);
   }

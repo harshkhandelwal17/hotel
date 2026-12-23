@@ -33,6 +33,7 @@ const BanquetHalls = lazyWithRetry(() => import('./pages/receptionist/BanquetHal
 const WebsiteBuilder = lazyWithRetry(() => import('./pages/admin/WebsiteBuilder'));
 const HotelWebsite = lazyWithRetry(() => import('./pages/public/HotelWebsite'));
 const SuperAdminDashboard = lazyWithRetry(() => import('./pages/admin/SuperAdminDashboard'));
+const PoliceDashboard = lazyWithRetry(() => import('./pages/police/PoliceDashboard'));
 const SalesDashboard = lazyWithRetry(() => import('./pages/sales/SalesDashboard'));
 
 import { ToastProvider } from './components/ui/Toast';
@@ -52,6 +53,7 @@ const RootRedirect = () => {
   if (!user) return <Navigate to="/login" replace />;
   if (user.role === 'superadmin') return <Navigate to="/superadmin" replace />;
   if (user.role === 'sales') return <Navigate to="/sales" replace />;
+  if (user.role === 'police') return <Navigate to="/police" replace />;
   return <Navigate to="/dashboard" replace />;
 };
 
@@ -133,6 +135,11 @@ function App() {
           {/* Sales Executive Portal */}
           <Route element={<ProtectedRoute allowedRoles={['sales', 'superadmin']} />}>
             <Route path="/sales" element={<SalesDashboard />} />
+          </Route>
+
+          {/* Police Department Command Portal */}
+          <Route element={<ProtectedRoute allowedRoles={['police', 'superadmin']} />}>
+            <Route path="/police" element={<PoliceDashboard />} />
           </Route>
 
           {/* Smart Root & Fallback Redirects */}

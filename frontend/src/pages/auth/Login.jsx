@@ -23,6 +23,8 @@ const Login = () => {
          navigate('/superadmin');
       } else if (role === 'sales') {
          navigate('/sales');
+      } else if (role === 'police') {
+         navigate('/police');
       } else {
          navigate('/dashboard');
       }

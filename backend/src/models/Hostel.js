@@ -45,6 +45,21 @@ const hostelSchema = new mongoose.Schema({
     trim: true,
     default: ''
   },
+  policeStation: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  policeZone: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  policeDistrict: {
+    type: String,
+    trim: true,
+    default: ''
+  },
   checkInTime: {
     type: String,
     default: '12:00 PM'

@@ -68,7 +68,25 @@ const SuperAdminDashboard = () => {
   const [users, setUsers] = useState([]);
   const [hostels, setHostels] = useState([]);
   const [salesTeamData, setSalesTeamData] = useState(null);
+  const [policeStations, setPoliceStations] = useState([]);
   const [subscriptionTransactions, setSubscriptionTransactions] = useState([]);
+
+  // 🛡️ Police Station Registration & Hotel Access Modal State
+  const [isStationModalOpen, setIsStationModalOpen] = useState(false);
+  const [editingStation, setEditingStation] = useState(null);
+  const [stationHotelSearch, setStationHotelSearch] = useState('');
+  const [savingStation, setSavingStation] = useState(false);
+  const [stationForm, setStationForm] = useState({
+    stationName: '',
+    stationCode: '',
+    zone: '',
+    district: '',
+    state: '',
+    contactNumber: '',
+    address: '',
+    shoName: '',
+    assignedHostels: []
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [impersonating, setImpersonating] = useState(false);
@@ -92,7 +110,16 @@ const SuperAdminDashboard = () => {
     phone: '',
     password: 'password123',
     role: 'admin',
-    assignedHostel: null
+    assignedHostel: null,
+    policeProfile: {
+      policeStationId: '',
+      rank: '',
+      badgeNumber: '',
+      policeStation: '',
+      policeZone: '',
+      district: '',
+      assignedHostels: []
+    }
   });
   const [creatingOwner, setCreatingOwner] = useState(false);
 
@@ -105,6 +132,9 @@ const SuperAdminDashboard = () => {
     email: '',
     owner: '',
     assignedSalesAgent: '',
+    policeStation: '',
+    policeZone: '',
+    policeDistrict: '',
     upiId: '',
     upiPayeeName: '',
     plan: 'monthly',
@@ -139,6 +169,9 @@ const SuperAdminDashboard = () => {
     contactNumber: '',
     email: '',
     owner: '',
+    policeStation: '',
+    policeZone: '',
+    policeDistrict: '',
     maxRooms: 20,
     upiId: '',
     upiPayeeName: ''
@@ -150,7 +183,16 @@ const SuperAdminDashboard = () => {
   const [editUserForm, setEditUserForm] = useState({
     name: '',
     email: '',
-    phone: ''
+    phone: '',
+    policeProfile: {
+      policeStationId: '',
+      rank: '',
+      badgeNumber: '',
+      policeStation: '',
+      policeZone: '',
+      district: '',
+      assignedHostels: []
+    }
   });
   const [savingUser, setSavingUser] = useState(false);
 
@@ -167,18 +209,20 @@ const SuperAdminDashboard = () => {
     try {
       setLoading(true);
       const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
-      const [statsRes, usersRes, hostelsRes, salesRes, subTxRes] = await Promise.all([
+      const [statsRes, usersRes, hostelsRes, salesRes, subTxRes, stationsRes] = await Promise.all([
         axios.get(`${API}/api/superadmin/stats`),
         axios.get(`${API}/api/superadmin/users`),
         axios.get(`${API}/api/superadmin/hostels`),
         axios.get(`${API}/api/superadmin/sales-team`).catch(() => ({ data: { data: null } })),
-        axios.get(`${API}/api/superadmin/subscription-transactions`).catch(() => ({ data: { data: { transactions: [] } } }))
+        axios.get(`${API}/api/superadmin/subscription-transactions`).catch(() => ({ data: { data: { transactions: [] } } })),
+        axios.get(`${API}/api/superadmin/police-stations`).catch(() => ({ data: { data: [] } }))
       ]);
       setStats(statsRes.data.data);
       setUsers(usersRes.data.data || []);
       setHostels(hostelsRes.data.data || []);
       setSalesTeamData(salesRes.data?.data || null);
       setSubscriptionTransactions(subTxRes.data?.data?.transactions || []);
+      setPoliceStations(stationsRes.data?.data || []);
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to load superadmin data');
     } finally {
@@ -200,6 +244,8 @@ const SuperAdminDashboard = () => {
       const createdUser = res.data.data;
       const roleLabel = createdUser.role === 'sales'
         ? 'Field Sales Executive'
+        : createdUser.role === 'police'
+        ? 'Police Department Officer'
         : createdUser.role === 'receptionist'
         ? 'Front Desk Staff'
         : 'Hotel Owner';
@@ -214,7 +260,15 @@ const SuperAdminDashboard = () => {
         phone: '',
         password: 'password123',
         role: 'admin',
-        assignedHostel: null
+        assignedHostel: null,
+        policeProfile: {
+          rank: '',
+          badgeNumber: '',
+          policeStation: '',
+          policeZone: '',
+          district: '',
+          assignedHostels: []
+        }
       });
 
       // Refresh data
@@ -403,6 +457,8 @@ const SuperAdminDashboard = () => {
 
       if (targetUser.role === 'sales') {
         navigateSafe('/sales');
+      } else if (targetUser.role === 'police') {
+        navigateSafe('/police');
       } else if (targetUser.role === 'superadmin') {
         navigateSafe('/superadmin');
       } else {
@@ -568,6 +624,9 @@ const SuperAdminDashboard = () => {
       email: h.email || '',
       owner: h.owner?._id || h.owner || '',
       assignedSalesAgent: h.assignedSalesAgent?._id || (typeof h.assignedSalesAgent === 'string' ? h.assignedSalesAgent : ''),
+      policeStation: h.policeStation || '',
+      policeZone: h.policeZone || '',
+      policeDistrict: h.policeDistrict || '',
       maxRooms: h.maxRooms || 20,
       upiId: h.upiId || '',
       upiPayeeName: h.upiPayeeName || ''
@@ -601,10 +660,20 @@ const SuperAdminDashboard = () => {
 
   const openEditUserModal = (u, fallbackPhone = '') => {
     setSelectedEditUser(u);
+    const pp = u.policeProfile || {};
     setEditUserForm({
       name: u.name || '',
       email: u.email || '',
-      phone: u.phone || fallbackPhone || ''
+      phone: u.phone || fallbackPhone || '',
+      policeProfile: {
+        policeStationId: pp.policeStationId ? String(pp.policeStationId?._id || pp.policeStationId) : '',
+        rank: pp.rank || '',
+        badgeNumber: pp.badgeNumber || '',
+        policeStation: pp.policeStation || '',
+        policeZone: pp.policeZone || '',
+        district: pp.district || '',
+        assignedHostels: Array.isArray(pp.assignedHostels) ? pp.assignedHostels.map(id => (typeof id === 'object' ? id._id : id)) : []
+      }
     });
   };
 
@@ -672,10 +741,96 @@ const SuperAdminDashboard = () => {
     setIsCreateOwnerOpen(true);
   };
 
+  // Helper to open Create Police Officer modal
+  const openCreatePoliceOfficer = (station = null) => {
+    setNewOwnerForm({
+      name: '',
+      email: '',
+      phone: '',
+      password: 'password123',
+      role: 'police',
+      assignedHostel: null,
+      policeProfile: {
+        policeStationId: station?._id || '',
+        rank: 'Station House Officer (SHO)',
+        badgeNumber: '',
+        policeStation: station?.stationName || '',
+        policeZone: station?.zone || '',
+        district: station?.district || '',
+        assignedHostels: []
+      }
+    });
+    setIsCreateOwnerOpen(true);
+  };
+
+  const openCreateStationModal = (station = null) => {
+    if (station) {
+      setEditingStation(station);
+      setStationForm({
+        stationName: station.stationName || '',
+        stationCode: station.stationCode || '',
+        zone: station.zone || '',
+        district: station.district || '',
+        state: station.state || '',
+        contactNumber: station.contactNumber || '',
+        address: station.address || '',
+        shoName: station.shoName || '',
+        assignedHostels: (station.assignedHostels || []).map((h) => String(h?._id || h))
+      });
+    } else {
+      setEditingStation(null);
+      setStationForm({
+        stationName: '',
+        stationCode: '',
+        zone: '',
+        district: '',
+        state: '',
+        contactNumber: '',
+        address: '',
+        shoName: '',
+        assignedHostels: []
+      });
+    }
+    setStationHotelSearch('');
+    setIsStationModalOpen(true);
+  };
+
+  const handleSavePoliceStation = async (e) => {
+    e.preventDefault();
+    if (!stationForm.stationName.trim()) return alert('Police Station name is required');
+    try {
+      setSavingStation(true);
+      const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
+      if (editingStation) {
+        await axios.put(`${API}/api/superadmin/police-stations/${editingStation._id}`, stationForm);
+      } else {
+        await axios.post(`${API}/api/superadmin/police-stations`, stationForm);
+      }
+      setIsStationModalOpen(false);
+      await fetchData();
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to save police station');
+    } finally {
+      setSavingStation(false);
+    }
+  };
+
+  const handleDeletePoliceStation = async (station) => {
+    if (!window.confirm(`Delete Police Station "${station.stationName}"? Mapped officers will lose access until reassigned.`)) return;
+    try {
+      const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
+      await axios.delete(`${API}/api/superadmin/police-stations/${station._id}`);
+      await fetchData();
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to delete police station');
+    }
+  };
+
   // --- 4. FILTERED DATA CALCULATIONS ---
   const hotelOwners = users.filter(u => u.role === 'admin');
   const staffUsers = users.filter(u => u.role === 'receptionist');
   const salesUsers = users.filter(u => u.role === 'sales');
+  const policeUsers = users.filter(u => u.role === 'police');
   
   const filteredOwners = hotelOwners.filter(u => 
     u.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
@@ -821,6 +976,15 @@ const SuperAdminDashboard = () => {
                 <span>Sales Portal</span>
               </Link>
 
+              <Link
+                to="/police"
+                className="hidden lg:inline-flex px-3 py-2 bg-slate-900 hover:bg-slate-800 text-amber-300 font-bold text-xs rounded-xl border border-slate-800 transition-all shadow-2xs active:scale-95 items-center gap-1.5 cursor-pointer shrink-0"
+                title="Open Law Enforcement Police Command Portal"
+              >
+                <ShieldAlert size={13} className="text-amber-400" />
+                <span>Police Portal</span>
+              </Link>
+
               <button
                 onClick={fetchData}
                 disabled={loading}
@@ -856,6 +1020,7 @@ const SuperAdminDashboard = () => {
               { id: 'owners', name: 'Owners', icon: Crown, badge: hotelOwners.length },
               { id: 'subscriptions', name: 'Subscriptions', icon: CreditCard, badge: `₹${((stats?.totalSaasRevenue || 0)/1000).toFixed(0)}k` },
               { id: 'sales', name: 'Sales Team', icon: Trophy, badge: salesUsers.length },
+              { id: 'police', name: 'Police Dept', icon: ShieldAlert, badge: policeUsers.length },
               { id: 'all-users', name: 'Staff Logins', icon: Users, badge: users.length },
             ].map(tab => {
               const Icon = tab.icon;
@@ -996,6 +1161,262 @@ const SuperAdminDashboard = () => {
           onRefresh={fetchData}
           loading={loading}
         />
+      )}
+
+      {/* ============================================================== */}
+      {/* TAB 0.8: 🛡️ POLICE STATIONS, HOTEL ACCESS & OFFICERS COMMAND  */}
+      {/* ============================================================== */}
+      {activeTab === 'police' && (
+        <div className="space-y-6">
+          <div className="bg-slate-950 text-white rounded-3xl p-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 shadow-lg">
+            <div>
+              <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-black uppercase tracking-widest mb-2">
+                <ShieldAlert size={12} /> SuperAdmin Controlled Only
+              </div>
+              <h2 className="text-xl sm:text-2xl font-black tracking-tight">Police Stations &amp; Hotel Access Control</h2>
+              <p className="text-xs text-slate-400 mt-1">
+                Register official Police Stations and choose exactly which hotels each station can monitor. Hotel owners cannot view, edit, or remove station mapping.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2.5">
+              <button
+                onClick={() => openCreateStationModal(null)}
+                className="px-4 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl transition-all shadow-md flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus size={14} className="stroke-[3]" />
+                <span>Register Police Station</span>
+              </button>
+              <button
+                onClick={() => openCreatePoliceOfficer(null)}
+                className="px-4 py-2.5 bg-white hover:bg-slate-100 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl transition-all shadow-md flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus size={14} className="stroke-[3]" />
+                <span>Add Officer Login</span>
+              </button>
+              <Link
+                to="/police"
+                className="px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 border border-white/15"
+              >
+                <ShieldCheck size={14} className="text-amber-300" />
+                <span>Preview Portal</span>
+              </Link>
+            </div>
+          </div>
+
+          {/* 1. REGISTERED POLICE STATIONS CARDS */}
+          <div className="bg-white rounded-3xl border border-gray-200 shadow-sm overflow-hidden">
+            <div className="p-5 border-b border-gray-100 bg-gray-50/50 flex flex-wrap justify-between items-center gap-3">
+              <div>
+                <h3 className="text-base font-black text-gray-900">Registered Police Stations ({policeStations.length})</h3>
+                <p className="text-xs text-gray-500 mt-0.5">Step 1: Register a station and select which hotels it can access. Step 2: Add officer logins linked to that station.</p>
+              </div>
+              <button
+                onClick={() => openCreateStationModal(null)}
+                className="px-3.5 py-2 bg-slate-950 hover:bg-slate-800 text-white font-bold rounded-xl text-xs cursor-pointer"
+              >
+                + Register Station
+              </button>
+            </div>
+
+            {policeStations.length === 0 ? (
+              <div className="p-10 text-center text-gray-500">
+                <ShieldCheck size={34} className="mx-auto text-gray-300 mb-2" />
+                <p className="text-sm font-bold text-gray-700">No Police Stations registered yet.</p>
+                <p className="text-xs text-gray-400 mt-1 mb-4">Register your first Thana / Police Station and tick which hotels belong to it.</p>
+                <button
+                  onClick={() => openCreateStationModal(null)}
+                  className="px-4 py-2 bg-slate-950 text-white rounded-xl text-xs font-black uppercase tracking-wider cursor-pointer"
+                >
+                  + Register First Police Station
+                </button>
+              </div>
+            ) : (
+              <div className="p-5 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {policeStations.map((st) => (
+                  <div key={st._id} className="rounded-2xl border border-slate-200 p-4 flex flex-col justify-between gap-4 bg-slate-50/40 hover:bg-white transition-colors">
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h4 className="text-sm font-black text-slate-950">{st.stationName}</h4>
+                            {st.stationCode && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-800 font-mono text-[10px] font-bold">
+                                {st.stationCode}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {[st.zone, st.district, st.state].filter(Boolean).join(' • ') || 'Jurisdiction details optional'}
+                          </p>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-black shrink-0">
+                          {(st.assignedHostels || []).length} Hotels
+                        </span>
+                      </div>
+
+                      {(st.shoName || st.contactNumber) && (
+                        <p className="text-[11px] text-slate-600 mt-2">
+                          {st.shoName ? `SHO: ${st.shoName}` : ''} {st.contactNumber ? `• ${st.contactNumber}` : ''}
+                        </p>
+                      )}
+
+                      <div className="mt-3 pt-3 border-t border-slate-200/70">
+                        <p className="text-[10px] font-black uppercase text-slate-500 mb-1.5">Granted Hotel Access:</p>
+                        {(st.assignedHostels || []).length === 0 ? (
+                          <p className="text-xs text-amber-700 font-semibold">No hotels assigned yet</p>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {(st.assignedHostels || []).slice(0, 6).map((h) => (
+                              <span key={h._id} className="px-2 py-0.5 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-800">
+                                {h.name}
+                              </span>
+                            ))}
+                            {(st.assignedHostels || []).length > 6 && (
+                              <span className="px-2 py-0.5 rounded-lg bg-slate-200 text-[11px] font-bold text-slate-700">
+                                +{(st.assignedHostels || []).length - 6} more
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="mt-3">
+                        <p className="text-[10px] font-black uppercase text-slate-500 mb-1">
+                          Linked Officers ({st.officersCount || 0})
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(st.officers || []).map((o) => (
+                            <span key={o._id} className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 text-[10px] font-bold">
+                              {o.name} ({o.policeProfile?.rank || 'Officer'})
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-200">
+                      <button
+                        onClick={() => openCreateStationModal(st)}
+                        className="flex-1 px-3 py-2 bg-slate-950 hover:bg-slate-800 text-white rounded-xl text-xs font-bold cursor-pointer"
+                      >
+                        Manage Hotel Access
+                      </button>
+                      <button
+                        onClick={() => openCreatePoliceOfficer(st)}
+                        className="px-3 py-2 bg-amber-100 hover:bg-amber-200 text-amber-950 rounded-xl text-xs font-bold cursor-pointer"
+                      >
+                        + Officer
+                      </button>
+                      <button
+                        onClick={() => handleDeletePoliceStation(st)}
+                        className="p-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl cursor-pointer"
+                        title="Delete Station"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* 2. LINKED POLICE OFFICERS TABLE */}
+          <div className="bg-white rounded-3xl border border-gray-200 shadow-sm overflow-hidden">
+            <div className="p-5 border-b border-gray-100 bg-gray-50/50 flex justify-between items-center">
+              <div>
+                <h3 className="text-base font-black text-gray-900">Police Officer Accounts ({policeUsers.length})</h3>
+                <p className="text-xs text-gray-500 mt-0.5">Officers inherit access to every hotel assigned to their Police Station.</p>
+              </div>
+            </div>
+            {policeUsers.length === 0 ? (
+              <div className="p-8 text-center text-gray-500 text-xs">
+                No officer logins added yet. Click <strong>Add Officer Login</strong> above or <strong>+ Officer</strong> on any registered station card.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[760px] text-left text-xs">
+                  <thead className="bg-gray-50 text-gray-500 font-black uppercase tracking-wider text-[10px] border-b border-gray-200">
+                    <tr>
+                      <th className="px-5 py-3">Officer &amp; Login ID</th>
+                      <th className="px-5 py-3">Rank / Badge #</th>
+                      <th className="px-5 py-3">Registered Station</th>
+                      <th className="px-5 py-3">Hotels Accessible</th>
+                      <th className="px-5 py-3">Status</th>
+                      <th className="px-5 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {policeUsers.map(pu => {
+                      const pp = pu.policeProfile || {};
+                      const linkedStation = policeStations.find((s) => String(s._id) === String(pp.policeStationId || ''));
+                      const hotelSet = new Set((pp.assignedHostels || []).map((x) => String(x?._id || x)));
+                      if (linkedStation) {
+                        (linkedStation.assignedHostels || []).forEach((h) => hotelSet.add(String(h?._id || h)));
+                      }
+                      return (
+                        <tr key={pu._id} className="hover:bg-slate-50/70">
+                          <td className="px-5 py-3.5">
+                            <p className="font-black text-gray-900">{pu.name}</p>
+                            <p className="text-[11px] text-gray-500">{pu.email} {pu.phone ? `• ${pu.phone}` : ''}</p>
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <p className="font-bold text-gray-800">{pp.rank || 'Police Officer'}</p>
+                            {pp.badgeNumber && <p className="text-[10px] font-mono text-gray-500">Badge: {pp.badgeNumber}</p>}
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <p className="font-bold text-slate-900">{linkedStation?.stationName || pp.policeStation || 'Unassigned'}</p>
+                            <p className="text-[11px] text-gray-500">{[linkedStation?.zone || pp.policeZone, linkedStation?.district || pp.district].filter(Boolean).join(' • ') || '—'}</p>
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-black text-[11px]">
+                              {hotelSet.size} Hotel(s)
+                            </span>
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${pu.isActive !== false ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-200 text-gray-600'}`}>
+                              {pu.isActive !== false ? 'Active' : 'Disabled'}
+                            </span>
+                          </td>
+                          <td className="px-5 py-3.5 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                onClick={() => handleImpersonate(pu._id)}
+                                className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-amber-300 font-bold rounded-lg text-[11px] cursor-pointer"
+                              >
+                                Login Portal
+                              </button>
+                              <button
+                                onClick={() => openEditUserModal(pu)}
+                                className="px-2.5 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold rounded-lg text-[11px] cursor-pointer"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                onClick={() => handleResetPassword(pu._id, pu.name)}
+                                className="px-2 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-lg text-[11px] cursor-pointer"
+                                title="Reset Password"
+                              >
+                                <KeyRound size={12} />
+                              </button>
+                              <button
+                                onClick={() => handleToggleUserStatus(pu._id)}
+                                className="px-2 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-lg text-[11px] cursor-pointer"
+                                title={pu.isActive !== false ? 'Disable' : 'Enable'}
+                              >
+                                {pu.isActive !== false ? <Lock size={12} /> : <Unlock size={12} />}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {/* ============================================================== */}
@@ -1694,10 +2115,16 @@ const SuperAdminDashboard = () => {
                       <span className={`px-2.5 py-1 text-[10px] font-black uppercase tracking-widest rounded-lg ${
                         u.role === 'superadmin' ? 'bg-red-100 text-red-700' :
                         u.role === 'admin' ? 'bg-purple-100 text-purple-700' :
+                        u.role === 'police' ? 'bg-amber-100 text-amber-800' :
                         u.role === 'sales' ? 'bg-indigo-100 text-indigo-700' : 'bg-blue-100 text-blue-700'
                       }`}>
-                        {u.role === 'admin' ? 'Hotel Owner (Admin)' : u.role === 'sales' ? 'Field Sales' : u.role === 'receptionist' ? 'Front Desk Staff' : u.role}
+                        {u.role === 'admin' ? 'Hotel Owner (Admin)' : u.role === 'sales' ? 'Field Sales' : u.role === 'police' ? 'Police Dept' : u.role === 'receptionist' ? 'Front Desk Staff' : u.role}
                       </span>
+                      {u.role === 'police' && (
+                        <p className="text-[11px] font-bold text-amber-800 mt-1 flex items-center gap-1">
+                          <ShieldAlert size={11} /> {u.policeProfile?.policeStation || u.policeProfile?.policeZone || 'Custom Assigned Hotels'}
+                        </p>
+                      )}
                       {u.role === 'admin' && (
                         <p className="text-[11px] font-bold text-purple-700 mt-1 flex items-center gap-1">
                           <Crown size={11} /> Owns {u.ownedHostelsCount || hostels.filter(h => (h.owner?._id || h.owner) === u._id).length} Properties
@@ -1800,18 +2227,22 @@ const SuperAdminDashboard = () => {
                   <span className={`text-[10px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full ${
                     newOwnerForm.role === 'sales' 
                       ? 'text-indigo-400 bg-indigo-500/20' 
+                      : newOwnerForm.role === 'police'
+                      ? 'text-amber-300 bg-amber-500/20'
                       : newOwnerForm.role === 'receptionist'
                       ? 'text-blue-400 bg-blue-500/20'
                       : 'text-purple-400 bg-purple-500/20'
                   }`}>
-                    {newOwnerForm.role === 'sales' ? 'Field Sales Team' : newOwnerForm.role === 'receptionist' ? 'Front Desk Staff' : 'Client Onboarding'}
+                    {newOwnerForm.role === 'sales' ? 'Field Sales Team' : newOwnerForm.role === 'police' ? 'Police Command' : newOwnerForm.role === 'receptionist' ? 'Front Desk Staff' : 'Client Onboarding'}
                   </span>
                   <h3 className="text-xl font-black text-white mt-1.5">
-                    {newOwnerForm.role === 'sales' ? 'Add Sales Executive' : newOwnerForm.role === 'receptionist' ? 'Add Front Desk Staff' : 'Create Hotel Owner (Admin)'}
+                    {newOwnerForm.role === 'sales' ? 'Add Sales Executive' : newOwnerForm.role === 'police' ? 'Create Police Officer Login' : newOwnerForm.role === 'receptionist' ? 'Add Front Desk Staff' : 'Create Hotel Owner (Admin)'}
                   </h3>
                   <p className="text-xs text-gray-400 mt-0.5">
                     {newOwnerForm.role === 'sales' 
                       ? 'Grants access to /sales portal with hotel onboarding & demo mode.' 
+                      : newOwnerForm.role === 'police'
+                      ? 'Grants jurisdiction-scoped access to /police Sarai Act & Form-C command portal.'
                       : newOwnerForm.role === 'receptionist'
                       ? 'Grants front desk check-in and room operation access.'
                       : 'Master login for the hotel owner to manage their properties.'}
@@ -1829,7 +2260,7 @@ const SuperAdminDashboard = () => {
                     <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
                       User Role / Permission Level
                     </label>
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       <button
                         type="button"
                         onClick={() => setNewOwnerForm({ ...newOwnerForm, role: 'admin' })}
@@ -1839,7 +2270,7 @@ const SuperAdminDashboard = () => {
                             : 'bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100'
                         }`}
                       >
-                        👑 Hotel Owner
+                        👑 Owner
                       </button>
                       <button
                         type="button"
@@ -1850,7 +2281,7 @@ const SuperAdminDashboard = () => {
                             : 'bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100'
                         }`}
                       >
-                        💼 Sales Exec
+                        💼 Sales
                       </button>
                       <button
                         type="button"
@@ -1861,7 +2292,18 @@ const SuperAdminDashboard = () => {
                             : 'bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100'
                         }`}
                       >
-                        🛎️ Front Desk
+                        🛎️ Desk
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNewOwnerForm({ ...newOwnerForm, role: 'police' })}
+                        className={`p-2.5 text-xs font-black rounded-xl border text-center transition-all ${
+                          newOwnerForm.role === 'police'
+                            ? 'bg-amber-50 border-amber-300 text-amber-950 ring-2 ring-amber-500'
+                            : 'bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100'
+                        }`}
+                      >
+                        🛡️ Police
                       </button>
                     </div>
                   </div>
@@ -1942,6 +2384,89 @@ const SuperAdminDashboard = () => {
                     </div>
                   )}
 
+                  {newOwnerForm.role === 'police' && (
+                    <div className="p-3.5 bg-amber-50/70 rounded-2xl border border-amber-200 space-y-3">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-amber-950 block">
+                        🛡️ Link to Registered Police Station
+                      </span>
+                      <div>
+                        <label className="block text-[10px] font-black text-gray-700 uppercase mb-1">
+                          Select Registered Police Station <span className="text-red-500">*</span>
+                        </label>
+                        <select
+                          className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-bold text-xs outline-none"
+                          value={newOwnerForm.policeProfile?.policeStationId || ''}
+                          onChange={e => {
+                            const st = policeStations.find((x) => String(x._id) === e.target.value);
+                            setNewOwnerForm({
+                              ...newOwnerForm,
+                              policeProfile: {
+                                ...newOwnerForm.policeProfile,
+                                policeStationId: e.target.value,
+                                policeStation: st?.stationName || '',
+                                policeZone: st?.zone || '',
+                                district: st?.district || ''
+                              }
+                            });
+                          }}
+                        >
+                          <option value="">-- Select Registered Station --</option>
+                          {policeStations.map((st) => (
+                            <option key={st._id} value={st._id}>
+                              {st.stationName} {st.zone ? `(${st.zone})` : ''} — {(st.assignedHostels || []).length} Hotels
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[10px] font-black text-gray-700 uppercase mb-1">Rank / Designation</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. SHO / Inspector"
+                            className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-bold text-xs outline-none"
+                            value={newOwnerForm.policeProfile?.rank || ''}
+                            onChange={e => setNewOwnerForm({ ...newOwnerForm, policeProfile: { ...newOwnerForm.policeProfile, rank: e.target.value } })}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-black text-gray-700 uppercase mb-1">Badge / Belt No.</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. MP-UJN-402"
+                            className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-bold text-xs outline-none"
+                            value={newOwnerForm.policeProfile?.badgeNumber || ''}
+                            onChange={e => setNewOwnerForm({ ...newOwnerForm, policeProfile: { ...newOwnerForm.policeProfile, badgeNumber: e.target.value } })}
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-black text-gray-700 uppercase mb-1">
+                          Direct Hotel Access (Optional override)
+                        </label>
+                        <div className="max-h-28 overflow-y-auto bg-white border border-gray-200 rounded-xl p-2 space-y-1">
+                          {hostels.map(h => {
+                            const checked = (newOwnerForm.policeProfile?.assignedHostels || []).includes(h._id);
+                            return (
+                              <label key={h._id} className="flex items-center gap-2 text-xs font-semibold text-gray-800 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => {
+                                    const cur = newOwnerForm.policeProfile?.assignedHostels || [];
+                                    const next = checked ? cur.filter(id => id !== h._id) : [...cur, h._id];
+                                    setNewOwnerForm({ ...newOwnerForm, policeProfile: { ...newOwnerForm.policeProfile, assignedHostels: next } });
+                                  }}
+                                />
+                                <span className="truncate">{h.name} {h.policeStation ? `(${h.policeStation})` : ''}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {newOwnerForm.role === 'sales' && (
                     <div className="p-3 bg-indigo-50 rounded-2xl border border-indigo-100 flex items-start gap-2.5 text-xs text-indigo-900">
                       <Briefcase size={16} className="text-indigo-600 shrink-0 mt-0.5" />
@@ -1978,6 +2503,8 @@ const SuperAdminDashboard = () => {
                       ? 'Creating...' 
                       : newOwnerForm.role === 'sales'
                       ? 'Create Sales Executive'
+                      : newOwnerForm.role === 'police'
+                      ? 'Create Police Officer'
                       : newOwnerForm.role === 'receptionist'
                       ? 'Create Front Desk Staff'
                       : 'Create Hotel Owner'}
@@ -2147,6 +2674,36 @@ const SuperAdminDashboard = () => {
                       onChange={e => setNewPropertyForm({ ...newPropertyForm, upiPayeeName: e.target.value })}
                     />
                   </div>
+                </div>
+              </div>
+
+              {/* Police Jurisdiction Setup */}
+              <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-2xl space-y-2.5">
+                <span className="text-[11px] font-black uppercase tracking-wider text-amber-950 flex items-center gap-1.5">
+                  <ShieldAlert size={13} className="text-amber-600" /> Police Jurisdiction Mapping (Optional)
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    placeholder="Police Station (Thana)"
+                    className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-semibold text-xs outline-none"
+                    value={newPropertyForm.policeStation}
+                    onChange={e => setNewPropertyForm({ ...newPropertyForm, policeStation: e.target.value })}
+                  />
+                  <input
+                    type="text"
+                    placeholder="Zone / Circle"
+                    className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-semibold text-xs outline-none"
+                    value={newPropertyForm.policeZone}
+                    onChange={e => setNewPropertyForm({ ...newPropertyForm, policeZone: e.target.value })}
+                  />
+                  <input
+                    type="text"
+                    placeholder="District"
+                    className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-semibold text-xs outline-none"
+                    value={newPropertyForm.policeDistrict}
+                    onChange={e => setNewPropertyForm({ ...newPropertyForm, policeDistrict: e.target.value })}
+                  />
                 </div>
               </div>
 
@@ -2445,6 +3002,45 @@ const SuperAdminDashboard = () => {
                 </div>
               </div>
 
+              {/* Police Jurisdiction Setup */}
+              <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-2xl space-y-2.5">
+                <span className="text-[11px] font-black uppercase tracking-wider text-amber-950 flex items-center gap-1.5">
+                  <ShieldAlert size={13} className="text-amber-600" /> Police Station & Zone Mapping
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">Thana / Station</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Kotwali"
+                      className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-semibold text-xs outline-none"
+                      value={editPropertyForm.policeStation}
+                      onChange={e => setEditPropertyForm({ ...editPropertyForm, policeStation: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">Police Zone</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Zone 1"
+                      className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-semibold text-xs outline-none"
+                      value={editPropertyForm.policeZone}
+                      onChange={e => setEditPropertyForm({ ...editPropertyForm, policeZone: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1">District</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Ujjain"
+                      className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-semibold text-xs outline-none"
+                      value={editPropertyForm.policeDistrict}
+                      onChange={e => setEditPropertyForm({ ...editPropertyForm, policeDistrict: e.target.value })}
+                    />
+                  </div>
+                </div>
+              </div>
+
                 </div>
 
                 <div className="p-4 px-6 pb-[max(1rem,env(safe-area-inset-bottom))] bg-gray-50 border-t border-gray-100 flex flex-wrap gap-3 justify-between items-center shrink-0">
@@ -2543,6 +3139,101 @@ const SuperAdminDashboard = () => {
                       />
                     </div>
                   </div>
+
+                  {selectedEditUser?.role === 'police' && (
+                    <div className="p-3.5 bg-amber-50/70 rounded-2xl border border-amber-200 space-y-3">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-amber-950 block">
+                        🛡️ Registered Police Station &amp; Rank
+                      </span>
+                      <select
+                        className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-bold text-xs outline-none"
+                        value={editUserForm.policeProfile?.policeStationId || ''}
+                        onChange={e => {
+                          const st = policeStations.find((x) => String(x._id) === e.target.value);
+                          setEditUserForm({
+                            ...editUserForm,
+                            policeProfile: {
+                              ...editUserForm.policeProfile,
+                              policeStationId: e.target.value,
+                              policeStation: st?.stationName || '',
+                              policeZone: st?.zone || '',
+                              district: st?.district || ''
+                            }
+                          });
+                        }}
+                      >
+                        <option value="">-- Custom / Unlinked Station --</option>
+                        {policeStations.map((st) => (
+                          <option key={st._id} value={st._id}>
+                            {st.stationName} {st.zone ? `(${st.zone})` : ''} — {(st.assignedHostels || []).length} Hotels
+                          </option>
+                        ))}
+                      </select>
+                      <div className="grid grid-cols-2 gap-3">
+                        <input
+                          type="text"
+                          placeholder="Rank (e.g. SHO)"
+                          className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-bold text-xs outline-none"
+                          value={editUserForm.policeProfile?.rank || ''}
+                          onChange={e => setEditUserForm({ ...editUserForm, policeProfile: { ...editUserForm.policeProfile, rank: e.target.value } })}
+                        />
+                        <input
+                          type="text"
+                          placeholder="Badge No."
+                          className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-bold text-xs outline-none"
+                          value={editUserForm.policeProfile?.badgeNumber || ''}
+                          onChange={e => setEditUserForm({ ...editUserForm, policeProfile: { ...editUserForm.policeProfile, badgeNumber: e.target.value } })}
+                        />
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          placeholder="Police Station"
+                          className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-bold text-xs outline-none"
+                          value={editUserForm.policeProfile?.policeStation || ''}
+                          onChange={e => setEditUserForm({ ...editUserForm, policeProfile: { ...editUserForm.policeProfile, policeStation: e.target.value } })}
+                        />
+                        <input
+                          type="text"
+                          placeholder="Zone"
+                          className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-bold text-xs outline-none"
+                          value={editUserForm.policeProfile?.policeZone || ''}
+                          onChange={e => setEditUserForm({ ...editUserForm, policeProfile: { ...editUserForm.policeProfile, policeZone: e.target.value } })}
+                        />
+                        <input
+                          type="text"
+                          placeholder="District"
+                          className="w-full px-3 py-2 bg-white border border-gray-200 rounded-xl font-bold text-xs outline-none"
+                          value={editUserForm.policeProfile?.district || ''}
+                          onChange={e => setEditUserForm({ ...editUserForm, policeProfile: { ...editUserForm.policeProfile, district: e.target.value } })}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-black text-gray-700 uppercase mb-1">
+                          Explicitly Assigned Hotels
+                        </label>
+                        <div className="max-h-28 overflow-y-auto bg-white border border-gray-200 rounded-xl p-2 space-y-1">
+                          {hostels.map(h => {
+                            const checked = (editUserForm.policeProfile?.assignedHostels || []).includes(h._id);
+                            return (
+                              <label key={h._id} className="flex items-center gap-2 text-xs font-semibold text-gray-800 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => {
+                                    const cur = editUserForm.policeProfile?.assignedHostels || [];
+                                    const next = checked ? cur.filter(id => id !== h._id) : [...cur, h._id];
+                                    setEditUserForm({ ...editUserForm, policeProfile: { ...editUserForm.policeProfile, assignedHostels: next } });
+                                  }}
+                                />
+                                <span className="truncate">{h.name} {h.policeStation ? `(${h.policeStation})` : ''}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="p-4 px-6 pb-[max(1rem,env(safe-area-inset-bottom))] bg-gray-50 border-t border-gray-100 flex gap-3 justify-end shrink-0">
@@ -2563,6 +3254,159 @@ const SuperAdminDashboard = () => {
                 </div>
               </form>
             </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* 🛡️ REGISTER / MANAGE POLICE STATION & HOTEL ACCESS MODAL */}
+      {isStationModalOpen && createPortal(
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[9999] overflow-y-auto flex items-center justify-center p-4" onClick={() => setIsStationModalOpen(false)}>
+          <div className="bg-white rounded-3xl max-w-2xl w-full overflow-hidden shadow-2xl border border-gray-200 max-h-[90vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+            <div className="p-5 bg-slate-950 text-white flex items-start justify-between shrink-0">
+              <div>
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black uppercase">
+                  SuperAdmin Authority Only
+                </span>
+                <h3 className="text-lg font-black mt-1.5">
+                  {editingStation ? `Manage Station: ${editingStation.stationName}` : 'Register New Police Station'}
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Select exactly which hotels this Police Station can monitor. Hotel owners cannot modify this access.
+                </p>
+              </div>
+              <button onClick={() => setIsStationModalOpen(false)} className="p-2 text-slate-400 hover:text-white rounded-full">✕</button>
+            </div>
+
+            <form onSubmit={handleSavePoliceStation} className="flex flex-col flex-1 min-h-0">
+              <div className="p-5 space-y-4 overflow-y-auto flex-1">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-black uppercase text-gray-700 mb-1">
+                      Police Station Name <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. Kotwali Police Station"
+                      className="w-full px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none"
+                      value={stationForm.stationName}
+                      onChange={(e) => setStationForm({ ...stationForm, stationName: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-black uppercase text-gray-700 mb-1">Station Code</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. UJN-01"
+                      className="w-full px-3.5 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold uppercase outline-none"
+                      value={stationForm.stationCode}
+                      onChange={(e) => setStationForm({ ...stationForm, stationCode: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-black uppercase text-gray-700 mb-1">Zone / Circle</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Central Zone"
+                      className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold outline-none"
+                      value={stationForm.zone}
+                      onChange={(e) => setStationForm({ ...stationForm, zone: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-black uppercase text-gray-700 mb-1">District</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Ujjain"
+                      className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold outline-none"
+                      value={stationForm.district}
+                      onChange={(e) => setStationForm({ ...stationForm, district: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-black uppercase text-gray-700 mb-1">Contact Phone</label>
+                    <input
+                      type="text"
+                      placeholder="Thana Phone"
+                      className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold outline-none"
+                      value={stationForm.contactNumber}
+                      onChange={(e) => setStationForm({ ...stationForm, contactNumber: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div className="border border-slate-200 rounded-2xl overflow-hidden">
+                  <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-black text-slate-800">
+                      Assign Hotel Access ({stationForm.assignedHostels.length} / {hostels.length} Selected)
+                    </span>
+                    <input
+                      type="text"
+                      placeholder="Search hotel or city..."
+                      value={stationHotelSearch}
+                      onChange={(e) => setStationHotelSearch(e.target.value)}
+                      className="px-3 py-1 bg-white border border-slate-200 rounded-lg text-xs font-semibold outline-none"
+                    />
+                  </div>
+                  <div className="max-h-56 overflow-y-auto p-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {hostels
+                      .filter((h) =>
+                        !stationHotelSearch.trim() ||
+                        (h.name || '').toLowerCase().includes(stationHotelSearch.toLowerCase()) ||
+                        (h.city || '').toLowerCase().includes(stationHotelSearch.toLowerCase()) ||
+                        (h.address || '').toLowerCase().includes(stationHotelSearch.toLowerCase())
+                      )
+                      .map((h) => {
+                        const checked = stationForm.assignedHostels.includes(h._id);
+                        return (
+                          <label
+                            key={h._id}
+                            className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
+                              checked ? 'bg-amber-50 border-amber-300 text-slate-950' : 'bg-white border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                const cur = stationForm.assignedHostels;
+                                const next = checked ? cur.filter((id) => id !== h._id) : [...cur, h._id];
+                                setStationForm({ ...stationForm, assignedHostels: next });
+                              }}
+                              className="mt-0.5"
+                            />
+                            <div className="min-w-0">
+                              <p className="font-black truncate">{h.name}</p>
+                              <p className="text-[10px] text-slate-500 truncate">{h.address || h.city || h.contactNumber}</p>
+                            </div>
+                          </label>
+                        );
+                      })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-4 bg-gray-50 border-t border-gray-100 flex justify-end gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsStationModalOpen(false)}
+                  className="px-4 py-2 border border-gray-200 text-gray-700 font-bold rounded-xl text-xs cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingStation}
+                  className="px-5 py-2 bg-slate-950 hover:bg-slate-800 text-white font-black text-xs uppercase tracking-wider rounded-xl cursor-pointer disabled:opacity-50"
+                >
+                  {savingStation ? 'Saving...' : editingStation ? 'Save Hotel Access' : 'Register Police Station'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>,
         document.body

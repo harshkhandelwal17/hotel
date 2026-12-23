@@ -122,6 +122,7 @@ const dailyRegisterRoutes = require('./routes/dailyRegisterRoutes');
 const restaurantRoutes = require('./routes/restaurantRoutes');
 const otaRoutes = require('./routes/otaRoutes');
 const banquetRoutes = require('./routes/banquetRoutes');
+const policeRoutes = require('./routes/policeRoutes');
 const path = require('path');
 
 app.use('/api/auth', authRoutes);
@@ -145,6 +146,7 @@ app.use('/api/staff-payroll', require('./routes/staffPayrollRoutes'));
 app.use('/api/upload', uploadRoutes);
 app.use('/api/superadmin', superAdminRoutes);
 app.use('/api/sales', salesRoutes);
+app.use('/api/police', policeRoutes);
 app.use('/api/ocr', ocrRoutes);
 app.use('/api/whatsapp', whatsappRoutes);
 app.use('/api/laundry', laundryRoutes);

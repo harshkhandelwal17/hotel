@@ -14,7 +14,7 @@ const ProtectedRoute = ({ allowedRoles }) => {
   }
 
   if (allowedRoles && user.role !== 'superadmin' && !allowedRoles.includes(user.role)) {
-    const fallbackRoute = user.role === 'sales' ? '/sales' : '/dashboard';
+    const fallbackRoute = user.role === 'sales' ? '/sales' : user.role === 'police' ? '/police' : '/dashboard';
     return <Navigate to={fallbackRoute} replace />;
   }
 

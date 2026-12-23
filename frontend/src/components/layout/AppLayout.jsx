@@ -3,7 +3,7 @@ import axios from 'axios';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
 import RouteErrorBoundary from '../common/RouteErrorBoundary';
-import { Home, Users, Bed, LogOut, Bell, PlusCircle, Building, CreditCard, BarChart3, Hexagon, ShieldCheck, Menu, X, ShieldAlert, LayoutGrid, CalendarCheck, Volume2, VolumeX, Phone, BellRing, ChevronDown, Shirt, Keyboard, Search, Globe, CheckCheck, CheckCircle2, Smartphone, Sparkles, MessageSquare, Trash2, KeyRound, BookOpen, UtensilsCrossed, Layers } from 'lucide-react';
+import { Home, Users, Bed, LogOut, Bell, PlusCircle, Building, CreditCard, BarChart3, Hexagon, ShieldCheck, Menu, X, ShieldAlert, LayoutGrid, CalendarCheck, Volume2, VolumeX, Phone, BellRing, ChevronDown, Shirt, Keyboard, Search, Globe, CheckCheck, CheckCircle2, Smartphone, Sparkles, MessageSquare, Trash2, KeyRound, BookOpen, UtensilsCrossed, Layers, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import GlobalSearch from '../common/GlobalSearch';
 import soundAlert from '../../utils/soundAlert';
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
@@ -44,8 +44,17 @@ const AppLayout = ({ children }) => {
   const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => localStorage.getItem('nx_sidebar_collapsed') === 'true');
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine !== false : true));
   const userMenuRef = useRef(null);
+
+  const toggleSidebarCollapsed = () => {
+    setIsSidebarCollapsed((prev) => {
+      const next = !prev;
+      localStorage.setItem('nx_sidebar_collapsed', String(next));
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -927,24 +936,77 @@ const AppLayout = ({ children }) => {
           </button>
         </div>
       )}
-      {/* Premium Topbar */}
-      <header className="bg-white sticky top-0 z-40 border-b border-slate-200/90 shadow-2xs w-full">
-        <div className="w-full max-w-[1720px] mx-auto px-3 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center h-16 gap-2 xl:gap-4">
-            
-            {/* Logo & Navigation */}
-            <div className="flex items-center space-x-2 xl:space-x-4 min-w-0">
-              <Link to={user?.role === 'superadmin' ? '/superadmin' : '/dashboard'} className="flex-shrink-0 flex items-center gap-2.5 sm:gap-3 mr-1 sm:mr-3">
-                <img src="/logo.png" alt="NXHotel Logo" className="w-9 h-9 rounded-xl object-contain shadow-xs shrink-0 bg-white border border-slate-200/80 p-0.5" />
-                <div className="flex items-center gap-1.5">
-                  <span className="font-extrabold text-slate-950 text-base tracking-tight">NX<span className="text-emerald-600">Hotel</span></span>
-                  <span className="hidden sm:inline-flex text-[10px] font-black uppercase tracking-wider bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full border border-slate-200">
-                    {user?.role === 'admin' ? 'Hotel Admin' : 'Front Desk'}
+      {/* Main Responsive Shell: Collapsible Desktop Sidebar + Clean Slim Topbar */}
+      <div className="flex flex-1 min-w-0">
+        {/* Desktop & Laptop Left Sidebar */}
+        <aside
+          className={`hidden lg:flex lg:flex-col shrink-0 bg-white border-r border-slate-200/90 sticky ${
+            isImpersonating ? 'top-[40px] h-[calc(100vh-40px)]' : 'top-0 h-screen'
+          } z-30 transition-all duration-200 select-none ${
+            isSidebarCollapsed ? 'w-[74px]' : 'w-60 xl:w-64'
+          }`}
+        >
+          {/* Sidebar Brand Header */}
+          <div className="h-14 sm:h-16 px-3.5 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0">
+            <Link
+              to={user?.role === 'superadmin' ? '/superadmin' : '/dashboard'}
+              className={`flex items-center gap-2.5 min-w-0 ${isSidebarCollapsed ? 'mx-auto' : ''}`}
+              title="NXHotel"
+            >
+              <img
+                src="/logo.png"
+                alt="NXHotel Logo"
+                className="w-8 h-8 rounded-xl object-contain shadow-2xs shrink-0 bg-white border border-slate-200/80 p-0.5"
+              />
+              {!isSidebarCollapsed && (
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-extrabold text-slate-950 text-base tracking-tight">
+                      NX<span className="text-emerald-600">Hotel</span>
+                    </span>
+                  </div>
+                  <span className="block text-[9px] font-black uppercase tracking-wider text-slate-400 leading-none">
+                    {user?.role === 'admin' ? 'Hotel Admin' : user?.role === 'superadmin' ? 'SuperAdmin' : 'Front Desk'}
                   </span>
                 </div>
-              </Link>
-              
-              <nav className="hidden lg:flex items-center space-x-1 xl:space-x-1.5 min-w-0">
+              )}
+            </Link>
+
+            {!isSidebarCollapsed && (
+              <button
+                type="button"
+                onClick={toggleSidebarCollapsed}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+                title="Collapse Sidebar"
+              >
+                <PanelLeftClose size={16} />
+              </button>
+            )}
+          </div>
+
+          {isSidebarCollapsed && (
+            <div className="px-2 pt-2.5 flex justify-center shrink-0">
+              <button
+                type="button"
+                onClick={toggleSidebarCollapsed}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
+                title="Expand Sidebar"
+              >
+                <PanelLeftOpen size={16} />
+              </button>
+            </div>
+          )}
+
+          {/* Sidebar Scrollable Navigation */}
+          <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4 custom-scrollbar">
+            {/* Front Desk Section */}
+            <div>
+              {!isSidebarCollapsed && (
+                <p className="px-2.5 text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1.5">
+                  {isHindi ? 'फ्रंट डेस्क' : 'Front Desk'}
+                </p>
+              )}
+              <div className="space-y-0.5">
                 {coreNavItems.map((item) => {
                   const Icon = item.icon;
                   const isActive = location.pathname.startsWith(item.path);
@@ -953,186 +1015,173 @@ const AppLayout = ({ children }) => {
                       key={item.id}
                       to={item.path}
                       onMouseEnter={() => prefetchRoute(item.path, globalProperty)}
-                      className={`px-2.5 py-1.5 xl:px-3.5 xl:py-2 rounded-xl text-xs xl:text-sm font-bold transition-all flex items-center shrink-0 ${
+                      title={item.name}
+                      className={`px-2.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2.5 ${
+                        isSidebarCollapsed ? 'justify-center' : ''
+                      } ${
                         isActive
                           ? 'bg-slate-900 text-white shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                          : 'text-slate-600 hover:text-slate-950 hover:bg-slate-100'
                       }`}
                     >
-                      <Icon className={`mr-1.5 h-3.5 w-3.5 xl:h-4 xl:w-4 ${isActive ? 'text-white' : 'text-slate-400'}`} />
-                      <span>{item.name}</span>
+                      <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                      {!isSidebarCollapsed && <span className="truncate">{item.name}</span>}
                     </Link>
                   );
                 })}
-
-                {/* Direct Payment Link when NO optional services are turned on */}
-                {!shouldGroupServices && user?.role !== 'superadmin' && serviceNavItems.map((item) => {
-                  const Icon = item.icon;
-                  const isActive = location.pathname.startsWith(item.path);
-                  return (
-                    <Link
-                      key={item.id}
-                      to={item.path}
-                      onMouseEnter={() => prefetchRoute(item.path, globalProperty)}
-                      className={`px-2.5 py-1.5 xl:px-3.5 xl:py-2 rounded-xl text-xs xl:text-sm font-bold transition-all flex items-center shrink-0 ${
-                        isActive
-                          ? 'bg-slate-900 text-white shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                      }`}
-                    >
-                      <Icon className={`mr-1.5 h-3.5 w-3.5 xl:h-4 xl:w-4 ${isActive ? 'text-white' : 'text-slate-400'}`} />
-                      <span>{item.name}</span>
-                    </Link>
-                  );
-                })}
-
-                {/* Consolidated Services & Modules Dropdown when multiple features are active */}
-                {shouldGroupServices && user?.role !== 'superadmin' && (
-                  <div className="relative shrink-0" ref={servicesMenuRef}>
-                    <button
-                      type="button"
-                      onClick={() => setIsServicesMenuOpen(!isServicesMenuOpen)}
-                      className={`px-2.5 py-1.5 xl:px-3.5 xl:py-2 rounded-xl text-xs xl:text-sm font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
-                        isServicesRouteActive
-                          ? 'bg-slate-900 text-white shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                      }`}
-                      title={isHindi ? 'होटल सेवाएं व ऑपरेशन्स' : 'Hotel Services & Operations'}
-                    >
-                      <Layers className={`h-3.5 w-3.5 xl:h-4 xl:w-4 ${isServicesRouteActive ? 'text-white' : 'text-slate-400'}`} />
-                      <span>{isHindi ? 'सेवाएं' : 'Services'}</span>
-                      <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
-                        isServicesRouteActive ? 'bg-white/20 text-white' : 'bg-slate-200/90 text-slate-700'
-                      }`}>
-                        {serviceNavItems.length}
-                      </span>
-                      <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${isServicesMenuOpen ? 'rotate-180' : ''}`} />
-                    </button>
-
-                    {isServicesMenuOpen && (
-                      <div className="absolute left-0 mt-2 w-72 sm:w-80 bg-white rounded-2xl shadow-2xl border border-gray-100 py-2 z-50 animate-in fade-in slide-in-from-top-2">
-                        <div className="px-3.5 py-2 border-b border-gray-100 mb-1 flex items-center justify-between">
-                          <p className="text-[10px] font-black uppercase tracking-wider text-gray-400">
-                            {isHindi ? 'होटल सेवाएं व मॉड्यूल' : 'Operations & Services'}
-                          </p>
-                          <span className="text-[9px] font-bold text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">
-                            {serviceNavItems.length} {isHindi ? 'उपलब्ध' : 'Active'}
-                          </span>
-                        </div>
-                        {serviceNavItems.map((item) => {
-                          const Icon = item.icon;
-                          const isActive = location.pathname.startsWith(item.path);
-                          return (
-                            <Link
-                              key={item.id}
-                              to={item.path}
-                              onClick={() => setIsServicesMenuOpen(false)}
-                              onMouseEnter={() => prefetchRoute(item.path, globalProperty)}
-                              className={`flex items-center gap-3 px-3.5 py-2.5 transition-colors mx-1 rounded-xl ${
-                                isActive ? 'bg-slate-900 text-white font-black shadow-xs' : 'text-gray-700 hover:bg-gray-50 font-bold'
-                              }`}
-                            >
-                              <div className={`p-2 rounded-xl border shrink-0 ${
-                                isActive ? 'bg-white/10 border-white/20 text-white' : `${item.bg} ${item.border} ${item.color}`
-                              }`}>
-                                <Icon className="h-4 w-4" />
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center justify-between gap-1">
-                                  <p className="text-xs leading-tight font-bold truncate">{item.name}</p>
-                                  {item.badge && !isActive && (
-                                    <span className={`text-[9px] font-black uppercase tracking-wider px-1.5 py-0.2 rounded shrink-0 ${item.badgeClass}`}>
-                                      {item.badge}
-                                    </span>
-                                  )}
-                                  {isActive && (
-                                    <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0">
-                                      Active
-                                    </span>
-                                  )}
-                                </div>
-                                <p className={`text-[10px] truncate mt-0.5 ${isActive ? 'text-gray-300' : 'text-gray-400 font-normal'}`}>
-                                  {item.desc}
-                                </p>
-                              </div>
-                            </Link>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Admin Management Dropdown */}
-                {user?.role === 'admin' && (
-                  <div className="relative shrink-0" ref={adminMenuRef}>
-                    <button
-                      type="button"
-                      onClick={() => setIsAdminMenuOpen(!isAdminMenuOpen)}
-                      className={`px-2.5 py-1.5 xl:px-3.5 xl:py-2 rounded-xl text-xs xl:text-sm font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
-                        isAdminRouteActive
-                          ? 'bg-slate-900 text-white shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                      }`}
-                      title="Hotel Administration & Settings"
-                    >
-                      <ShieldCheck className={`h-3.5 w-3.5 xl:h-4 xl:w-4 ${isAdminRouteActive ? 'text-white' : 'text-slate-400'}`} />
-                      <span>Admin</span>
-                      <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${isAdminMenuOpen ? 'rotate-180' : ''}`} />
-                    </button>
-
-                    {isAdminMenuOpen && (
-                      <div className="absolute left-0 mt-2 w-56 bg-white rounded-2xl shadow-2xl border border-gray-100 py-2 z-50 animate-in fade-in slide-in-from-top-2">
-                        <div className="px-3.5 py-1.5 border-b border-gray-100 mb-1">
-                          <p className="text-[10px] font-black uppercase tracking-wider text-gray-400">Management</p>
-                        </div>
-                        {adminMenuItems.map((item) => {
-                          const Icon = item.icon;
-                          const isActive = location.pathname.startsWith(item.path);
-                          return (
-                            <Link
-                              key={item.name}
-                              to={item.path}
-                              onClick={() => setIsAdminMenuOpen(false)}
-                              className={`flex items-center gap-3 px-3.5 py-2.5 transition-colors ${
-                                isActive ? 'bg-gray-100 text-black font-black' : 'text-gray-700 hover:bg-gray-50 font-bold'
-                              }`}
-                            >
-                              <div className={`p-1.5 rounded-lg bg-gray-50 border border-gray-100 ${item.color}`}>
-                                <Icon className="h-4 w-4" />
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <p className="text-xs leading-tight">{item.name}</p>
-                                <p className="text-[10px] text-gray-400 font-normal truncate mt-0.5">{item.desc}</p>
-                              </div>
-                            </Link>
-                          );
-                        })}
-
-                        <div className="border-t border-gray-100 mt-1 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => { setIsAdminMenuOpen(false); setShowLangModal(true); }}
-                            className="w-full flex items-center gap-3 px-3.5 py-2.5 transition-colors text-gray-700 hover:bg-gray-50 font-bold text-left cursor-pointer"
-                          >
-                            <div className="p-1.5 rounded-lg bg-indigo-50 border border-indigo-100 text-indigo-600">
-                              <Globe className="h-4 w-4" />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <p className="text-xs leading-tight">{isHindi ? 'भाषा सेटिंग्स' : 'Language Settings'}</p>
-                              <p className="text-[10px] text-gray-400 font-normal truncate mt-0.5">{isHindi ? 'English / हिंदी बदलें' : 'Switch English & Hindi'}</p>
-                            </div>
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </nav>
+              </div>
             </div>
-            
-            {/* Profile & Actions */}
-            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+
+            {/* Services & Operations Section */}
+            {user?.role !== 'superadmin' && serviceNavItems.length > 0 && (
+              <div className="pt-2 border-t border-slate-100">
+                {!isSidebarCollapsed && (
+                  <p className="px-2.5 text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1.5 flex items-center justify-between">
+                    <span>{isHindi ? 'सेवाएं व बिलिंग' : 'Services & POS'}</span>
+                    <span className="text-[9px] font-bold bg-slate-100 text-slate-500 px-1.5 py-0.2 rounded-full">
+                      {serviceNavItems.length}
+                    </span>
+                  </p>
+                )}
+                <div className="space-y-0.5">
+                  {serviceNavItems.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = location.pathname.startsWith(item.path);
+                    return (
+                      <Link
+                        key={item.id}
+                        to={item.path}
+                        onMouseEnter={() => prefetchRoute(item.path, globalProperty)}
+                        title={item.name}
+                        className={`px-2.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-between gap-2 ${
+                          isSidebarCollapsed ? 'justify-center' : ''
+                        } ${
+                          isActive
+                            ? 'bg-slate-900 text-white shadow-xs'
+                            : 'text-slate-600 hover:text-slate-950 hover:bg-slate-100'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : item.color || 'text-slate-400'}`} />
+                          {!isSidebarCollapsed && <span className="truncate">{item.name}</span>}
+                        </div>
+                        {!isSidebarCollapsed && item.badge && !isActive && (
+                          <span className={`text-[9px] font-black uppercase tracking-wider px-1.5 py-0.2 rounded shrink-0 ${item.badgeClass}`}>
+                            {item.badge}
+                          </span>
+                        )}
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Hotel Administration Section */}
+            {user?.role === 'admin' && (
+              <div className="pt-2 border-t border-slate-100">
+                {!isSidebarCollapsed && (
+                  <p className="px-2.5 text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1.5">
+                    {isHindi ? 'मैनेजमेंट' : 'Administration'}
+                  </p>
+                )}
+                <div className="space-y-0.5">
+                  {adminMenuItems.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = location.pathname.startsWith(item.path);
+                    return (
+                      <Link
+                        key={item.name}
+                        to={item.path}
+                        title={item.name}
+                        className={`px-2.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2.5 ${
+                          isSidebarCollapsed ? 'justify-center' : ''
+                        } ${
+                          isActive
+                            ? 'bg-slate-900 text-white shadow-xs'
+                            : 'text-slate-600 hover:text-slate-950 hover:bg-slate-100'
+                        }`}
+                      >
+                        <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : item.color || 'text-slate-400'}`} />
+                        {!isSidebarCollapsed && <span className="truncate">{item.name}</span>}
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </nav>
+
+          {/* Pinned Sidebar Footer: Quick Check-In + Police Report */}
+          {user && user.role !== 'superadmin' && (
+            <div className="p-2.5 border-t border-slate-100 space-y-1.5 shrink-0 bg-slate-50/50">
+              <Link
+                to="/checkin"
+                title={isHindi ? 'नया चेक-इन' : 'New Check-In'}
+                className={`w-full flex items-center gap-2 px-2.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-black tracking-wide shadow-2xs transition-all ${
+                  isSidebarCollapsed ? 'justify-center' : ''
+                }`}
+              >
+                <PlusCircle size={15} className="shrink-0 text-emerald-400" />
+                {!isSidebarCollapsed && <span className="truncate">{isHindi ? 'नया चेक-इन' : 'New Check-In'}</span>}
+              </Link>
+              <button
+                type="button"
+                onClick={() => setShowPoliceModal(true)}
+                title={t('nav.policeReport', 'Police Verification Report')}
+                className={`w-full flex items-center gap-2 px-2.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-2xs transition-all cursor-pointer ${
+                  isSidebarCollapsed ? 'justify-center' : ''
+                }`}
+              >
+                <ShieldCheck size={15} className="shrink-0" />
+                {!isSidebarCollapsed && <span className="truncate">{t('nav.policeReport', 'Police Report')}</span>}
+              </button>
+            </div>
+          )}
+        </aside>
+
+        {/* Right Main Column: Clean Slim Topbar + Page Content */}
+        <div className="flex-1 flex flex-col min-w-0">
+          {/* Clean, Non-Crowded Top Utility Bar */}
+          <header className={`bg-white/95 backdrop-blur-sm sticky ${isImpersonating ? 'top-[38px]' : 'top-0'} z-30 border-b border-slate-200/90 h-14 sm:h-16 px-3 sm:px-6 flex items-center justify-between gap-2 w-full`}>
+            {/* Left: Mobile Menu + Brand (below lg) OR Active Property / Route Label (on lg+) */}
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setIsMobileMenuOpen(true)}
+                className="lg:hidden p-2 rounded-xl text-slate-600 hover:text-slate-950 hover:bg-slate-100 cursor-pointer shrink-0"
+                title="Open Navigation Menu"
+              >
+                <Menu size={20} />
+              </button>
+
+              <Link
+                to={user?.role === 'superadmin' ? '/superadmin' : '/dashboard'}
+                className="lg:hidden flex items-center gap-2 min-w-0"
+              >
+                <img src="/logo.png" alt="NXHotel Logo" className="w-8 h-8 rounded-xl object-contain shadow-2xs shrink-0 bg-white border border-slate-200/80 p-0.5" />
+                <span className="font-extrabold text-slate-950 text-sm sm:text-base tracking-tight truncate">
+                  NX<span className="text-emerald-600">Hotel</span>
+                </span>
+              </Link>
+
+              {/* Desktop clean page indicator */}
+              <div className="hidden lg:flex items-center gap-2.5 min-w-0">
+                <span className="text-sm font-extrabold text-slate-900 truncate">
+                  {([...coreNavItems, ...serviceNavItems, ...adminMenuItems].find((item) =>
+                    location.pathname.startsWith(item.path)
+                  )?.name) || (location.pathname.startsWith('/checkin') ? (isHindi ? 'नया चेक-इन' : 'New Check-In') : 'Operations')}
+                </span>
+                {activeHostel?.name && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-bold border border-slate-200 truncate max-w-[200px]">
+                    {activeHostel.name}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Right: Search + Police Report (Mobile/Tablet) + Property Selector + Bell + Profile */}
+            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
               {/* Command Palette Trigger */}
               <button
                 type="button"
@@ -1141,22 +1190,22 @@ const AppLayout = ({ children }) => {
                 title={isHindi ? "सर्च या कमांड (⌘K / Ctrl+K)" : "Search or command (⌘K / Ctrl+K)"}
               >
                 <Search size={14} className="text-gray-400 group-hover:text-black transition-colors" />
-                <span className="hidden xl:inline text-xs font-bold text-gray-500 group-hover:text-black">{t('common.search', 'Search')}</span>
+                <span className="hidden md:inline text-xs font-bold text-gray-500 group-hover:text-black">{t('common.search', 'Search')}</span>
                 <kbd className="hidden sm:inline-flex items-center px-1 py-0.2 bg-white border border-gray-200 rounded text-[9px] font-mono font-black text-gray-400 group-hover:text-black shadow-2xs">
                   {isMac ? '⌘K' : '^K'}
                 </kbd>
               </button>
 
-              {/* Daily Official Police Verification Report Button */}
+              {/* Quick Police Verification Report button (clean & never crowded) */}
               {user && user.role !== 'superadmin' && (
                 <button
                   type="button"
                   onClick={() => setShowPoliceModal(true)}
-                  className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-2xs transition-all active:scale-95 cursor-pointer shrink-0"
+                  className="lg:hidden flex items-center gap-1.5 px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-2xs transition-all active:scale-95 cursor-pointer shrink-0"
                   title={isHindi ? "दैनिक पुलिस सत्यापन रिपोर्ट तैयार करें" : "Generate Daily Police Verification Report"}
                 >
                   <ShieldCheck size={14} className="stroke-[2.5]" />
-                  <span className="hidden xl:inline">{t('nav.policeReport', 'Police Report')}</span>
+                  <span className="hidden sm:inline">{t('nav.policeReport', 'Police Report')}</span>
                 </button>
               )}
 
@@ -1165,7 +1214,7 @@ const AppLayout = ({ children }) => {
                 <select 
                   value={globalProperty} 
                   onChange={e => handlePropertyChange(e.target.value)}
-                  className="hidden md:block max-w-[120px] lg:max-w-[140px] truncate bg-gray-50 border border-gray-200 text-gray-700 text-xs rounded-xl focus:ring-black focus:border-black p-1.5 font-semibold shadow-2xs outline-none shrink-0"
+                  className="hidden md:block max-w-[165px] truncate bg-gray-50 border border-gray-200 text-gray-700 text-xs rounded-xl focus:ring-black focus:border-black px-2.5 py-1.5 font-semibold shadow-2xs outline-none shrink-0"
                   title="Filter by Property"
                 >
                   <option value="all">🏢 All Properties</option>
@@ -1662,12 +1711,10 @@ const AppLayout = ({ children }) => {
                 )}
               </div>
             </div>
-          </div>
-        </div>
-      </header>
+          </header>
 
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-[1720px] w-full mx-auto px-3 sm:px-6 lg:px-8 pt-5 sm:pt-6 pb-24 lg:pb-8">
+          {/* Main Content Area */}
+          <main className="flex-1 max-w-[1600px] w-full mx-auto px-3 sm:px-6 lg:px-8 pt-5 sm:pt-6 pb-24 lg:pb-8">
         {isCurrentPropertyExpired && (
           <div className="bg-gradient-to-r from-red-600 via-rose-600 to-red-700 text-white rounded-2xl p-4 sm:p-5 shadow-lg mb-6 border-2 border-red-300 animate-in fade-in">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -1727,6 +1774,8 @@ const AppLayout = ({ children }) => {
           </Suspense>
         </RouteErrorBoundary>
       </main>
+        </div>
+      </div>
 
       {/* Mobile Navigation Overlay */}
       {isMobileMenuOpen && (

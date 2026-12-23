@@ -25,7 +25,11 @@ const {
   getSubscriptionTransactions,
   getSalesTeamPerformance,
   updateSalesAgentSettings,
-  assignHostelSalesAgent
+  assignHostelSalesAgent,
+  getPoliceStations,
+  createPoliceStation,
+  updatePoliceStation,
+  deletePoliceStation
 } = require('../controllers/superAdminController');
 const { protect, authorize } = require('../middlewares/auth');
 
@@ -60,6 +64,10 @@ router.get('/subscription-transactions', getSubscriptionTransactions);
 router.put('/hostels/:id/assign-sales', assignHostelSalesAgent);
 router.get('/sales-team', getSalesTeamPerformance);
 router.put('/sales-team/:id/settings', updateSalesAgentSettings);
+router.get('/police-stations', getPoliceStations);
+router.post('/police-stations', createPoliceStation);
+router.put('/police-stations/:id', updatePoliceStation);
+router.delete('/police-stations/:id', deletePoliceStation);
 
 module.exports = router;
 
