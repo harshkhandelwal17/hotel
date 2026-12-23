@@ -719,10 +719,59 @@ exports.getOccupancyReport = async (req, res, next) => {
         .lean()
     ]);
 
+    const toIstYmd = (ms) => {
+      const d = new Date(ms + 3600000 * 5.5);
+      return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+    };
+    const ymdToDayIndex = (ymd) => {
+      const [yy, mm, dd] = String(ymd).split('-').map(Number);
+      return Math.floor(Date.UTC(yy, mm - 1, dd) / 86400000);
+    };
+    const todayIdx = ymdToDayIndex(todayIstStr);
+
     const totalRooms = activeRooms.length;
-    const nowMs = Date.now();
     const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+    // Precompute per-stay IST day boundaries so:
+    // 1. Multi-night stays belong to [checkInDay .. checkOutDay - 1] (checkout morning is NEVER double-counted)
+    // 2. Same-day 3h/12h stays belong to checkInDay (1 room-day)
+    // 3. Overdue in-house stays remain physically Occupied through today without multiplying billed revenue across every overdue day
+    const parsedStays = [];
+    for (const st of stays) {
+      const ciMs = st.checkInDate ? new Date(st.checkInDate).getTime() : 0;
+      if (!ciMs) continue;
+
+      const isOpenStay = ['Active', 'Checkout Due', 'Overdue'].includes(st.status);
+      const rawOutMs = st.actualCheckOutDate
+        ? new Date(st.actualCheckOutDate).getTime()
+        : (st.expectedCheckOutDate ? new Date(st.expectedCheckOutDate).getTime() : ciMs + 86400000);
+
+      const ciYmd = toIstYmd(ciMs);
+      const rawOutYmd = toIstYmd(Math.max(rawOutMs, ciMs));
+      const ciIdx = ymdToDayIndex(ciYmd);
+      const rawOutIdx = ymdToDayIndex(rawOutYmd);
+
+      const billedStartIdx = ciIdx;
+      const billedEndIdx = rawOutIdx > ciIdx ? rawOutIdx - 1 : ciIdx;
+      const billedNights = Math.max(1, billedEndIdx - billedStartIdx + 1);
+      const nightlyRate = (Number(st.totalAmount) || 0) / billedNights;
+
+      const occStartIdx = ciIdx;
+      const occEndIdx = isOpenStay ? Math.max(billedEndIdx, todayIdx) : billedEndIdx;
+
+      parsedStays.push({
+        st,
+        ciMs,
+        rawOutMs,
+        isOpenStay,
+        billedStartIdx,
+        billedEndIdx,
+        nightlyRate,
+        occStartIdx,
+        occEndIdx
+      });
+    }
 
     const days = [];
     let totalRoomNightsSold = 0;
@@ -740,6 +789,7 @@ exports.getOccupancyReport = async (req, res, next) => {
       const m = istMid.getUTCMonth();
       const d = istMid.getUTCDate();
       const dateYmd = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const dayIdx = ymdToDayIndex(dateYmd);
       const displayDate = `${String(d).padStart(2, '0')} ${monthNames[m]} ${y}`;
       const dayOfWeek = dayNames[istMid.getUTCDay()];
 
@@ -749,31 +799,21 @@ exports.getOccupancyReport = async (req, res, next) => {
       let guestsCount = 0;
       let estimatedRoomRevenue = 0;
 
-      for (const st of stays) {
-        const ciMs = st.checkInDate ? new Date(st.checkInDate).getTime() : 0;
-        if (!ciMs) continue;
-
-        const isOpenStay = ['Active', 'Checkout Due', 'Overdue'].includes(st.status);
-        const rawOutMs = st.actualCheckOutDate
-          ? new Date(st.actualCheckOutDate).getTime()
-          : (st.expectedCheckOutDate ? new Date(st.expectedCheckOutDate).getTime() : ciMs + 86400000);
-        const effectiveOutMs = isOpenStay ? Math.max(rawOutMs, nowMs) : rawOutMs;
-
-        if (ciMs >= dayStartMs && ciMs <= dayEndMs) {
+      for (const ps of parsedStays) {
+        if (ps.ciMs >= dayStartMs && ps.ciMs <= dayEndMs) {
           checkIns += 1;
         }
-        if (st.status === 'Checked Out' && rawOutMs >= dayStartMs && rawOutMs <= dayEndMs) {
-          checkOuts += 1;
-        } else if (!isOpenStay && rawOutMs >= dayStartMs && rawOutMs <= dayEndMs) {
+        if (!ps.isOpenStay && ps.rawOutMs >= dayStartMs && ps.rawOutMs <= dayEndMs) {
           checkOuts += 1;
         }
 
-        // Room occupied if stay overlaps [dayStartMs, dayEndMs]
-        if (ciMs <= dayEndMs && effectiveOutMs >= dayStartMs) {
-          if (st.room) occupiedRoomIds.add(String(st.room));
-          guestsCount += Math.max(1, Number(st.occupants) || 1);
-          const stayNights = Math.max(1, Math.ceil((Math.max(rawOutMs, ciMs + 3600000) - ciMs) / 86400000));
-          estimatedRoomRevenue += (Number(st.totalAmount) || 0) / stayNights;
+        if (dayIdx >= ps.occStartIdx && dayIdx <= ps.occEndIdx) {
+          if (ps.st.room) occupiedRoomIds.add(String(ps.st.room));
+          guestsCount += Math.max(1, Number(ps.st.occupants) || 1);
+        }
+
+        if (dayIdx >= ps.billedStartIdx && dayIdx <= ps.billedEndIdx) {
+          estimatedRoomRevenue += ps.nightlyRate;
         }
       }
 
@@ -803,7 +843,7 @@ exports.getOccupancyReport = async (req, res, next) => {
         revpar
       };
 
-      if (!peakDay || dayRow.occupancyPct > peakDay.occupancyPct) {
+      if (!peakDay || dayRow.occupancyPct >= peakDay.occupancyPct) {
         peakDay = dayRow;
       }
 

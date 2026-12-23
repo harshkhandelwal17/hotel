@@ -3076,7 +3076,7 @@ const Reports = () => {
               </div>
             </div>
           ) : activeTab === 'occupancy' ? (
-            <div>
+            <div className="overflow-x-auto">
               {occupancyLoading ? (
                 <div className="p-12 text-center text-xs font-bold text-gray-400">
                   Calculating day-by-day occupancy metrics...
