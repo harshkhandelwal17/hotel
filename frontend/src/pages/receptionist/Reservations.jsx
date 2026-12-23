@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { useOutletContext, useNavigate } from 'react-router-dom';
+import { useOutletContext, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { format, addDays, isSameDay, startOfDay } from 'date-fns';
 import {
@@ -92,22 +92,42 @@ function calcNightsBetween(inVal, outVal) {
   return Math.max(1, Math.ceil((b.getTime() - a.getTime()) / 86400000));
 }
 
-export default function Reservations() {
+export default function Reservations({ initialView = null }) {
   const { globalProperty, activeHostel } = useOutletContext() || { globalProperty: 'all' };
   const { isHindi } = useLanguage() || {};
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
   const searchInputRef = useRef(null);
 
-  const [viewMode, setViewMode] = useState('list'); // 'list' | 'calendar'
+  const [viewMode, setViewMode] = useState(() =>
+    initialView === 'calendar' || location.pathname === '/calendar' || searchParams.get('view') === 'calendar'
+      ? 'calendar'
+      : 'list'
+  ); // 'list' | 'calendar'
+
+  useEffect(() => {
+    if (initialView === 'calendar' || location.pathname === '/calendar' || searchParams.get('view') === 'calendar') {
+      setViewMode('calendar');
+    } else if (location.pathname === '/reservations' && !searchParams.get('view')) {
+      setViewMode('list');
+    }
+  }, [initialView, location.pathname, searchParams]);
+
   const [reservations, setReservations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [statusTab, setStatusTab] = useState('upcoming'); // 'today' | 'upcoming' | 'Tentative' | 'Checked-In' | 'Cancelled' | 'All'
   const [search, setSearch] = useState('');
 
-  // 14-day Tape Chart Calendar state
+  // OTA Tape Chart Calendar state (7 / 14 / 30 days)
   const [calStart, setCalStart] = useState(() => startOfDay(new Date()));
+  const [calDaysCount, setCalDaysCount] = useState(14);
+  const [calRoomTypeFilter, setCalRoomTypeFilter] = useState('All');
+  const [calSearch, setCalSearch] = useState('');
   const [calData, setCalData] = useState({ rooms: [], stays: [], reservations: [] });
   const [calLoading, setCalLoading] = useState(false);
+  const [calActionCell, setCalActionCell] = useState(null); // { room, day }
+  const [calSelectedStay, setCalSelectedStay] = useState(null); // { stay, room }
 
   // Create / Edit Reservation Modal state
   const [showModal, setShowModal] = useState(false);
@@ -222,7 +242,7 @@ export default function Reservations() {
     try {
       const params = new URLSearchParams({
         startDate: calStart.toISOString(),
-        days: '14'
+        days: String(calDaysCount)
       });
       if (globalProperty && globalProperty !== 'all') params.set('hostel', globalProperty);
       const res = await axios.get(`${API}/api/reservations/calendar?${params.toString()}`);
@@ -232,7 +252,7 @@ export default function Reservations() {
     } finally {
       setCalLoading(false);
     }
-  }, [globalProperty, calStart]);
+  }, [globalProperty, calStart, calDaysCount]);
 
   useEffect(() => {
     fetchReservations();
@@ -945,8 +965,74 @@ export default function Reservations() {
   }, [availRooms]);
 
   const calendarDays = useMemo(() => {
-    return Array.from({ length: 14 }, (_, i) => addDays(calStart, i));
-  }, [calStart]);
+    return Array.from({ length: calDaysCount }, (_, i) => addDays(calStart, i));
+  }, [calStart, calDaysCount]);
+
+  const calActiveRooms = useMemo(
+    () => (calData.rooms || []).filter((r) => r.status === 'Active'),
+    [calData.rooms]
+  );
+
+  const calRoomTypes = useMemo(() => {
+    const s = new Set((calData.rooms || []).map((r) => r.roomType).filter(Boolean));
+    return ['All', ...Array.from(s)];
+  }, [calData.rooms]);
+
+  const calFilteredRooms = useMemo(() => {
+    const q = calSearch.trim().toLowerCase();
+    return (calData.rooms || []).filter((r) => {
+      if (calRoomTypeFilter !== 'All' && r.roomType !== calRoomTypeFilter) return false;
+      if (q) {
+        const hitRm = String(r.roomNumber || '').toLowerCase().includes(q) || String(r.roomType || '').toLowerCase().includes(q);
+        if (!hitRm) return false;
+      }
+      return true;
+    });
+  }, [calData.rooms, calRoomTypeFilter, calSearch]);
+
+  const calDailyOccupancy = useMemo(() => {
+    const total = calActiveRooms.length;
+    const statsByDay = new Map();
+    let sumPct = 0;
+
+    calendarDays.forEach((day) => {
+      const cellStart = new Date(day);
+      cellStart.setHours(12, 0, 0, 0);
+      const cellEnd = addDays(cellStart, 1);
+      cellEnd.setHours(11, 0, 0, 0);
+
+      let occ = 0;
+      calActiveRooms.forEach((rm) => {
+        const stayHit = (calData.stays || []).some(
+          (s) =>
+            (s.room?._id || s.room) === rm._id &&
+            new Date(s.checkInDate) < cellEnd &&
+            new Date(s.expectedCheckOutDate) > cellStart
+        );
+        if (stayHit) {
+          occ += 1;
+          return;
+        }
+        const resHit = (calData.reservations || []).some((rv) => {
+          if (rv.status === 'Checked-In') return false;
+          const matchPrimary = (rv.room?._id || rv.room) === rm._id;
+          const matchMulti = Array.isArray(rv.rooms) && rv.rooms.some((x) => (x?._id || x) === rm._id);
+          if (!matchPrimary && !matchMulti) return false;
+          return new Date(rv.checkInDate) < cellEnd && new Date(rv.checkOutDate) > cellStart;
+        });
+        if (resHit) occ += 1;
+      });
+
+      const pct = total > 0 ? Math.round((occ / total) * 100) : 0;
+      sumPct += pct;
+      statsByDay.set(day.toISOString(), { occ, total, pct });
+    });
+
+    const todayKey = calendarDays.find((d) => isSameDay(d, new Date()))?.toISOString();
+    const todayStat = todayKey ? statsByDay.get(todayKey) : null;
+    const avgPct = calendarDays.length > 0 ? Math.round(sumPct / calendarDays.length) : 0;
+    return { statsByDay, todayStat, avgPct, totalActiveRooms: total };
+  }, [calendarDays, calActiveRooms, calData]);
 
   return (
     <div className="space-y-5 pb-20">
@@ -954,24 +1040,36 @@ export default function Reservations() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-black text-slate-950 tracking-tight flex items-center gap-2.5">
-            <CalendarPlus className="text-indigo-600" size={24} />
-            <span>{isHindi ? 'एडवांस रूम बुकिंग व रिज़र्वेशन' : 'Room Reservations & Advance Bookings'}</span>
+            {viewMode === 'calendar' ? (
+              <CalendarRange className="text-indigo-600" size={24} />
+            ) : (
+              <CalendarPlus className="text-indigo-600" size={24} />
+            )}
+            <span>
+              {viewMode === 'calendar'
+                ? (isHindi ? '3D रूम बुकिंग व ऑक्यूपेंसी कैलेंडर' : '3D Room Tape Chart & Live Occupancy Calendar')
+                : (isHindi ? 'एडवांस रूम बुकिंग व रिज़र्वेशन' : 'Room Reservations & Advance Bookings')}
+            </span>
           </h1>
           <p className="text-xs font-semibold text-slate-500 mt-0.5">
-            {isHindi
-              ? 'लाइव रूम उपलब्धता, डबल-बुकिंग सुरक्षा, एडवांस पेमेंट लेजर और PDF बुकिंग वाउचर'
-              : 'Live room availability, automatic double-booking lock, advance ledger & branded PDF confirmation vouchers'}
+            {viewMode === 'calendar'
+              ? (isHindi
+                  ? 'हर कमरे की लाइव स्थिति, दैनिक ऑक्यूपेंसी % और किसी भी खाली तारीख पर क्लिक करके तुरंत चेक-इन या बुकिंग'
+                  : 'Visual room availability matrix, daily occupancy % gauges & 1-click Walk-In Check-In or Reservation')
+              : (isHindi
+                  ? 'लाइव रूम उपलब्धता, डबल-बुकिंग सुरक्षा, एडवांस पेमेंट लेजर और PDF बुकिंग वाउचर'
+                  : 'Live room availability, automatic double-booking lock, advance ledger & branded PDF confirmation vouchers')}
           </p>
         </div>
 
         <div className="flex items-center gap-2 self-start sm:self-auto">
-          {/* View Mode Toggle: List vs 14-Day Tape Chart */}
-          <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
+          {/* View Mode Toggle: List vs 3D Tape Chart */}
+          <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)]">
             <button
               type="button"
               onClick={() => setViewMode('list')}
               className={`px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all ${
-                viewMode === 'list' ? 'bg-white text-slate-950 shadow-2xs' : 'text-slate-500 hover:text-slate-900'
+                viewMode === 'list' ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-900'
               }`}
             >
               <LayoutList size={14} />
@@ -981,18 +1079,18 @@ export default function Reservations() {
               type="button"
               onClick={() => setViewMode('calendar')}
               className={`px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all ${
-                viewMode === 'calendar' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-500 hover:text-slate-900'
+                viewMode === 'calendar' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-900'
               }`}
             >
               <CalendarRange size={14} />
-              <span>{isHindi ? '14-दिन कैलेंडर' : 'Room Calendar'}</span>
+              <span>{isHindi ? '3D रूम कैलेंडर' : 'Room Calendar'}</span>
             </button>
           </div>
 
           <button
             type="button"
             onClick={() => openNewModal()}
-            className="px-4 py-2.5 bg-slate-950 hover:bg-slate-800 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm cursor-pointer active:scale-95"
+            className="px-4 py-2.5 bg-gradient-to-b from-slate-800 to-slate-950 hover:from-slate-700 hover:to-slate-900 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-[0_4px_12px_rgba(15,23,42,0.22),inset_0_1px_0_rgba(255,255,255,0.18)] cursor-pointer active:scale-95 transition-all"
           >
             <Plus size={15} />
             <span>{isHindi ? 'नई बुकिंग' : 'New Booking'}</span>
@@ -1000,7 +1098,8 @@ export default function Reservations() {
         </div>
       </div>
 
-      {/* ─── KPI STRIP (CLICKABLE FILTERS) ─── */}
+      {/* ─── KPI STRIP (LIST MODE) ─── */}
+      {viewMode === 'list' && (
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <button
           type="button"
@@ -1069,89 +1168,212 @@ export default function Reservations() {
           </div>
         </div>
       </div>
+      )}
 
       {/* ═══════════════════════════════════════════════════════════════
-          VIEW 1: 14-DAY VISUAL ROOM AVAILABILITY CALENDAR (TAPE CHART)
+          VIEW 1: 3D TACTILE OTA TAPE CHART & OCCUPANCY CALENDAR
       ═══════════════════════════════════════════════════════════════ */}
       {viewMode === 'calendar' && (
-        <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm sm:text-base font-black text-slate-950 flex items-center gap-2">
-                <CalendarRange size={18} className="text-indigo-600" />
-                <span>{isHindi ? '14-दिन रूम बुकिंग चार्ट (खाली तारीख पर क्लिक करके बुक करें)' : '14-Day Room Tape Chart (Click any empty date cell to book)'}</span>
-              </h2>
-              <div className="flex items-center gap-3 mt-1.5 text-[11px] font-bold text-slate-500 flex-wrap">
-                <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-xs bg-emerald-100 border border-emerald-300" /> Available</span>
-                <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-xs bg-slate-800" /> Occupied Stay</span>
-                <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-xs bg-indigo-600" /> Confirmed Booking</span>
-                <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-xs bg-amber-500" /> Tentative Hold</span>
+        <div className="space-y-4">
+          {/* 4 Elevated 3D Occupancy Metric Cards */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div className="p-4 rounded-2xl bg-gradient-to-b from-white to-slate-50/70 border border-slate-200/90 shadow-[0_8px_20px_-8px_rgba(15,23,42,0.12),inset_0_1px_0_rgba(255,255,255,1)]">
+              <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Today&apos;s Occupancy</p>
+              <div className="flex items-end justify-between mt-1.5">
+                <span className="text-2xl font-black text-slate-950">
+                  {calDailyOccupancy.todayStat ? `${calDailyOccupancy.todayStat.pct}%` : '—'}
+                </span>
+                <span className="px-2 py-0.5 rounded-lg bg-slate-900 text-white text-[10px] font-black shadow-xs">
+                  {calDailyOccupancy.todayStat ? `${calDailyOccupancy.todayStat.occ}/${calDailyOccupancy.todayStat.total}` : '0/0'} Rooms
+                </span>
+              </div>
+              <div className="w-full h-1.5 bg-slate-200/80 rounded-full mt-2.5 overflow-hidden shadow-inner">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-indigo-600 transition-all duration-500"
+                  style={{ width: `${calDailyOccupancy.todayStat?.pct || 0}%` }}
+                />
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setCalStart((d) => addDays(d, -7))}
-                className="p-2 bg-slate-100 hover:bg-slate-200 rounded-xl text-slate-700 cursor-pointer"
-                title="Previous 7 days"
-              >
-                <ChevronLeft size={15} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setCalStart(startOfDay(new Date()))}
-                className="px-3 py-1.5 bg-slate-900 text-white rounded-xl text-xs font-black cursor-pointer"
-              >
-                Today
-              </button>
-              <button
-                type="button"
-                onClick={() => setCalStart((d) => addDays(d, 7))}
-                className="p-2 bg-slate-100 hover:bg-slate-200 rounded-xl text-slate-700 cursor-pointer"
-                title="Next 7 days"
-              >
-                <ChevronRight size={15} />
-              </button>
+            <div className="p-4 rounded-2xl bg-gradient-to-b from-white to-emerald-50/40 border border-emerald-200/70 shadow-[0_8px_20px_-8px_rgba(16,185,129,0.15),inset_0_1px_0_rgba(255,255,255,1)]">
+              <p className="text-[10px] font-black uppercase tracking-widest text-emerald-700">Vacant / Free Today</p>
+              <div className="flex items-end justify-between mt-1.5">
+                <span className="text-2xl font-black text-emerald-700">
+                  {calDailyOccupancy.todayStat
+                    ? Math.max(0, calDailyOccupancy.todayStat.total - calDailyOccupancy.todayStat.occ)
+                    : calDailyOccupancy.totalActiveRooms}
+                </span>
+                <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 text-[10px] font-black">
+                  Ready for Check-In
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 font-semibold mt-2">Click any green tile to book or check-in</p>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-gradient-to-b from-white to-indigo-50/40 border border-indigo-200/70 shadow-[0_8px_20px_-8px_rgba(79,70,229,0.15),inset_0_1px_0_rgba(255,255,255,1)]">
+              <p className="text-[10px] font-black uppercase tracking-widest text-indigo-700">{calDaysCount}-Day Avg Occupancy</p>
+              <div className="flex items-end justify-between mt-1.5">
+                <span className="text-2xl font-black text-indigo-900">{calDailyOccupancy.avgPct}%</span>
+                <span className="px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-800 text-[10px] font-black">
+                  Forecast Window
+                </span>
+              </div>
+              <div className="w-full h-1.5 bg-indigo-100 rounded-full mt-2.5 overflow-hidden shadow-inner">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-indigo-600 transition-all duration-500"
+                  style={{ width: `${calDailyOccupancy.avgPct}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-gradient-to-b from-white to-slate-50/70 border border-slate-200/90 shadow-[0_8px_20px_-8px_rgba(15,23,42,0.12),inset_0_1px_0_rgba(255,255,255,1)]">
+              <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Active Room Inventory</p>
+              <div className="flex items-end justify-between mt-1.5">
+                <span className="text-2xl font-black text-slate-950">{calDailyOccupancy.totalActiveRooms}</span>
+                <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-black">
+                  {calData.stays?.length || 0} In-House
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 font-semibold mt-2">{calData.reservations?.length || 0} booking(s) in range</p>
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            {calLoading ? (
-              <div className="p-12 text-center text-xs font-bold text-slate-400">Loading 14-day room calendar...</div>
-            ) : (
-              <table className="w-full border-collapse text-xs min-w-[920px]">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200">
-                    <th className="sticky left-0 z-10 bg-slate-50 text-left py-2.5 px-3.5 font-black text-slate-700 border-r border-slate-200 w-40">
-                      Room
-                    </th>
-                    {calendarDays.map((day) => {
-                      const isTodayCol = isSameDay(day, new Date());
-                      return (
-                        <th
-                          key={day.toISOString()}
-                          className={`py-2 px-1.5 text-center border-r border-slate-100 min-w-[56px] ${
-                            isTodayCol ? 'bg-indigo-50 text-indigo-900' : 'text-slate-600'
-                          }`}
-                        >
-                          <div className="text-[9.5px] font-bold uppercase opacity-75">{format(day, 'EEE')}</div>
-                          <div className="text-xs font-black">{format(day, 'dd MMM')}</div>
-                        </th>
-                      );
-                    })}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {calData.rooms.map((rm) => (
-                    <tr key={rm._id} className="hover:bg-slate-50/40">
-                      <td className="sticky left-0 z-10 bg-white py-2.5 px-3.5 border-r border-slate-200">
-                        <div className="font-black text-slate-950 text-xs">Room {rm.roomNumber}</div>
-                        <div className="text-[10px] font-bold text-slate-400 truncate">
-                          {rm.roomType} • ₹{rm.price24h || 0}
-                        </div>
-                      </td>
+          {/* Main 3D Elevated Tape Chart Container */}
+          <div className="bg-white rounded-3xl border border-slate-200/90 shadow-[0_16px_45px_-15px_rgba(15,23,42,0.16)] overflow-hidden">
+            {/* Toolbar */}
+            <div className="p-4 sm:p-5 bg-gradient-to-b from-slate-50/80 to-white border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              {/* Visual Legend */}
+              <div className="flex items-center gap-3 text-[11px] font-bold text-slate-600 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200/80 text-emerald-800 shadow-2xs">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-xs" /> Available
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-900 text-white shadow-sm">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" /> In-House Stay
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-indigo-600 text-white shadow-sm">
+                  <span className="w-2.5 h-2.5 rounded-full bg-indigo-200" /> Confirmed Booking
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-500 text-white shadow-sm">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-100" /> Tentative Hold
+                </span>
+              </div>
+
+              {/* Navigation + Room Filter Controls */}
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={calSearch}
+                  onChange={(e) => setCalSearch(e.target.value)}
+                  placeholder="Room #..."
+                  className="px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-bold w-28 sm:w-36 outline-none focus:border-slate-900 shadow-[inset_0_1px_2px_rgba(15,23,42,0.04)]"
+                />
+                <select
+                  value={calRoomTypeFilter}
+                  onChange={(e) => setCalRoomTypeFilter(e.target.value)}
+                  className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-bold outline-none shadow-2xs"
+                >
+                  {calRoomTypes.map((rt) => (
+                    <option key={rt} value={rt}>{rt === 'All' ? 'All Room Types' : rt}</option>
+                  ))}
+                </select>
+
+                <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 shadow-[inset_0_1px_2px_rgba(15,23,42,0.06)]">
+                  {[7, 14, 30].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setCalDaysCount(d)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer transition-all ${
+                        calDaysCount === d ? 'bg-white text-slate-950 shadow-sm' : 'text-slate-500 hover:text-slate-900'
+                      }`}
+                    >
+                      {d}D
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setCalStart((d) => addDays(d, -7))}
+                    className="p-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-700 shadow-2xs cursor-pointer active:scale-95"
+                    title="Previous 7 days"
+                  >
+                    <ChevronLeft size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCalStart(startOfDay(new Date()))}
+                    className="px-3 py-1.5 bg-gradient-to-b from-slate-800 to-slate-950 text-white rounded-xl text-xs font-black shadow-sm cursor-pointer active:scale-95"
+                  >
+                    Today
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCalStart((d) => addDays(d, 7))}
+                    className="p-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-700 shadow-2xs cursor-pointer active:scale-95"
+                    title="Next 7 days"
+                  >
+                    <ChevronRight size={15} />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* 3D Tape Chart Grid */}
+            <div className="overflow-x-auto bg-slate-50/40">
+              {calLoading ? (
+                <div className="p-14 text-center text-xs font-bold text-slate-400">
+                  <RefreshCw size={22} className="mx-auto animate-spin text-indigo-500 mb-2" />
+                  Loading {calDaysCount}-day 3D Tape Chart...
+                </div>
+              ) : (
+                <table className="w-full border-collapse text-xs min-w-[960px]">
+                  <thead>
+                    <tr className="bg-gradient-to-b from-slate-100 to-slate-50 border-b border-slate-200">
+                      <th className="sticky left-0 z-20 bg-slate-100 text-left py-3 px-4 font-black text-slate-800 border-r border-slate-200 w-48 shadow-[6px_0_14px_-8px_rgba(15,23,42,0.14)]">
+                        Room &amp; Rate
+                      </th>
                       {calendarDays.map((day) => {
+                        const isTodayCol = isSameDay(day, new Date());
+                        const dayStat = calDailyOccupancy.statsByDay.get(day.toISOString()) || { occ: 0, total: 0, pct: 0 };
+                        const barColor =
+                          dayStat.pct >= 85 ? 'bg-rose-500' : dayStat.pct >= 50 ? 'bg-amber-500' : 'bg-emerald-500';
+                        return (
+                          <th
+                            key={day.toISOString()}
+                            className={`py-2.5 px-1.5 text-center border-r border-slate-200/70 min-w-[74px] relative ${
+                              isTodayCol ? 'bg-gradient-to-b from-indigo-100/90 to-indigo-50/80 text-indigo-950' : 'text-slate-600'
+                            }`}
+                          >
+                            {isTodayCol && (
+                              <span className="inline-block px-1.5 py-0.2 rounded-full bg-indigo-600 text-white text-[8px] font-black uppercase tracking-wider mb-0.5 shadow-xs">
+                                TODAY
+                              </span>
+                            )}
+                            <div className="text-[9.5px] font-bold uppercase opacity-75">{format(day, 'EEE')}</div>
+                            <div className="text-xs font-black">{format(day, 'dd MMM')}</div>
+                            <div className="mt-1.5 px-1">
+                              <div className="flex items-center justify-between text-[9px] font-black text-slate-600 mb-0.5">
+                                <span>{dayStat.pct}%</span>
+                                <span className="text-slate-400">{dayStat.occ}/{dayStat.total}</span>
+                              </div>
+                              <div className="w-full h-1.5 bg-white border border-slate-200/80 rounded-full overflow-hidden shadow-inner">
+                                <div className={`h-full rounded-full ${barColor}`} style={{ width: `${dayStat.pct}%` }} />
+                              </div>
+                            </div>
+                          </th>
+                        );
+                      })}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/70">
+                    {calFilteredRooms.map((rm) => {
+                      // Build continuous merged multi-day Gantt segments for this room row
+                      const rawCells = calendarDays.map((day) => {
+                        if (rm.status !== 'Active') {
+                          return { type: 'maint', day, key: `maint_${day.toISOString()}` };
+                        }
                         const cellStart = new Date(day);
                         cellStart.setHours(12, 0, 0, 0);
                         const cellEnd = addDays(cellStart, 1);
@@ -1163,75 +1385,157 @@ export default function Reservations() {
                             new Date(s.checkInDate) < cellEnd &&
                             new Date(s.expectedCheckOutDate) > cellStart
                         );
+                        if (stayHit) {
+                          return { type: 'stay', stay: stayHit, day, key: `stay_${stayHit._id}` };
+                        }
 
-                        const resHit = !stayHit && calData.reservations.find((rv) => {
+                        const resHit = calData.reservations.find((rv) => {
                           if (rv.status === 'Checked-In') return false;
                           const matchPrimary = (rv.room?._id || rv.room) === rm._id;
                           const matchMulti = Array.isArray(rv.rooms) && rv.rooms.some((x) => (x?._id || x) === rm._id);
                           if (!matchPrimary && !matchMulti) return false;
                           return new Date(rv.checkInDate) < cellEnd && new Date(rv.checkOutDate) > cellStart;
                         });
-
-                        if (rm.status !== 'Active') {
-                          return (
-                            <td key={day.toISOString()} className="p-1 border-r border-slate-100 bg-slate-100 text-center text-[9px] font-bold text-slate-400">
-                              Maint.
-                            </td>
-                          );
-                        }
-
-                        if (stayHit) {
-                          return (
-                            <td
-                              key={day.toISOString()}
-                              className="p-1 border-r border-slate-100"
-                              title={`Occupied: ${stayHit.guest?.fullName || 'Guest'}`}
-                            >
-                              <div className="w-full py-1.5 px-1 rounded-md bg-slate-900 text-white text-[9.5px] font-black truncate text-center">
-                                {stayHit.guest?.fullName?.split(' ')[0] || 'In-House'}
-                              </div>
-                            </td>
-                          );
-                        }
-
                         if (resHit) {
-                          const isTent = resHit.status === 'Tentative';
-                          return (
-                            <td
-                              key={day.toISOString()}
-                              onClick={() => setVoucherModalRes(resHit)}
-                              className="p-1 border-r border-slate-100 cursor-pointer"
-                              title={`${resHit.reservationNumber} • ${resHit.guestName} (Click for Voucher)`}
-                            >
-                              <div
-                                className={`w-full py-1.5 px-1 rounded-md text-white text-[9.5px] font-black truncate text-center shadow-2xs ${
-                                  isTent ? 'bg-amber-500 hover:bg-amber-600' : 'bg-indigo-600 hover:bg-indigo-700'
-                                }`}
-                              >
-                                {resHit.guestName?.split(' ')[0] || 'Booked'}
-                              </div>
-                            </td>
-                          );
+                          return { type: 'res', res: resHit, day, key: `res_${resHit._id}` };
                         }
 
-                        return (
-                          <td
-                            key={day.toISOString()}
-                            onClick={() => openNewModal(rm._id, day)}
-                            className="p-1 border-r border-slate-100 cursor-pointer group"
-                            title={`Book Room ${rm.roomNumber} on ${format(day, 'dd MMM yyyy')}`}
-                          >
-                            <div className="w-full py-1.5 rounded-md bg-emerald-50/50 group-hover:bg-emerald-500 group-hover:text-white text-transparent text-[9.5px] font-black text-center transition-colors">
-                              + Book
+                        return { type: 'free', day, key: `free_${day.toISOString()}` };
+                      });
+
+                      const segments = [];
+                      let i = 0;
+                      while (i < rawCells.length) {
+                        const cur = rawCells[i];
+                        let span = 1;
+                        if (cur.type === 'stay' || cur.type === 'res') {
+                          while (i + span < rawCells.length && rawCells[i + span].key === cur.key) {
+                            span += 1;
+                          }
+                        }
+                        segments.push({ ...cur, span });
+                        i += span;
+                      }
+
+                      const todayIdx = calendarDays.findIndex((d) => isSameDay(d, new Date()));
+                      const todayCell = todayIdx >= 0 ? rawCells[todayIdx] : null;
+                      const dotCls =
+                        rm.status !== 'Active'
+                          ? 'bg-slate-400'
+                          : todayCell?.type === 'stay'
+                          ? 'bg-slate-900'
+                          : todayCell?.type === 'res'
+                          ? 'bg-indigo-600'
+                          : 'bg-emerald-500';
+
+                      return (
+                        <tr key={rm._id} className="group/row hover:bg-indigo-50/20 transition-colors">
+                          {/* Sticky 3D Room Tile */}
+                          <td className="sticky left-0 z-10 bg-white group-hover/row:bg-slate-50 py-2.5 px-4 border-r border-slate-200 shadow-[6px_0_14px_-8px_rgba(15,23,42,0.12)]">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className={`w-2 h-2 rounded-full shrink-0 ${dotCls}`} />
+                                <span className="font-black text-slate-950 text-xs">Room {rm.roomNumber}</span>
+                              </div>
+                              <span className="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200/80 text-[10px] font-black text-slate-700 shadow-2xs shrink-0">
+                                ₹{rm.price24h || 0}
+                              </span>
+                            </div>
+                            <div className="text-[10px] font-semibold text-slate-400 truncate mt-0.5 pl-4">
+                              {rm.roomType || 'Standard'} {rm.floor ? `• ${rm.floor}` : ''}
                             </div>
                           </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
+
+                          {/* Continuous 3D Span Cells */}
+                          {segments.map((seg) => {
+                            if (seg.type === 'maint') {
+                              return (
+                                <td key={seg.key} colSpan={seg.span} className="p-1.5 border-r border-slate-100 bg-slate-100/80 text-center">
+                                  <span className="text-[9px] font-bold text-slate-400">Maint.</span>
+                                </td>
+                              );
+                            }
+
+                            if (seg.type === 'stay') {
+                              const st = seg.stay;
+                              const dueAmt = Math.max(0, (Number(st.totalAmount) || 0) - (Number(st.paidAmount) || 0));
+                              const guestFirst = st.guest?.fullName || 'In-House Guest';
+                              return (
+                                <td key={seg.key} colSpan={seg.span} className="p-1.5 border-r border-slate-100">
+                                  <button
+                                    type="button"
+                                    onClick={() => setCalSelectedStay({ stay: st, room: rm })}
+                                    title={`In-House: ${guestFirst} (${seg.span}N visible) • Click to Manage / Check-Out`}
+                                    className="w-full py-2 px-2.5 rounded-xl bg-gradient-to-b from-slate-800 to-slate-950 hover:from-slate-700 hover:to-slate-900 text-white text-[10.5px] font-black flex items-center justify-between gap-1.5 shadow-[0_5px_12px_-3px_rgba(15,23,42,0.4),inset_0_1px_0_rgba(255,255,255,0.2)] hover:-translate-y-0.5 hover:shadow-[0_8px_18px_-4px_rgba(15,23,42,0.45)] transition-all cursor-pointer"
+                                  >
+                                    <span className="flex items-center gap-1.5 truncate">
+                                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dueAmt > 0 ? 'bg-amber-400' : 'bg-emerald-400'}`} />
+                                      <span className="truncate">{guestFirst}</span>
+                                    </span>
+                                    <span className="text-[9px] px-1.5 py-0.2 rounded bg-white/15 text-slate-200 shrink-0">
+                                      {seg.span}N
+                                    </span>
+                                  </button>
+                                </td>
+                              );
+                            }
+
+                            if (seg.type === 'res') {
+                              const rv = seg.res;
+                              const isTent = rv.status === 'Tentative';
+                              return (
+                                <td key={seg.key} colSpan={seg.span} className="p-1.5 border-r border-slate-100">
+                                  <button
+                                    type="button"
+                                    onClick={() => setVoucherModalRes(rv)}
+                                    title={`${rv.reservationNumber} • ${rv.guestName} (${rv.status}) • Click for Check-In / Voucher`}
+                                    className={`w-full py-2 px-2.5 rounded-xl text-white text-[10.5px] font-black flex items-center justify-between gap-1.5 transition-all cursor-pointer hover:-translate-y-0.5 ${
+                                      isTent
+                                        ? 'bg-gradient-to-b from-amber-400 to-amber-600 hover:from-amber-400 hover:to-amber-500 shadow-[0_5px_12px_-3px_rgba(245,158,11,0.42),inset_0_1px_0_rgba(255,255,255,0.35)]'
+                                        : 'bg-gradient-to-b from-indigo-500 to-indigo-700 hover:from-indigo-400 hover:to-indigo-600 shadow-[0_5px_12px_-3px_rgba(79,70,229,0.42),inset_0_1px_0_rgba(255,255,255,0.28)]'
+                                    }`}
+                                  >
+                                    <span className="truncate">{rv.guestName || 'Reserved'}</span>
+                                    <span className="text-[9px] px-1.5 py-0.2 rounded bg-white/20 text-white shrink-0">
+                                      {seg.span}N
+                                    </span>
+                                  </button>
+                                </td>
+                              );
+                            }
+
+                            const isTodayCell = isSameDay(seg.day, new Date());
+                            return (
+                              <td
+                                key={seg.key}
+                                colSpan={1}
+                                className={`p-1.5 border-r border-slate-100 ${isTodayCell ? 'bg-indigo-50/35' : ''}`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isTodayCell) setCalActionCell({ room: rm, day: seg.day });
+                                    else openNewModal(rm._id, seg.day);
+                                  }}
+                                  title={
+                                    isTodayCell
+                                      ? `Room ${rm.roomNumber} Free Today — Click for Check-In or Reserve`
+                                      : `Reserve Room ${rm.roomNumber} on ${format(seg.day, 'dd MMM yyyy')}`
+                                  }
+                                  className="w-full py-2 rounded-xl bg-gradient-to-b from-white to-slate-50 border border-slate-200/80 shadow-[inset_0_1px_2px_rgba(15,23,42,0.03),0_1px_2px_rgba(15,23,42,0.04)] hover:from-emerald-500 hover:to-emerald-600 hover:text-white hover:border-emerald-600 hover:-translate-y-0.5 hover:shadow-[0_6px_14px_-3px_rgba(16,185,129,0.45)] text-emerald-700/75 text-[10px] font-black text-center transition-all cursor-pointer"
+                                >
+                                  + Free
+                                </button>
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -2574,6 +2878,115 @@ export default function Reservations() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Calendar Empty Today Cell Action Picker (Check-In vs Reserve) */}
+      {calActionCell && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4" onClick={() => setCalActionCell(null)}>
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl border border-slate-200 space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between">
+              <div>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black uppercase">
+                  Room {calActionCell.room.roomNumber} • Available Today
+                </span>
+                <h3 className="text-base font-black text-slate-950 mt-1.5">
+                  Choose Quick Action
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {calActionCell.room.roomType} • ₹{calActionCell.room.price24h || 0}/night
+                </p>
+              </div>
+              <button onClick={() => setCalActionCell(null)} className="p-1.5 rounded-full hover:bg-slate-100 text-slate-400 cursor-pointer">
+                <X size={16} />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const rmId = calActionCell.room._id;
+                  setCalActionCell(null);
+                  navigate(`/checkin?roomId=${rmId}`);
+                }}
+                className="w-full py-3 px-4 bg-slate-950 hover:bg-slate-800 text-white rounded-2xl text-xs font-black flex items-center justify-between cursor-pointer"
+              >
+                <span className="flex items-center gap-2"><LogIn size={15} className="text-emerald-400" /> Direct Walk-In Check-In Now</span>
+                <span>→</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const { room, day } = calActionCell;
+                  setCalActionCell(null);
+                  openNewModal(room._id, day);
+                }}
+                className="w-full py-3 px-4 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 rounded-2xl text-xs font-black flex items-center justify-between cursor-pointer"
+              >
+                <span className="flex items-center gap-2"><CalendarPlus size={15} className="text-indigo-600" /> Create Advance Reservation</span>
+                <span>→</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Calendar Occupied Stay Quick Preview */}
+      {calSelectedStay && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4" onClick={() => setCalSelectedStay(null)}>
+          <div className="bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-slate-200" onClick={(e) => e.stopPropagation()}>
+            <div className="p-5 bg-slate-950 text-white flex items-start justify-between">
+              <div>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-black uppercase">
+                  Room {calSelectedStay.room?.roomNumber} • In-House Stay
+                </span>
+                <h3 className="text-lg font-black mt-1">{calSelectedStay.stay?.guest?.fullName || 'Guest'}</h3>
+                <p className="text-xs text-slate-300 font-mono mt-0.5">{calSelectedStay.stay?.guest?.mobileNumber || '—'}</p>
+              </div>
+              <button onClick={() => setCalSelectedStay(null)} className="p-1.5 rounded-full hover:bg-white/10 text-slate-300 cursor-pointer">
+                <X size={16} />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <p className="text-[10px] font-bold uppercase text-slate-400">Check-In</p>
+                  <p className="font-bold text-slate-900 mt-0.5">{format(new Date(calSelectedStay.stay.checkInDate), 'dd MMM, hh:mm a')}</p>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <p className="text-[10px] font-bold uppercase text-slate-400">Expected Out</p>
+                  <p className="font-bold text-slate-900 mt-0.5">{format(new Date(calSelectedStay.stay.expectedCheckOutDate), 'dd MMM, hh:mm a')}</p>
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+                <span className="font-bold text-slate-600">Folio Balance Due:</span>
+                <span className="text-sm font-black text-rose-600">
+                  ₹{Math.max(0, (Number(calSelectedStay.stay.totalAmount) || 0) - (Number(calSelectedStay.stay.paidAmount) || 0)).toLocaleString('en-IN')}
+                </span>
+              </div>
+              <div className="flex gap-2 pt-1">
+                {calSelectedStay.stay?.guest?.mobileNumber && (
+                  <a
+                    href={`tel:${calSelectedStay.stay.guest.mobileNumber}`}
+                    className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-900 rounded-xl font-bold flex items-center gap-1.5"
+                  >
+                    <Phone size={14} /> Call
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const stId = calSelectedStay.stay._id;
+                    setCalSelectedStay(null);
+                    navigate(`/checkouts?stay=${stId}`);
+                  }}
+                  className="flex-1 py-2.5 bg-slate-950 hover:bg-slate-800 text-white rounded-xl font-black cursor-pointer"
+                >
+                  Open in Stays / Check-Out →
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

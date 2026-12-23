@@ -666,3 +666,176 @@ exports.getDailyBriefing = async (req, res, next) => {
     next(err);
   }
 };
+
+// GET /api/reports/occupancy - Day-by-day Room Occupancy %, Check-Ins, Check-Outs, ADR & RevPAR
+exports.getOccupancyReport = async (req, res, next) => {
+  try {
+    const filter = await getHostelFilter(req.user, req.query.hostel);
+
+    // Resolve IST day boundaries (default: last 14 days ending today, max 90 days)
+    const istNow = new Date(Date.now() + 3600000 * 5.5);
+    const todayIstStr = `${istNow.getUTCFullYear()}-${String(istNow.getUTCMonth() + 1).padStart(2, '0')}-${String(istNow.getUTCDate()).padStart(2, '0')}`;
+
+    const parseYmd = (str, fallbackStr) => {
+      const clean = String(str || '').trim().slice(0, 10);
+      return /^\d{4}-\d{2}-\d{2}$/.test(clean) ? clean : fallbackStr;
+    };
+
+    const endYmd = parseYmd(req.query.endDate, todayIstStr);
+    const endDateObj = new Date(`${endYmd}T23:59:59.999+05:30`);
+    const defaultStartObj = new Date(new Date(`${endYmd}T00:00:00.000+05:30`).getTime() - 13 * 86400000);
+    const defaultStartIst = new Date(defaultStartObj.getTime() + 3600000 * 5.5);
+    const defaultStartYmd = `${defaultStartIst.getUTCFullYear()}-${String(defaultStartIst.getUTCMonth() + 1).padStart(2, '0')}-${String(defaultStartIst.getUTCDate()).padStart(2, '0')}`;
+
+    let startYmd = parseYmd(req.query.startDate, defaultStartYmd);
+    let startDateObj = new Date(`${startYmd}T00:00:00.000+05:30`);
+    if (startDateObj > endDateObj) {
+      startYmd = endYmd;
+      startDateObj = new Date(`${endYmd}T00:00:00.000+05:30`);
+    }
+
+    const endMidnightObj = new Date(`${endYmd}T00:00:00.000+05:30`);
+    const rawDays = Math.round((endMidnightObj.getTime() - startDateObj.getTime()) / 86400000) + 1;
+    const numDays = Math.min(90, Math.max(1, rawDays));
+    if (rawDays > 90) {
+      startDateObj = new Date(new Date(`${endYmd}T00:00:00.000+05:30`).getTime() - (numDays - 1) * 86400000);
+    }
+
+    const [activeRooms, stays] = await Promise.all([
+      Room.find({ ...filter, status: { $ne: 'Inactive' } })
+        .select('_id roomNumber roomType hostel')
+        .lean(),
+      Stay.find({
+        ...filter,
+        status: { $ne: 'Cancelled' },
+        checkInDate: { $lte: endDateObj },
+        $or: [
+          { actualCheckOutDate: { $gte: startDateObj } },
+          { actualCheckOutDate: null, expectedCheckOutDate: { $gte: startDateObj } },
+          { status: { $in: ['Active', 'Checkout Due', 'Overdue'] } }
+        ]
+      })
+        .select('room hostel checkInDate expectedCheckOutDate actualCheckOutDate status occupants totalAmount')
+        .lean()
+    ]);
+
+    const totalRooms = activeRooms.length;
+    const nowMs = Date.now();
+    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+    const days = [];
+    let totalRoomNightsSold = 0;
+    let totalEstimatedRevenue = 0;
+    let peakDay = null;
+
+    // Build chronological array, then reverse to show newest day first
+    const baseMidnightMs = new Date(`${endYmd}T00:00:00.000+05:30`).getTime() - (numDays - 1) * 86400000;
+
+    for (let i = 0; i < numDays; i++) {
+      const dayStartMs = baseMidnightMs + i * 86400000;
+      const dayEndMs = dayStartMs + 86400000 - 1;
+      const istMid = new Date(dayStartMs + 3600000 * 5.5);
+      const y = istMid.getUTCFullYear();
+      const m = istMid.getUTCMonth();
+      const d = istMid.getUTCDate();
+      const dateYmd = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const displayDate = `${String(d).padStart(2, '0')} ${monthNames[m]} ${y}`;
+      const dayOfWeek = dayNames[istMid.getUTCDay()];
+
+      const occupiedRoomIds = new Set();
+      let checkIns = 0;
+      let checkOuts = 0;
+      let guestsCount = 0;
+      let estimatedRoomRevenue = 0;
+
+      for (const st of stays) {
+        const ciMs = st.checkInDate ? new Date(st.checkInDate).getTime() : 0;
+        if (!ciMs) continue;
+
+        const isOpenStay = ['Active', 'Checkout Due', 'Overdue'].includes(st.status);
+        const rawOutMs = st.actualCheckOutDate
+          ? new Date(st.actualCheckOutDate).getTime()
+          : (st.expectedCheckOutDate ? new Date(st.expectedCheckOutDate).getTime() : ciMs + 86400000);
+        const effectiveOutMs = isOpenStay ? Math.max(rawOutMs, nowMs) : rawOutMs;
+
+        if (ciMs >= dayStartMs && ciMs <= dayEndMs) {
+          checkIns += 1;
+        }
+        if (st.status === 'Checked Out' && rawOutMs >= dayStartMs && rawOutMs <= dayEndMs) {
+          checkOuts += 1;
+        } else if (!isOpenStay && rawOutMs >= dayStartMs && rawOutMs <= dayEndMs) {
+          checkOuts += 1;
+        }
+
+        // Room occupied if stay overlaps [dayStartMs, dayEndMs]
+        if (ciMs <= dayEndMs && effectiveOutMs >= dayStartMs) {
+          if (st.room) occupiedRoomIds.add(String(st.room));
+          guestsCount += Math.max(1, Number(st.occupants) || 1);
+          const stayNights = Math.max(1, Math.ceil((Math.max(rawOutMs, ciMs + 3600000) - ciMs) / 86400000));
+          estimatedRoomRevenue += (Number(st.totalAmount) || 0) / stayNights;
+        }
+      }
+
+      const occupiedRooms = Math.min(totalRooms, occupiedRoomIds.size);
+      const vacantRooms = Math.max(0, totalRooms - occupiedRooms);
+      const occupancyPct = totalRooms > 0 ? Math.round((occupiedRooms / totalRooms) * 100) : 0;
+      const roundedRev = Math.round(estimatedRoomRevenue);
+      const adr = occupiedRooms > 0 ? Math.round(roundedRev / occupiedRooms) : 0;
+      const revpar = totalRooms > 0 ? Math.round(roundedRev / totalRooms) : 0;
+
+      totalRoomNightsSold += occupiedRooms;
+      totalEstimatedRevenue += roundedRev;
+
+      const dayRow = {
+        date: dateYmd,
+        displayDate,
+        dayOfWeek,
+        totalRooms,
+        occupiedRooms,
+        vacantRooms,
+        occupancyPct,
+        checkIns,
+        checkOuts,
+        guestsCount,
+        estimatedRoomRevenue: roundedRev,
+        adr,
+        revpar
+      };
+
+      if (!peakDay || dayRow.occupancyPct > peakDay.occupancyPct) {
+        peakDay = dayRow;
+      }
+
+      days.push(dayRow);
+    }
+
+    days.reverse();
+    const totalRoomNightsAvailable = totalRooms * numDays;
+    const avgOccupancyPct = totalRoomNightsAvailable > 0
+      ? Math.round((totalRoomNightsSold / totalRoomNightsAvailable) * 100)
+      : 0;
+    const avgAdr = totalRoomNightsSold > 0 ? Math.round(totalEstimatedRevenue / totalRoomNightsSold) : 0;
+    const avgRevpar = totalRoomNightsAvailable > 0 ? Math.round(totalEstimatedRevenue / totalRoomNightsAvailable) : 0;
+
+    res.status(200).json({
+      success: true,
+      data: {
+        summary: {
+          totalRooms,
+          daysCount: numDays,
+          totalRoomNightsSold,
+          totalRoomNightsAvailable,
+          avgOccupancyPct,
+          peakDay,
+          totalEstimatedRevenue,
+          avgAdr,
+          avgRevpar
+        },
+        days
+      }
+    });
+  } catch (err) {
+    next(err);
+  }
+};

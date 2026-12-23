@@ -79,6 +79,10 @@ const Reports = () => {
   const [gstRateFilter, setGstRateFilter] = useState('all'); // all, 12, 18, 5
   const [selectedStayForInvoice, setSelectedStayForInvoice] = useState(null);
 
+  // Room Occupancy Report state
+  const [occupancyReport, setOccupancyReport] = useState({ summary: {}, days: [] });
+  const [occupancyLoading, setOccupancyLoading] = useState(false);
+
   // Filters
   const [dateFilter, setDateFilter] = useState(() => {
     const r = searchParams.get('range');
@@ -334,6 +338,40 @@ const Reports = () => {
     }
     return null;
   }, [dateFilter, customStart, customEnd, customStartTime, customEndTime]);
+
+  // Fetch Day-by-Day Room Occupancy Report when Occupancy tab is active
+  useEffect(() => {
+    if (activeTab !== 'occupancy') return;
+    let cancelled = false;
+    async function loadOccupancy() {
+      setOccupancyLoading(true);
+      try {
+        const apiBase = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
+        const params = new URLSearchParams();
+        if (hostelFilter && hostelFilter !== 'all') params.set('hostel', hostelFilter);
+        if (activeDateTimeRange) {
+          params.set('startDate', format(activeDateTimeRange.start, 'yyyy-MM-dd'));
+          params.set('endDate', format(activeDateTimeRange.end, 'yyyy-MM-dd'));
+        } else {
+          // Default 30 days when 'all' time selected
+          const endD = new Date();
+          const startD = new Date(endD.getTime() - 29 * 86400000);
+          params.set('startDate', format(startD, 'yyyy-MM-dd'));
+          params.set('endDate', format(endD, 'yyyy-MM-dd'));
+        }
+        const res = await axios.get(`${apiBase}/api/reports/occupancy?${params.toString()}`);
+        if (!cancelled && res.data?.data) {
+          setOccupancyReport(res.data.data);
+        }
+      } catch (err) {
+        console.error('Occupancy report error:', err);
+      } finally {
+        if (!cancelled) setOccupancyLoading(false);
+      }
+    }
+    loadOccupancy();
+    return () => { cancelled = true; };
+  }, [activeTab, hostelFilter, activeDateTimeRange]);
 
   // Filter Stays
   const filteredStays = useMemo(() => {
@@ -1208,6 +1246,12 @@ const Reports = () => {
         return `"${o.orderNumber || ''}","${safeFormat(o.createdAt, 'dd MMM yyyy hh:mm a')}","${(o.tableOrRoom || '').replace(/"/g, '""')}","${o.orderType || ''}","${(o.companyName || o.guestName || '').replace(/"/g, '""')}","${itemsStr.replace(/"/g, '""')}",${o.subtotal || 0},${o.discount || 0},${o.taxAmount || 0},${o.totalAmount || 0},"${o.paymentMethod || 'Cash'}","${o.paymentStatus || 'Paid'}","${(o.billedBy?.name || 'Staff').replace(/"/g, '""')}"`;
       });
       csvContent = `${summaryBlock}\n"--- RESTAURANT & FOOD POS SALES LEDGER (${filteredRestaurantOrders.length} Orders) ---"\n` + [headers.join(','), ...csvData].join('\n');
+    } else if (activeTab === 'occupancy') {
+      const occHeaders = ['Date', 'Day', 'Total Rooms', 'Occupied Rooms', 'Vacant Rooms', 'Occupancy %', 'Check-Ins', 'Check-Outs', 'Guests In-House', 'Est. Room Revenue (INR)', 'ADR (INR)', 'RevPAR (INR)'];
+      const occData = (occupancyReport.days || []).map((d) =>
+        `"${d.displayDate}","${d.dayOfWeek}",${d.totalRooms},${d.occupiedRooms},${d.vacantRooms},${d.occupancyPct}%,${d.checkIns},${d.checkOuts},${d.guestsCount},${d.estimatedRoomRevenue},${d.adr},${d.revpar}`
+      );
+      csvContent = `${summaryBlock}\n"--- DAY-BY-DAY ROOM OCCUPANCY REPORT (${occupancyReport.summary?.daysCount || 0} Days) ---"\n` + [occHeaders.join(','), ...occData].join('\n');
     }
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -1490,6 +1534,12 @@ const Reports = () => {
           >
             Booking Ledger ({filteredStays.length})
           </button>
+          <button
+            onClick={() => setActiveTab('occupancy')}
+            className={`px-3.5 sm:px-4 py-2 text-xs font-bold rounded-lg transition-all text-center whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 cursor-pointer ${activeTab === 'occupancy' ? 'bg-white shadow-xs text-indigo-950 border border-indigo-200 font-black' : 'text-gray-500 hover:text-gray-900'}`}
+          >
+            <PieChart size={14} className="text-indigo-600" /> Occupancy Report
+          </button>
           {isRestaurantEnabled && (
             <button 
               onClick={() => setActiveTab('restaurant')} 
@@ -1619,6 +1669,41 @@ const Reports = () => {
                 <strong>5% (Restaurant/Other):</strong> {gstLedgerData.slabStats[5].count} bills · ₹{(gstLedgerData.slabStats[5].tax || 0).toLocaleString('en-IN')}
               </span>
             </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'occupancy' && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="bg-white p-4 rounded-2xl border border-indigo-200/80 shadow-2xs">
+            <p className="text-[10px] font-black text-indigo-700 uppercase tracking-widest">Period Avg Occupancy</p>
+            <div className="mt-1 text-2xl font-black text-slate-950">{occupancyReport.summary?.avgOccupancyPct ?? 0}%</div>
+            <p className="text-[10px] text-gray-500 mt-1">Across {occupancyReport.summary?.daysCount ?? 0} day(s)</p>
+          </div>
+          <div className="bg-white p-4 rounded-2xl border border-gray-200/90 shadow-2xs">
+            <p className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Room Nights Sold</p>
+            <div className="mt-1 text-2xl font-black text-gray-900">
+              {occupancyReport.summary?.totalRoomNightsSold ?? 0}{' '}
+              <span className="text-sm font-bold text-gray-400">/ {occupancyReport.summary?.totalRoomNightsAvailable ?? 0}</span>
+            </div>
+            <p className="text-[10px] text-gray-500 mt-1">{occupancyReport.summary?.totalRooms ?? 0} active room(s) inventory</p>
+          </div>
+          <div className="bg-white p-4 rounded-2xl border border-gray-200/90 shadow-2xs">
+            <p className="text-[10px] font-black text-emerald-700 uppercase tracking-widest">Peak Occupancy Day</p>
+            <div className="mt-1 text-2xl font-black text-emerald-700">
+              {occupancyReport.summary?.peakDay ? `${occupancyReport.summary.peakDay.occupancyPct}%` : '0%'}
+            </div>
+            <p className="text-[10px] text-gray-500 mt-1">
+              {occupancyReport.summary?.peakDay ? `${occupancyReport.summary.peakDay.displayDate} (${occupancyReport.summary.peakDay.occupiedRooms} rooms)` : '—'}
+            </p>
+          </div>
+          <div className="bg-white p-4 rounded-2xl border border-gray-200/90 shadow-2xs">
+            <p className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Avg ADR &amp; RevPAR</p>
+            <div className="mt-1 text-2xl font-black text-gray-900">
+              ₹{(occupancyReport.summary?.avgAdr || 0).toLocaleString('en-IN')}{' '}
+              <span className="text-xs font-bold text-indigo-600">/ ₹{(occupancyReport.summary?.avgRevpar || 0).toLocaleString('en-IN')}</span>
+            </div>
+            <p className="text-[10px] text-gray-500 mt-1">Avg Room Rate / Rev per Available Room</p>
           </div>
         </div>
       )}
@@ -2989,6 +3074,77 @@ const Reports = () => {
                   </tbody>
                 </table>
               </div>
+            </div>
+          ) : activeTab === 'occupancy' ? (
+            <div>
+              {occupancyLoading ? (
+                <div className="p-12 text-center text-xs font-bold text-gray-400">
+                  Calculating day-by-day occupancy metrics...
+                </div>
+              ) : (
+                <table className="w-full text-left text-xs whitespace-nowrap">
+                  <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 font-black uppercase tracking-wider text-[10px]">
+                    <tr>
+                      <th className="px-5 py-3.5">Date</th>
+                      <th className="px-4 py-3.5 text-center">Total Rooms</th>
+                      <th className="px-4 py-3.5 text-center">Occupied</th>
+                      <th className="px-4 py-3.5 text-center">Vacant</th>
+                      <th className="px-5 py-3.5 min-w-[180px]">Occupancy %</th>
+                      <th className="px-4 py-3.5 text-center">Check-Ins</th>
+                      <th className="px-4 py-3.5 text-center">Check-Outs</th>
+                      <th className="px-4 py-3.5 text-center">Guests</th>
+                      <th className="px-5 py-3.5 text-right">Est. Room Rev</th>
+                      <th className="px-5 py-3.5 text-right">ADR / RevPAR</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {(occupancyReport.days || []).length === 0 ? (
+                      <tr>
+                        <td colSpan="10" className="px-6 py-10 text-center text-gray-400 font-bold">
+                          No room occupancy records found for this date range.
+                        </td>
+                      </tr>
+                    ) : (
+                      (occupancyReport.days || []).map((d) => {
+                        const barCls =
+                          d.occupancyPct >= 80
+                            ? 'bg-emerald-600'
+                            : d.occupancyPct >= 45
+                            ? 'bg-indigo-600'
+                            : 'bg-amber-500';
+                        return (
+                          <tr key={d.date} className="hover:bg-slate-50/70">
+                            <td className="px-5 py-3">
+                              <span className="font-black text-gray-950">{d.displayDate}</span>
+                              <span className="ml-2 text-[10px] font-bold text-gray-400 uppercase">{d.dayOfWeek}</span>
+                            </td>
+                            <td className="px-4 py-3 text-center font-bold text-gray-700">{d.totalRooms}</td>
+                            <td className="px-4 py-3 text-center font-black text-slate-950">{d.occupiedRooms}</td>
+                            <td className="px-4 py-3 text-center font-bold text-emerald-700">{d.vacantRooms}</td>
+                            <td className="px-5 py-3">
+                              <div className="flex items-center gap-2">
+                                <span className="font-black text-gray-950 w-9">{d.occupancyPct}%</span>
+                                <div className="flex-1 h-2 bg-gray-100 rounded-full overflow-hidden">
+                                  <div className={`h-full rounded-full ${barCls}`} style={{ width: `${d.occupancyPct}%` }} />
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 text-center font-bold text-blue-700">{d.checkIns}</td>
+                            <td className="px-4 py-3 text-center font-bold text-gray-600">{d.checkOuts}</td>
+                            <td className="px-4 py-3 text-center font-bold text-gray-800">{d.guestsCount}</td>
+                            <td className="px-5 py-3 text-right font-mono font-black text-gray-950">
+                              ₹{(d.estimatedRoomRevenue || 0).toLocaleString('en-IN')}
+                            </td>
+                            <td className="px-5 py-3 text-right font-mono text-gray-600 font-semibold">
+                              ₹{(d.adr || 0).toLocaleString('en-IN')} <span className="text-gray-400">/ ₹{(d.revpar || 0).toLocaleString('en-IN')}</span>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              )}
             </div>
           ) : null}
         </div>

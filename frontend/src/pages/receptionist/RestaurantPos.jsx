@@ -1446,127 +1446,131 @@ export default function RestaurantPos() {
   return (
     <div className="space-y-4">
       {/* 🌟 PETPOOJA TOP CONTROL BAR */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white p-4 rounded-3xl border border-slate-200 shadow-2xs">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-orange-500 text-white flex items-center justify-center shrink-0 shadow-md shadow-orange-500/20">
-            <UtensilsCrossed size={24} />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-black text-slate-900 tracking-tight">
-                {isHindi ? 'पेटपूजा स्टाइल रेस्टोरेंट पीओएस' : 'Restaurant & Food POS '}
-              </h1>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-orange-100 text-orange-800 border border-orange-200">
-                ⚡ Ultra Fast
-              </span>
+      <div className="bg-white p-3.5 sm:p-4 rounded-3xl border border-slate-200 shadow-2xs space-y-3">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-orange-500 text-white flex items-center justify-center shrink-0 shadow-md shadow-orange-500/20">
+              <UtensilsCrossed size={22} />
             </div>
-            <p className="text-xs text-slate-500 font-semibold mt-0.5">
-              {isHindi ? 'फास्ट कोड सर्च • किचन KOT • 58mm/80mm थर्मल प्रिंट • रूम फोलियो सिंक' : 'Fast Code Search • Kitchen KOT • 58mm/80mm Thermal Receipt • Room Folio Sync'}
-            </p>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight truncate">
+                  {isHindi ? 'पेटपूजा स्टाइल रेस्टोरेंट पीओएस' : 'Restaurant & Food POS'}
+                </h1>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-orange-100 text-orange-800 border border-orange-200 shrink-0">
+                  ⚡ Ultra Fast
+                </span>
+              </div>
+              <p className="text-[11px] sm:text-xs text-slate-500 font-semibold mt-0.5 truncate">
+                {isHindi ? 'फास्ट कोड सर्च • किचन KOT • 58mm/80mm थर्मल प्रिंट • रूम फोलियो सिंक' : 'Fast Code Search • Kitchen KOT • 58mm/80mm Thermal Receipt • Room Folio Sync'}
+              </p>
+            </div>
+          </div>
+
+          {/* Utility Badges & Property Selector */}
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            {/* Last Settled Bill Quick Actions */}
+            {lastSettledOrder && (
+              <div className="flex items-center gap-1 bg-emerald-50 border border-emerald-200 px-2 py-1 rounded-xl text-[11px] font-bold text-emerald-900">
+                <span className="font-mono">#{lastSettledOrder.orderNumber}</span>
+                <button
+                  type="button"
+                  onClick={() => handleDirectPrintBill(lastSettledOrder)}
+                  className="px-1.5 py-0.5 bg-white hover:bg-emerald-100 rounded-lg border border-emerald-300 cursor-pointer"
+                  title="Reprint Last Bill"
+                >
+                  🖨️
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCompletedOrder(lastSettledOrder)}
+                  className="px-1.5 py-0.5 bg-white hover:bg-emerald-100 rounded-lg border border-emerald-300 cursor-pointer"
+                  title="Preview / WhatsApp Share"
+                >
+                  👁️
+                </button>
+              </div>
+            )}
+
+            {/* Printer Setup & Connection Trigger */}
+            <button
+              type="button"
+              onClick={() => setShowPrinterModal(true)}
+              className="px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-all bg-slate-900 hover:bg-black text-white border-slate-900 shadow-2xs shrink-0"
+              title="Configure OS Print Agent / Wi-Fi / USB / Bluetooth Thermal Printer"
+            >
+              <Printer size={13} className="text-orange-400" />
+              <span className="whitespace-nowrap">
+                {preferredPrintFormat.toUpperCase()} • {
+                  printerConfig.billTransport === 'os_bridge'
+                    ? 'Agent'
+                    : (printerConfig.billTransport === 'wifi_bridge' || printerConfig.billTransport === 'wifi_server')
+                      ? 'Wi-Fi'
+                      : printerConfig.billTransport === 'usb'
+                        ? 'USB'
+                        : printerConfig.billTransport === 'bluetooth'
+                          ? 'BT'
+                          : printerConfig.billTransport === 'serial'
+                            ? 'COM'
+                            : 'Printer'
+                }
+                {printerConfig.skipPreviewOnSettle ? ' ⚡' : ''}
+              </span>
+            </button>
+
+            {/* Audio Feedback Sound Toggle */}
+            <button
+              type="button"
+              onClick={toggleSound}
+              className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-all shrink-0 ${
+                soundEnabled
+                  ? 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200 shadow-2xs'
+                  : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200 shadow-2xs'
+              }`}
+              title={soundEnabled ? 'Mute Audio Beep' : 'Enable Tactile Sound Effects'}
+            >
+              {soundEnabled ? <Volume2 size={13} className="text-emerald-600" /> : <VolumeX size={13} />}
+              <span className="hidden sm:inline whitespace-nowrap">{soundEnabled ? 'Audio ON' : 'Muted'}</span>
+            </button>
+
+            {/* FSSAI & GST Quick Info Badge */}
+            <div className="hidden sm:flex items-center gap-1.5 bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-200 text-[11px] font-bold shrink-0">
+              <span className="text-slate-500">FSSAI:</span>
+              {currentHostelDoc?.fssaiNumber ? (
+                <span className="font-mono text-emerald-700 font-black">{currentHostelDoc.fssaiNumber}</span>
+              ) : (
+                <button
+                  onClick={() => { setTempFssai(''); setShowFssaiModal(true); }}
+                  className="text-orange-600 hover:underline cursor-pointer"
+                >
+                  + Add FSSAI
+                </button>
+              )}
+            </div>
+
+            {hostels.length > 1 && (
+              <div className="flex items-center gap-1.5 bg-slate-100 px-2.5 py-1.5 rounded-xl border border-slate-200 max-w-[190px]">
+                <Building size={14} className="text-slate-500 shrink-0" />
+                <select
+                  value={activeHostelId}
+                  onChange={(e) => setSelectedHostel(e.target.value)}
+                  className="bg-transparent text-xs font-bold text-slate-800 outline-hidden cursor-pointer truncate w-full"
+                >
+                  {hostels.map(h => (
+                    <option key={h._id} value={h._id}>{h.name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Property Selector, FSSAI Badge & Tabs */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Last Settled Bill Quick Actions (Instant Reprint/Preview in Turbo Mode) */}
-          {lastSettledOrder && (
-            <div className="hidden xl:flex items-center gap-1 bg-emerald-50 border border-emerald-200 px-2 py-1 rounded-xl text-[11px] font-bold text-emerald-900">
-              <span className="font-mono">#{lastSettledOrder.orderNumber}</span>
-              <button
-                type="button"
-                onClick={() => handleDirectPrintBill(lastSettledOrder)}
-                className="px-1.5 py-0.5 bg-white hover:bg-emerald-100 rounded-lg border border-emerald-300 cursor-pointer"
-                title="Reprint Last Bill"
-              >
-                🖨️
-              </button>
-              <button
-                type="button"
-                onClick={() => setCompletedOrder(lastSettledOrder)}
-                className="px-1.5 py-0.5 bg-white hover:bg-emerald-100 rounded-lg border border-emerald-300 cursor-pointer"
-                title="Preview / WhatsApp Share"
-              >
-                👁️
-              </button>
-            </div>
-          )}
-
-          {/* Printer Setup & Connection Trigger */}
-          <button
-            type="button"
-            onClick={() => setShowPrinterModal(true)}
-            className="px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-all bg-slate-900 hover:bg-black text-white border-slate-900 shadow-2xs"
-            title="Configure OS Print Agent / Wi-Fi / USB / Bluetooth Thermal Printer"
-          >
-            <Printer size={13} className="text-orange-400" />
-            <span>
-              {preferredPrintFormat.toUpperCase()} • {
-                printerConfig.billTransport === 'os_bridge'
-                  ? 'Agent'
-                  : (printerConfig.billTransport === 'wifi_bridge' || printerConfig.billTransport === 'wifi_server')
-                    ? 'Wi-Fi'
-                    : printerConfig.billTransport === 'usb'
-                      ? 'USB'
-                      : printerConfig.billTransport === 'bluetooth'
-                        ? 'BT'
-                        : printerConfig.billTransport === 'serial'
-                          ? 'COM'
-                          : 'Printer'
-              }
-              {printerConfig.skipPreviewOnSettle ? ' ⚡' : ''}
-            </span>
-          </button>
-
-          {/* Audio Feedback Sound Toggle */}
-          <button
-            type="button"
-            onClick={toggleSound}
-            className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
-              soundEnabled
-                ? 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200 shadow-2xs'
-                : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200 shadow-2xs'
-            }`}
-            title={soundEnabled ? 'Mute Audio Beep' : 'Enable Tactile Sound Effects'}
-          >
-            {soundEnabled ? <Volume2 size={13} className="text-emerald-600" /> : <VolumeX size={13} />}
-            <span className="hidden md:inline">{soundEnabled ? 'Audio ON' : 'Muted'}</span>
-          </button>
-
-          {/* FSSAI & GST Quick Info Badge */}
-          <div className="hidden sm:flex items-center gap-1.5 bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-200 text-[11px] font-bold">
-            <span className="text-slate-500">FSSAI:</span>
-            {currentHostelDoc?.fssaiNumber ? (
-              <span className="font-mono text-emerald-700 font-black">{currentHostelDoc.fssaiNumber}</span>
-            ) : (
-              <button 
-                onClick={() => { setTempFssai(''); setShowFssaiModal(true); }}
-                className="text-orange-600 hover:underline cursor-pointer"
-              >
-                + Add FSSAI
-              </button>
-            )}
-          </div>
-
-          {hostels.length > 1 && (
-            <div className="flex items-center gap-1.5 bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200">
-              <Building size={14} className="text-slate-500" />
-              <select
-                value={activeHostelId}
-                onChange={(e) => setSelectedHostel(e.target.value)}
-                className="bg-transparent text-xs font-bold text-slate-800 outline-hidden cursor-pointer"
-              >
-                {hostels.map(h => (
-                  <option key={h._id} value={h._id}>{h.name}</option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          {/* Navigation Tabs */}
-          <div className="flex bg-slate-100 p-1 rounded-2xl border border-slate-200">
+        {/* Navigation Tabs Bar */}
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+          <div className="flex bg-slate-100 p-1 rounded-2xl border border-slate-200 overflow-x-auto no-scrollbar max-w-full">
             <button
               onClick={() => setActiveTab('pos')}
-              className={`px-3 py-1.5 text-xs font-black rounded-xl transition-all cursor-pointer flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 text-xs font-black rounded-xl transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                 activeTab === 'pos' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -1575,7 +1579,7 @@ export default function RestaurantPos() {
             </button>
             <button
               onClick={() => setActiveTab('tables')}
-              className={`px-3 py-1.5 text-xs font-black rounded-xl transition-all cursor-pointer flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 text-xs font-black rounded-xl transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                 activeTab === 'tables' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -1589,7 +1593,7 @@ export default function RestaurantPos() {
             </button>
             <button
               onClick={() => setActiveTab('history')}
-              className={`px-3 py-1.5 text-xs font-black rounded-xl transition-all cursor-pointer flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 text-xs font-black rounded-xl transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                 activeTab === 'history' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -1598,7 +1602,7 @@ export default function RestaurantPos() {
             </button>
             <button
               onClick={() => setActiveTab('menu')}
-              className={`px-3 py-1.5 text-xs font-black rounded-xl transition-all cursor-pointer flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 text-xs font-black rounded-xl transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                 activeTab === 'menu' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -1606,6 +1610,11 @@ export default function RestaurantPos() {
               <span>{isHindi ? 'मेनू कोड्स' : 'Menu'}</span>
             </button>
           </div>
+
+          <span className="hidden md:inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-400 shrink-0">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            <span>{menuItems.length} Dishes Ready</span>
+          </span>
         </div>
       </div>
 
@@ -1634,7 +1643,7 @@ export default function RestaurantPos() {
       ) : (
         <>
           {/* 📊 Today's POS Financial Summary Strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
             <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs flex items-center gap-3">
               <div className="w-9 h-9 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center shrink-0">
                 <UtensilsCrossed size={18} />
@@ -1771,8 +1780,8 @@ export default function RestaurantPos() {
               {/* 🔥 ACTIVE RUNNING TABLES & ROOMS (OPEN KOTS) LIVE RIBBON */}
               {openRunningOrders.length > 0 && (
                 <div className="bg-white p-3.5 sm:p-4 rounded-3xl border border-rose-200/90 shadow-2xs space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
                       <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping" />
                       <h3 className="text-xs sm:text-sm font-black text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
                         <span>{isHindi ? 'सक्रिय रनिंग ऑर्डर्स (Open KOTs)' : 'Active Running Orders (Open KOTs)'}</span>
@@ -1904,11 +1913,11 @@ export default function RestaurantPos() {
               )}
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-              {/* LEFT 7-COLS: MENU BROWSER & DISHES */}
-              <div className="lg:col-span-7 bg-white p-4 rounded-3xl border border-slate-200 shadow-2xs space-y-3.5">
+              {/* LEFT MENU BROWSER & DISHES */}
+              <div className="lg:col-span-6 xl:col-span-7 bg-white p-3.5 sm:p-4 rounded-3xl border border-slate-200 shadow-2xs space-y-3.5">
                 {/* Search Bar with Numeric Code Hotkey + Veg Toggle */}
-                <div className="flex flex-col sm:flex-row items-center gap-2">
-                  <div className="relative flex-1 w-full">
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                  <div className="relative flex-1 min-w-[200px]">
                     <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input
                       ref={searchInputRef}
@@ -1916,7 +1925,7 @@ export default function RestaurantPos() {
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       onKeyDown={handleSearchKeyDown}
-                      placeholder={isHindi ? "कोड (#101) या नाम टाइप करें + Enter दबाएं..." : "Type Code (#101) or Dish Name + press Enter..."}
+                      placeholder={isHindi ? "कोड (#101) या नाम टाइप करें + Enter दबाएं..." : "Type Code (#101) or Dish Name + Enter..."}
                       className="w-full pl-10 pr-20 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-900 placeholder-slate-400 focus:bg-white focus:ring-2 focus:ring-orange-500 focus:border-transparent outline-hidden transition-all shadow-inner"
                       autoFocus
                     />
@@ -1924,26 +1933,28 @@ export default function RestaurantPos() {
                       Enter ↵
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setVegOnlyFilter(v => !v)}
-                    className={`px-3 py-2 text-xs font-bold rounded-2xl transition-all flex items-center gap-1.5 cursor-pointer shrink-0 border ${
-                      vegOnlyFilter 
-                        ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs' 
-                        : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                    }`}
-                    title="Filter Pure Veg Only"
-                  >
-                    <Leaf size={14} />
-                    <span>{isHindi ? 'शुद्ध शाकाहारी' : 'Pure Veg'}</span>
-                  </button>
-                  <button
-                    onClick={() => fetchMenu(activeHostelId)}
-                    className="p-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-2xl transition-colors cursor-pointer"
-                    title="Refresh Menu"
-                  >
-                    <RefreshCw size={15} />
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setVegOnlyFilter(v => !v)}
+                      className={`px-3 py-2 text-xs font-bold rounded-2xl transition-all flex items-center gap-1.5 cursor-pointer shrink-0 border ${
+                        vegOnlyFilter 
+                          ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs' 
+                          : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                      }`}
+                      title="Filter Pure Veg Only"
+                    >
+                      <Leaf size={14} />
+                      <span>{isHindi ? 'शुद्ध शाकाहारी' : 'Pure Veg'}</span>
+                    </button>
+                    <button
+                      onClick={() => fetchMenu(activeHostelId)}
+                      className="p-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-2xl transition-colors cursor-pointer"
+                      title="Refresh Menu"
+                    >
+                      <RefreshCw size={15} />
+                    </button>
+                  </div>
                 </div>
 
                 {/* ⚡ Dynamic Fast-Picks Bar (Top popular dishes) */}
@@ -2020,7 +2031,7 @@ export default function RestaurantPos() {
                     </button>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-[580px] overflow-y-auto pr-1">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-2.5 max-h-[640px] overflow-y-auto pr-1">
                     {filteredMenuItems.map(item => {
                       const cartItem = cart.find(c => c._id === item._id);
                       return (
@@ -2094,8 +2105,8 @@ export default function RestaurantPos() {
                 )}
               </div>
 
-              {/* RIGHT 5-COLS: POS ORDER CART & DUAL ACTION PETPOOJA BILLING */}
-              <div className="lg:col-span-5 bg-white p-4 rounded-3xl border border-slate-200 shadow-2xs space-y-3.5 sticky top-4">
+              {/* RIGHT ORDER CART & DUAL ACTION BILLING */}
+              <div id="pos-order-cart" className="lg:col-span-6 xl:col-span-5 bg-white p-3.5 sm:p-4 rounded-3xl border border-slate-200 shadow-2xs space-y-3 lg:sticky lg:top-20 lg:max-h-[calc(100vh-5.75rem)] lg:overflow-y-auto no-scrollbar">
                 {/* Header with Active Target */}
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
                   <div className="flex items-center gap-2">
@@ -2677,7 +2688,7 @@ export default function RestaurantPos() {
                     <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">
                       {isHindi ? 'भुगतान माध्यम (Settlement Mode):' : 'Settlement Mode:'}
                     </label>
-                    <div className="grid grid-cols-5 gap-1 bg-slate-100 p-1 rounded-2xl text-[11px] font-black">
+                    <div className="grid grid-cols-3 sm:grid-cols-5 gap-1 bg-slate-100 p-1 rounded-2xl text-[11px] font-black">
                       <button
                         type="button"
                         onClick={() => setPaymentMethod('Cash')}
@@ -2802,7 +2813,7 @@ export default function RestaurantPos() {
                       );
                     })()}
                     {paymentMethod === 'Cash' && grandTotal > 0 && (
-                      <div className="flex items-center justify-between gap-2 pt-1.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 text-xs">
                         <div className="flex items-center gap-1.5">
                           <span className="text-[10px] font-bold text-slate-500">Cash Given:</span>
                           <input
@@ -2905,21 +2916,49 @@ export default function RestaurantPos() {
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between text-[10px] text-slate-400 font-bold px-1">
-                    <span>⌨️ Shortcuts: <kbd className="font-mono bg-slate-100 px-1 py-0.5 rounded border border-slate-200 text-slate-600">Ctrl+K</kbd> KOT | <kbd className="font-mono bg-slate-100 px-1 py-0.5 rounded border border-slate-200 text-slate-600">Ctrl+P</kbd> Bill | <kbd className="font-mono bg-slate-100 px-1 py-0.5 rounded border border-slate-200 text-slate-600">Ctrl+Enter</kbd> Settle</span>
-                    <span>{cart.reduce((s, i) => s + i.quantity, 0)} items</span>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-slate-400 font-bold px-1">
+                    <span className="leading-relaxed">⌨️ <kbd className="font-mono bg-slate-100 px-1 py-0.5 rounded border border-slate-200 text-slate-600">Ctrl+K</kbd> KOT · <kbd className="font-mono bg-slate-100 px-1 py-0.5 rounded border border-slate-200 text-slate-600">Ctrl+P</kbd> Bill · <kbd className="font-mono bg-slate-100 px-1 py-0.5 rounded border border-slate-200 text-slate-600">Ctrl+Enter</kbd> Settle</span>
+                    <span className="shrink-0 font-mono text-slate-500">{cart.reduce((s, i) => s + i.quantity, 0)} items</span>
                   </div>
                 </div>
               </div>
             </div>
+
+            {/* 📱 MOBILE / TABLET FLOATING QUICK JUMP-TO-CART BAR */}
+            {cart.length > 0 && (
+              <div className="lg:hidden fixed bottom-20 inset-x-3 z-30 pointer-events-none">
+                <button
+                  type="button"
+                  onClick={() => document.getElementById('pos-order-cart')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                  className="w-full pointer-events-auto bg-slate-900 hover:bg-black text-white px-4 py-3 rounded-2xl shadow-xl border border-slate-700 flex items-center justify-between gap-3 active:scale-[0.98] transition-all cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-xl bg-orange-500 text-white flex items-center justify-center shrink-0">
+                      <ShoppingBag size={15} />
+                    </div>
+                    <div className="text-left min-w-0">
+                      <p className="text-xs font-black leading-tight">
+                        {cart.reduce((s, i) => s + i.quantity, 0)} {isHindi ? 'आइटम कार्ट में' : 'Items in Cart'} · ₹{grandTotal}
+                      </p>
+                      <p className="text-[10px] text-slate-300 font-semibold truncate">
+                        {orderType} • {effectiveTarget}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="px-3 py-1.5 rounded-xl bg-orange-500 text-white text-[11px] font-black uppercase tracking-wider shrink-0">
+                    {isHindi ? 'बिल देखें ↓' : 'View Bill ↓'}
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
         )}
 
           {/* TAB 2: TABLES & FLOOR VIEW (Petpooja Visual Dine-In & Running Orders Grid) */}
           {activeTab === 'tables' && (
             <div className="space-y-4">
-              <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-2xs space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200 shadow-2xs space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
                   <div>
                     <h3 className="text-base font-black text-slate-900">
                       {isHindi ? 'डाइन-इन टेबल एवं सक्रिय ऑर्डर्स (Floor Map)' : 'Dine-In Tables & Running Floor Map'}
@@ -2928,7 +2967,7 @@ export default function RestaurantPos() {
                       {isHindi ? 'लाल टेबल पर सक्रिय ऑर्डर चालू है। क्लिक करके आइटम जोड़ें या बिल सेटल करें।' : 'Red tables have open running KOTs. Click any table to add items or settle bill.'}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     <span className="flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-xl border border-emerald-200">
                       <span className="w-2 h-2 rounded-full bg-emerald-500" />
                       <span>Vacant</span>
@@ -3001,7 +3040,7 @@ export default function RestaurantPos() {
                     {isHindi ? 'कोई कमरा चेक-इन नहीं है' : 'No in-house guests currently checked in'}
                   </p>
                 ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
                     {activeStays.map(s => {
                       const rKey = `room ${s.room?.roomNumber || ''}`.trim().toLowerCase();
                       const running = runningOrdersByTarget[rKey];
@@ -3071,7 +3110,7 @@ export default function RestaurantPos() {
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
+                  <table className="w-full min-w-[780px] text-left text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 text-slate-400 uppercase font-bold text-[10px]">
                         <th className="py-2.5 px-3">Order #</th>
@@ -3118,7 +3157,8 @@ export default function RestaurantPos() {
                               })
                             </span>
                           </td>
-                          <td className="py-2.5 px-3 text-right space-x-1">
+                          <td className="py-2.5 px-3 text-right">
+                            <div className="inline-flex items-center justify-end gap-1 whitespace-nowrap">
                             {o.paymentStatus === 'Pending' && (
                               <button
                                 onClick={() => handleResumeRunningOrder(o)}
@@ -3170,6 +3210,7 @@ export default function RestaurantPos() {
                               <Share2 size={12} />
                               <span>WA</span>
                             </a>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -3183,7 +3224,7 @@ export default function RestaurantPos() {
           {/* TAB 4: MENU & RATES MANAGEMENT */}
           {activeTab === 'menu' && (
             <div className="bg-white p-4 rounded-3xl border border-slate-200 shadow-2xs space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
                 <div>
                   <h3 className="text-sm font-black text-slate-900">
                     {isHindi ? 'रेस्टोरेंट मेनू सूची, कोड एवं मूल्य (Menu & Dish Codes)' : 'Restaurant Menu, Dish Codes & Pricing'}
@@ -3325,7 +3366,7 @@ export default function RestaurantPos() {
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                <table className="w-full min-w-[640px] text-left text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 text-slate-400 uppercase font-bold text-[10px]">
                       <th className="py-2.5 px-3">Code</th>
@@ -3602,7 +3643,7 @@ export default function RestaurantPos() {
       {/* MODAL: ADD / EDIT MENU ITEM */}
       {showItemModal && (
         <div className="fixed inset-0 z-[10000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95">
+          <div className="bg-white rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[92dvh] overflow-y-auto animate-in zoom-in-95">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base font-black text-slate-900">
                 {editingItem ? (isHindi ? 'आइटम संपादित करें' : 'Edit Menu Item') : (isHindi ? 'नया डिश / आइटम जोड़ें' : 'Add New Menu Item')}
@@ -3767,7 +3808,7 @@ export default function RestaurantPos() {
       {/* DYNAMIC UPI QR MODAL FOR RESTAURANT COUNTER */}
       {showUpiModal && pendingOrderPayload && (
         <div className="fixed inset-0 z-[10000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 space-y-4 text-center">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[92dvh] overflow-y-auto text-center">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2">
               <h3 className="text-sm font-black text-slate-900">
                 {isHindi ? 'क्यूआर स्कैन करके भुगतान करें' : 'Scan QR to Pay Food Bill'}
@@ -3820,7 +3861,7 @@ export default function RestaurantPos() {
       {/* MODAL: QUICK SETTLE RUNNING ORDER */}
       {settleModalOrder && (
         <div className="fixed inset-0 z-[10000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 animate-in fade-in duration-200">
-          <div className="bg-white rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[92dvh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <span className="text-[10px] font-black uppercase tracking-wider text-orange-600 bg-orange-50 px-2.5 py-0.5 rounded-md border border-orange-200">
@@ -3939,7 +3980,7 @@ export default function RestaurantPos() {
       {/* 🔄 MODAL: TRANSFER TABLE / ROOM */}
       {transferModalOrder && (
         <div className="fixed inset-0 z-[10000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95">
+          <div className="bg-white rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[92dvh] overflow-y-auto animate-in zoom-in-95">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-700 flex items-center justify-center">
@@ -3987,7 +4028,7 @@ export default function RestaurantPos() {
                   <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">
                     {isHindi ? 'नयी टेबल चुनें:' : 'Select New Table:'}
                   </label>
-                  <div className="grid grid-cols-4 gap-1.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                     {STANDARD_TABLES.map(tbl => (
                       <button
                         key={tbl}
@@ -4064,7 +4105,7 @@ export default function RestaurantPos() {
       {/* 🍳 MODAL: OPEN FOOD / CUSTOM ITEM PUNCH */}
       {showOpenFoodModal && (
         <div className="fixed inset-0 z-[10000] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[92dvh] overflow-y-auto animate-in zoom-in-95">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-xl bg-orange-100 text-orange-700 flex items-center justify-center font-black">
@@ -4186,7 +4227,7 @@ export default function RestaurantPos() {
       />
 
       {/* ⌨️ BOTTOM KEYBOARD SHORTCUTS QUICK-HELPER RIBBON */}
-      <div className="bg-slate-950 text-slate-300 px-4 py-2.5 rounded-2xl flex flex-wrap items-center justify-between gap-2 shadow-lg text-[11px] font-mono border border-slate-800">
+      <div className="hidden md:flex bg-slate-950 text-slate-300 px-4 py-2.5 rounded-2xl flex-wrap items-center justify-between gap-2 shadow-lg text-[11px] font-mono border border-slate-800">
         <div className="flex flex-wrap items-center gap-3">
           <span className="flex items-center gap-1.5">
             <kbd className="bg-slate-800 text-amber-400 px-1.5 py-0.5 rounded border border-slate-700 font-bold">F2 / /</kbd>

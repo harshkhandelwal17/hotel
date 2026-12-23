@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useRef, useMemo, Suspense } from 'react';
-import { useOutletContext, useSearchParams } from 'react-router-dom';
+import { useOutletContext, useSearchParams, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { format, isPast, isToday } from 'date-fns';
 import CheckoutModal from './CheckoutModal';
 import StayManageModal from './StayManageModal';
 import MergedCorporateInvoiceModal from '../../components/MergedCorporateInvoiceModal';
-import { Users, Clock, Download, AlertTriangle, Search, ChevronRight, ChevronDown, Phone, MessageSquare, Building2, Check, CheckCircle2, Printer, Share2, X, Calendar, PlusCircle, LogOut, FileText } from 'lucide-react';
+import { Users, Clock, Download, AlertTriangle, Search, ChevronRight, ChevronDown, Phone, MessageSquare, Building2, Check, CheckCircle2, Printer, Share2, X, Calendar, CalendarRange, PlusCircle, LogOut, FileText } from 'lucide-react';
 import { printInvoice, printMergedInvoice, getMergedInvoiceWhatsAppUrl } from '../../utils/invoice';
 import { apiCache } from '../../utils/apiCache';
 import { useLanguage } from '../../context/LanguageContext';
@@ -18,6 +18,7 @@ const GuestRegistrationCardModal = lazyWithRetry(() => import('../../components/
 
 const CheckoutList = () => {
   const { t, isHindi } = useLanguage();
+  const navigate = useNavigate();
   const [stays, setStays] = useState([]);
   const [loading, setLoading] = useState(true);
   const [historyVisibleCount, setHistoryVisibleCount] = useState(50);
@@ -404,6 +405,14 @@ const CheckoutList = () => {
             <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">{t('checkout.title', 'In-House Guests')}</h1>
           </div>
           <div className="flex flex-wrap sm:flex-nowrap gap-2 w-full sm:w-auto">
+            <button
+              onClick={() => navigate('/calendar')}
+              className="px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-all active:scale-95 cursor-pointer"
+              title="Open OTA Room Tape Chart & Occupancy Calendar"
+            >
+              <CalendarRange size={14} className="text-indigo-600" />
+              <span>{isHindi ? 'रूम कैलेंडर' : 'Room Calendar'}</span>
+            </button>
             <button
               onClick={() => setShowMergedModal(true)}
               className="px-3.5 py-2 bg-slate-900 hover:bg-black text-white rounded-xl font-bold text-xs flex items-center gap-1.5 shadow-2xs transition-all active:scale-95 cursor-pointer"

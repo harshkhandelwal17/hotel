@@ -102,6 +102,7 @@ function App() {
               <Route path="/checkouts" element={<CheckoutList />} />
               <Route path="/rooms" element={<RoomsView />} />
               <Route path="/reservations" element={<Reservations />} />
+              <Route path="/calendar" element={<Reservations initialView="calendar" />} />
               <Route path="/payments" element={<PaymentsList />} />
               <Route path="/laundry" element={<Laundry />} />
               <Route path="/guests/:id" element={<GuestProfile />} />

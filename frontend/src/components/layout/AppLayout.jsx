@@ -3,7 +3,7 @@ import axios from 'axios';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
 import RouteErrorBoundary from '../common/RouteErrorBoundary';
-import { Home, Users, Bed, LogOut, Bell, PlusCircle, Building, CreditCard, BarChart3, Hexagon, ShieldCheck, Menu, X, ShieldAlert, LayoutGrid, CalendarCheck, Volume2, VolumeX, Phone, BellRing, ChevronDown, Shirt, Keyboard, Search, Globe, CheckCheck, CheckCircle2, Smartphone, Sparkles, MessageSquare, Trash2, KeyRound, BookOpen, UtensilsCrossed, Layers, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { Home, Users, Bed, LogOut, Bell, PlusCircle, Building, CreditCard, BarChart3, Hexagon, ShieldCheck, Menu, X, ShieldAlert, LayoutGrid, CalendarCheck, CalendarRange, Volume2, VolumeX, Phone, BellRing, ChevronDown, Shirt, Keyboard, Search, Globe, CheckCheck, CheckCircle2, Smartphone, Sparkles, MessageSquare, Trash2, KeyRound, BookOpen, UtensilsCrossed, Layers, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import GlobalSearch from '../common/GlobalSearch';
 import soundAlert from '../../utils/soundAlert';
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
@@ -704,6 +704,7 @@ const AppLayout = ({ children }) => {
       { id: 'stays', name: t('nav.stays', 'Stays'), path: '/checkouts', icon: Bed },
       { id: 'rooms', name: t('nav.rooms', 'Rooms'), path: '/rooms', icon: LayoutGrid },
       { id: 'reservations', name: isHindi ? 'एडवांस बुकिंग' : 'Bookings', path: '/reservations', icon: CalendarCheck },
+      { id: 'calendar', name: isHindi ? 'रूम कैलेंडर' : 'Room Calendar', path: '/calendar', icon: CalendarRange },
       { id: 'history', name: t('nav.history', 'History'), path: '/guests', icon: Users },
       { id: 'payments', name: t('nav.payments', 'Payments'), path: '/payments', icon: CreditCard },
     ];
@@ -836,7 +837,7 @@ const AppLayout = ({ children }) => {
   const isSalesMode = localStorage.getItem('impersonateReturnUrl') === '/sales';
 
   return (
-    <div className="min-h-screen bg-[#F9FAFB] flex flex-col font-sans overflow-x-hidden w-full max-w-full">
+    <div className="min-h-screen bg-[#F9FAFB] flex flex-col font-sans overflow-x-clip w-full max-w-full">
       {!isOnline && (
         <div className="bg-amber-500 text-black text-center px-3 py-1.5 text-xs font-black tracking-wide sticky top-0 z-[1000] shadow-sm">
           ⚠️ Offline Mode — Internet/Wi-Fi disconnect ho gaya hai; reconnect hote hi data sync ho jayega.
@@ -928,24 +929,24 @@ const AppLayout = ({ children }) => {
       )}
 
       {isImpersonating && (
-        <div className={`px-4 py-2 text-xs font-black uppercase tracking-widest flex items-center justify-between shadow-sm z-50 relative w-full text-white ${
+        <div className={`px-4 h-[38px] text-xs font-black uppercase tracking-widest flex items-center justify-between shadow-sm z-50 sticky top-0 w-full text-white ${
           isSalesMode ? 'bg-indigo-600' : 'bg-orange-500'
         }`}>
           <span className="truncate mr-2">
             {isSalesMode ? '⚡ Field Demo / Support Mode Active' : '⚠️ Impersonating'}: {user?.name} ({user?.role})
           </span>
-          <button onClick={handleReturnToAdminPortal} className="bg-black/20 hover:bg-black/40 px-3 py-1.5 rounded-lg transition-colors active:scale-95 shrink-0">
+          <button onClick={handleReturnToAdminPortal} className="bg-black/20 hover:bg-black/40 px-3 py-1 rounded-lg transition-colors active:scale-95 shrink-0">
             {isSalesMode ? 'Return to Sales Portal' : 'Return to Superadmin'}
           </button>
         </div>
       )}
-      {/* Main Responsive Shell: Collapsible Desktop Sidebar + Clean Slim Topbar */}
+      {/* Main Responsive Shell: Fixed Viewport-Locked Desktop Sidebar + Clean Slim Topbar */}
       <div className="flex flex-1 min-w-0">
-        {/* Desktop & Laptop Left Sidebar */}
+        {/* Desktop & Laptop Left Sidebar — Fixed cleanly to viewport so scrolling never clips top items */}
         <aside
-          className={`hidden lg:flex lg:flex-col shrink-0 bg-white border-r border-slate-200/90 sticky ${
-            isImpersonating ? 'top-[40px] h-[calc(100vh-40px)]' : 'top-0 h-screen'
-          } z-30 transition-all duration-200 select-none ${
+          className={`hidden lg:flex lg:flex-col shrink-0 bg-white border-r border-slate-200/90 lg:fixed lg:left-0 lg:bottom-0 ${
+            isImpersonating ? 'lg:top-[38px]' : 'lg:top-0'
+          } z-40 transition-all duration-200 select-none ${
             effectiveCollapsed ? 'w-[72px]' : 'w-60'
           }`}
         >
@@ -1134,7 +1135,7 @@ const AppLayout = ({ children }) => {
         </aside>
 
         {/* Right Main Column: Clean Slim Topbar + Page Content */}
-        <div className="flex-1 flex flex-col min-w-0">
+        <div className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${effectiveCollapsed ? 'lg:pl-[72px]' : 'lg:pl-60'}`}>
           {/* Clean, Non-Crowded Top Utility Bar */}
           <header className={`bg-white/95 backdrop-blur-sm sticky ${isImpersonating ? 'top-[38px]' : 'top-0'} z-30 border-b border-slate-200/90 h-14 sm:h-16 px-3 sm:px-6 flex items-center justify-between gap-2 w-full`}>
             {/* Left: Mobile Menu + Brand (below lg) OR Active Property / Route Label (on lg+) */}
