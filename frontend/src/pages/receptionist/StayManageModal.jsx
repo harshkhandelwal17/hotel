@@ -42,11 +42,11 @@ const TABS = [
   { key: 'edit', label: 'Edit Details', icon: Edit3 },
 ];
 
-const StayManageModal = ({ stay: initialStay, onClose, onChanged, onCheckout }) => {
+const StayManageModal = ({ stay: initialStay, onClose, onChanged, onCheckout, variant = 'modal', initialTab = 'bill' }) => {
   const { isHindi } = useLanguage();
   const toast = useToast();
 
-  const [tab, setTab] = useState('bill');
+  const [tab, setTab] = useState(initialTab || 'bill');
   const [stay, setStay] = useState(initialStay);
   const [payments, setPayments] = useState(initialStay?.payments || []);
   const [loadingPayments, setLoadingPayments] = useState(!initialStay?.payments);
@@ -316,11 +316,12 @@ const StayManageModal = ({ stay: initialStay, onClose, onChanged, onCheckout }) 
   useEffect(() => { reload().catch(() => {}); }, [reload]);
 
   useEffect(() => {
-    if (tab !== 'room' || rooms.length) return;
-    axios.get(`${API}/api/rooms?hostel=${initialStay.hostel?._id || initialStay.hostel}`)
+    const hostelRef = stay?.hostel?._id || stay?.hostel || initialStay?.hostel?._id || initialStay?.hostel;
+    if (tab !== 'room' || rooms.length || !hostelRef) return;
+    axios.get(`${API}/api/rooms?hostel=${hostelRef}`)
       .then(res => setRooms(res.data.data))
       .catch(() => setError('Could not load rooms'));
-  }, [tab, rooms.length, initialStay.hostel]);
+  }, [tab, rooms.length, stay?.hostel, initialStay?.hostel]);
 
   const flash = (msg) => { setSuccess(msg); setError(''); setTimeout(() => setSuccess(''), 3000); };
 
@@ -624,23 +625,61 @@ const StayManageModal = ({ stay: initialStay, onClose, onChanged, onCheckout }) 
   const labelCls = 'block text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1.5';
   const btnCls = 'w-full py-3 bg-black text-white font-bold rounded-xl disabled:opacity-50 active:scale-95 transition-all';
 
+  const isDrawer = variant === 'drawer';
+
   return createPortal(
-    <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm z-[9999] overflow-y-auto" onClick={onClose}>
-      <div className="min-h-full flex items-end sm:items-center justify-center p-0 sm:p-4 md:p-6 text-center sm:text-left">
-        <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-2xl sm:max-w-3xl lg:max-w-4xl flex flex-col my-0 sm:my-8 max-h-[92dvh] sm:max-h-[88vh] overflow-hidden border border-gray-100 text-left" onClick={e => e.stopPropagation()}>
+    <div
+      className={
+        isDrawer
+          ? 'fixed inset-0 bg-slate-950/55 backdrop-blur-xs z-[9999] flex justify-end'
+          : 'fixed inset-0 bg-gray-900/60 backdrop-blur-sm z-[9999] overflow-y-auto'
+      }
+      onClick={onClose}
+    >
+      <div
+        className={
+          isDrawer
+            ? 'h-full w-full sm:max-w-xl lg:max-w-2xl xl:max-w-[780px] flex flex-col'
+            : 'min-h-full flex items-end sm:items-center justify-center p-0 sm:p-4 md:p-6 text-center sm:text-left'
+        }
+      >
+        <div
+          className={
+            isDrawer
+              ? 'bg-white h-full w-full flex flex-col shadow-2xl border-l border-slate-200 text-left overflow-hidden animate-in slide-in-from-right duration-200'
+              : 'bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-2xl sm:max-w-3xl lg:max-w-4xl flex flex-col my-0 sm:my-8 max-h-[92dvh] sm:max-h-[88vh] overflow-hidden border border-gray-100 text-left'
+          }
+          onClick={e => e.stopPropagation()}
+        >
         {/* Header */}
-        <div className="px-5 py-3.5 sm:py-4 border-b border-gray-100 flex justify-between items-center shrink-0 bg-white">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <h2 className="text-xl font-black text-gray-900">{stay.guest?.fullName || 'Guest Details'}</h2>
-              <span className="px-2.5 py-0.5 bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-black rounded-lg">
+        <div className={`px-5 py-3.5 sm:py-4 border-b border-slate-200/80 flex justify-between items-center shrink-0 gap-3 ${isDrawer ? 'bg-slate-950 text-white' : 'bg-white'}`}>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className={`text-lg sm:text-xl font-black truncate ${isDrawer ? 'text-white' : 'text-gray-900'}`}>
+                {stay.guest?.fullName || 'Guest Details'}
+              </h2>
+              <span className={`px-2.5 py-0.5 text-xs font-black rounded-lg shrink-0 ${
+                isDrawer
+                  ? 'bg-white/15 text-emerald-300 border border-white/15'
+                  : 'bg-indigo-50 border border-indigo-200 text-indigo-700'
+              }`}>
                 Room {stay.room?.roomNumber}
               </span>
+              {isOpen && new Date(stay.expectedCheckOutDate) < new Date() && (
+                <span className="px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black uppercase">
+                  Overdue
+                </span>
+              )}
+              {stay.status === 'Checked Out' && (
+                <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 text-[10px] font-black uppercase">
+                  Checked Out
+                </span>
+              )}
             </div>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 font-semibold mt-1">
+            <div className={`flex flex-wrap items-center gap-2 text-xs font-semibold mt-1.5 ${isDrawer ? 'text-slate-300' : 'text-gray-500'}`}>
               {stay.guest?.mobileNumber && (
                 <>
-                  <span>{stay.guest.mobileNumber}</span>
+                  <span className="font-mono">{stay.guest.mobileNumber}</span>
                   <a
                     href={`tel:${stay.guest.mobileNumber}`}
                     className="inline-flex items-center gap-1 text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded-md font-bold text-[11px] active:scale-95 transition-all"
@@ -652,7 +691,7 @@ const StayManageModal = ({ stay: initialStay, onClose, onChanged, onCheckout }) 
                     href={getStayWhatsAppUrl(stay, 'bill') || `https://wa.me/${stay.guest.mobileNumber.replace(/\D/g, '')}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-emerald-800 hover:text-emerald-900 bg-emerald-100/70 hover:bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-md font-bold text-[11px] active:scale-95 transition-all cursor-pointer"
+                    className="inline-flex items-center gap-1 text-emerald-800 hover:text-emerald-900 bg-emerald-100/90 hover:bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-md font-bold text-[11px] active:scale-95 transition-all cursor-pointer"
                     title="Send Bill & Summary to Guest on WhatsApp"
                   >
                     <MessageSquare size={11} className="stroke-[2.5]" /> WhatsApp Bill
@@ -672,7 +711,7 @@ const StayManageModal = ({ stay: initialStay, onClose, onChanged, onCheckout }) 
               <span>{format(new Date(stay.checkInDate), 'dd MMM, hh:mm a')} &rarr; {format(new Date(stay.expectedCheckOutDate), 'dd MMM, hh:mm a')}</span>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             {(stay.guest?.idProofImage || stay.guest?.idProofImageBack) && (
               <button
                 type="button"
@@ -699,7 +738,7 @@ const StayManageModal = ({ stay: initialStay, onClose, onChanged, onCheckout }) 
                 title="Cancel Booking & Refund to Guest (रोकड़ बही में रिफंड एंट्री)"
               >
                 <RotateCcw size={13} className="text-amber-700" />
-                <span className="hidden sm:inline">Cancel & Refund</span>
+                <span className="hidden xl:inline">Cancel &amp; Refund</span>
               </button>
             )}
             <button
@@ -709,12 +748,17 @@ const StayManageModal = ({ stay: initialStay, onClose, onChanged, onCheckout }) 
               title="Delete or cancel accidental entry"
             >
               <Trash2 size={13} className="text-rose-600" />
-              <span className="hidden sm:inline">Delete Entry</span>
+              <span className="hidden xl:inline">Delete Entry</span>
             </button>
             <button 
               type="button" 
               onClick={onClose} 
-              className="p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-full transition-colors"
+              className={`p-2 rounded-full transition-colors cursor-pointer ${
+                isDrawer
+                  ? 'text-slate-300 hover:text-white hover:bg-white/10'
+                  : 'text-gray-400 hover:text-gray-700 hover:bg-gray-100'
+              }`}
+              title="Close (Esc)"
             >
               <X size={20} />
             </button>
@@ -722,7 +766,7 @@ const StayManageModal = ({ stay: initialStay, onClose, onChanged, onCheckout }) 
         </div>
 
         {/* Tabs */}
-        <div className="flex overflow-x-auto border-b border-gray-200 px-3 bg-gray-50/60 no-scrollbar">
+        <div className="flex overflow-x-auto border-b border-gray-200 px-3 bg-gray-50/60 no-scrollbar shrink-0">
           {TABS.map(t => {
             const Icon = t.icon;
             const disabled = !isOpen && t.key !== 'bill' && t.key !== 'pay' && t.key !== 'edit';
@@ -861,6 +905,44 @@ const StayManageModal = ({ stay: initialStay, onClose, onChanged, onCheckout }) 
           {/* ---------------- BILL ---------------- */}
           {tab === 'bill' && (
             <>
+              {/* Mews-Style 1-Tap Front Desk Quick Actions */}
+              {isOpen && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => { setTab('pay'); setError(''); }}
+                    className="px-3 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-xs font-bold flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                  >
+                    <Wallet size={14} className="text-emerald-700" />
+                    <span>Collect Pay</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setTab('charge'); setError(''); }}
+                    className="px-3 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-bold flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                  >
+                    <Plus size={14} className="text-amber-700" />
+                    <span>Add Charge</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setTab('extend'); setError(''); }}
+                    className="px-3 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-900 text-xs font-bold flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                  >
+                    <CalendarPlus size={14} className="text-blue-700" />
+                    <span>Extend Stay</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setTab('room'); setError(''); }}
+                    className="px-3 py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-xs font-bold flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                  >
+                    <ArrowRightLeft size={14} className="text-indigo-700" />
+                    <span>Shift Room</span>
+                  </button>
+                </div>
+              )}
+
               {/* GST & INVOICE STATUS STRIP */}
               <div className="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-2xl mb-3 text-xs">
                 <div className="flex items-center gap-2.5">
@@ -1987,7 +2069,9 @@ const StayManageModal = ({ stay: initialStay, onClose, onChanged, onCheckout }) 
               setStay(subStay);
               setTab('bill');
               axios.get(`${API}/api/stays/${subStay._id}`).then((res) => {
-                if (res.data?.data) setStay(res.data.data);
+                const fresh = res.data?.data?.stay || res.data?.data;
+                if (fresh) setStay(fresh);
+                if (res.data?.data?.payments) setPayments(res.data.data.payments);
               }).catch(() => {});
             }
           }}

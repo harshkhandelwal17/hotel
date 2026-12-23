@@ -13,6 +13,7 @@ const { assertHostelAccess, getHostelFilter, userCanAccessHostel } = require('..
 const { recordLedgerImpact } = require('../utils/ledgerHelper');
 const { emitHotelEvent } = require('../services/realtimeHub');
 const { ensureStayInvoiceNumber, ensureMergedInvoiceNumber } = require('../utils/invoiceSequence');
+const { triggerAutoCheckInWelcome, triggerAutoCheckoutInvoice } = require('../services/whatsappAutoMessenger');
 
 const OPEN_STATUSES = ['Upcoming', 'Active', 'Checkout Due', 'Overdue'];
 const VALID_SPLIT_METHODS = ['Cash', 'UPI', 'Card', 'Bank Transfer', 'Wallet', 'Khata', 'Other'];
@@ -351,6 +352,13 @@ exports.createStay = async (req, res, next) => {
       ).catch(() => {});
     }
 
+    triggerAutoCheckInWelcome({
+      hostelId: hostel,
+      stay,
+      guest: guestDoc,
+      roomDocs: roomDoc ? [roomDoc] : []
+    });
+
     res.status(201).json({ success: true, data: stay });
   } catch (error) {
     if (error.statusCode) {
@@ -499,7 +507,7 @@ exports.getStays = async (req, res, next) => {
         stays = await Stay.find(filter)
           .populate('guest', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
           .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
-          .populate('room', 'roomNumber price24h extraPerPerson24h')
+          .populate('room', 'roomNumber roomType category price24h extraPerPerson24h')
           .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix nonGstInvoicePrefix gstInvoiceSeq nonGstInvoiceSeq billTerms autoApplyGstOnCheckin')
           .populate('createdBy', 'name role')
           .sort('-expectedCheckOutDate')
@@ -876,7 +884,7 @@ exports.checkout = async (req, res, next) => {
       Stay.findById(flipped._id)
         .populate('guest', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
         .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
-        .populate('room', 'roomNumber price24h extraPerPerson24h')
+        .populate('room', 'roomNumber roomType category price24h extraPerPerson24h')
         .populate('hostel', 'name logo address contactNumber email upiId upiPayeeName gstEnabled gstin taxInclusive gstRate hsnSacCode state stateCode invoicePrefix nonGstInvoicePrefix gstInvoiceSeq nonGstInvoiceSeq billTerms autoApplyGstOnCheckin')
         .lean()
     ]);
@@ -932,6 +940,13 @@ exports.checkout = async (req, res, next) => {
       } catch (notifErr) {
         console.error('Failed to create check-out notification:', notifErr.message);
       }
+    });
+
+    triggerAutoCheckoutInvoice({
+      hostelId: stay.hostel,
+      stay: populated || flipped,
+      payments,
+      settledAmount: Number(checkoutPayment) || 0
     });
 
     res.status(200).json({ success: true, data: populated || flipped, payments });
@@ -2282,6 +2297,19 @@ exports.createGroupStay = async (req, res, next) => {
       .populate('createdBy', 'name role')
       .lean();
 
+    triggerAutoCheckInWelcome({
+      hostelId: hostel,
+      stay: leaderStay,
+      guest: primaryGuestDoc,
+      roomDocs,
+      groupInfo: {
+        groupId,
+        groupName: resolvedGroupName,
+        totalAmount: groupGrandTotal,
+        advance
+      }
+    });
+
     res.status(201).json({
       success: true,
       message: `Group check-in completed for ${rooms.length} rooms successfully!`,
@@ -2517,6 +2545,30 @@ exports.groupCheckout = async (req, res, next) => {
         emitHotelEvent({ hostelId, type: 'checkout', notificationCreated: true });
       } catch (notifErr) {
         console.warn('Group checkout notification warning:', notifErr.message);
+      }
+    });
+
+    setImmediate(async () => {
+      try {
+        const [popStays, grpPayments] = await Promise.all([
+          Stay.find({ _id: { $in: activeStayIds } })
+            .populate('guest', 'fullName mobileNumber idProofType idProofNumber address companyName gstin')
+            .populate('room', 'roomNumber roomType category')
+            .lean(),
+          Payment.find({ stay: { $in: activeStayIds } }).sort('paymentDate').lean()
+        ]);
+        const popLeader = popStays.find((s) => s._id.toString() === leaderStay._id.toString()) || popStays[0];
+        if (popLeader) {
+          triggerAutoCheckoutInvoice({
+            hostelId,
+            stay: popLeader,
+            payments: grpPayments,
+            groupStays: popStays,
+            settledAmount: payAmt
+          });
+        }
+      } catch (autoWaErr) {
+        console.warn('Group checkout Auto-WA trigger warning:', autoWaErr.message);
       }
     });
 

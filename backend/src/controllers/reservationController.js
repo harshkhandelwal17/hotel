@@ -4,6 +4,7 @@ const Stay = require('../models/Stay');
 const Room = require('../models/Room');
 const Guest = require('../models/Guest');
 const { assertHostelAccess, getHostelFilter } = require('../utils/hostelAccess');
+const { triggerAutoReservationVoucher } = require('../services/whatsappAutoMessenger');
 
 const ACTIVE_RESERVATION_STATUSES = ['Confirmed', 'Tentative'];
 const OPEN_STAY_STATUSES = ['Upcoming', 'Active', 'Checkout Due', 'Overdue'];
@@ -453,7 +454,7 @@ exports.getReservationCalendar = async (req, res, next) => {
         ]
       })
         .populate('guest', 'fullName mobileNumber')
-        .select('bookingNumber guest room checkInDate expectedCheckOutDate actualCheckOutDate status totalAmount paidAmount durationOption isGroupBooking groupName')
+        .select('bookingNumber guest hostel room groupId checkInDate expectedCheckOutDate actualCheckOutDate status totalAmount paidAmount durationOption isGroupBooking groupName')
         .lean(),
       Reservation.find({
         ...baseFilter,
@@ -720,6 +721,13 @@ exports.createReservation = async (req, res, next) => {
       .populate('createdBy', 'name')
       .lean();
 
+    if (populated) {
+      triggerAutoReservationVoucher({
+        hostelId: populated.hostel?._id || populated.hostel,
+        reservation: populated
+      });
+    }
+
     res.status(201).json({ success: true, data: populated });
   } catch (err) {
     next(err);
@@ -928,6 +936,7 @@ exports.updateReservation = async (req, res, next) => {
       existing.children = Math.max(0, Number(req.body.children ?? existing.children) || 0);
       existing.occupants = existing.adults + existing.children;
     }
+    const prevStatus = existing.status;
     if (['Confirmed', 'Tentative'].includes(nextStatus)) {
       existing.status = nextStatus;
     }
@@ -941,6 +950,13 @@ exports.updateReservation = async (req, res, next) => {
       .populate('hostel', HOSTEL_POPULATE_FIELDS)
       .populate('createdBy', 'name')
       .lean();
+
+    if (populated && prevStatus !== 'Confirmed' && populated.status === 'Confirmed') {
+      triggerAutoReservationVoucher({
+        hostelId: populated.hostel?._id || populated.hostel,
+        reservation: populated
+      });
+    }
 
     res.status(200).json({ success: true, data: populated });
   } catch (err) {

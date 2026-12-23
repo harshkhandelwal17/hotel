@@ -13,6 +13,7 @@ const { assertHostelAccess, getHostelFilter } = require('../utils/hostelAccess')
 const { findRoomReservationConflict } = require('./reservationController');
 const { sendWebPushToUsers } = require('../config/webPush');
 const { emitHotelEvent } = require('../services/realtimeHub');
+const { triggerAutoReservationVoucher } = require('../services/whatsappAutoMessenger');
 
 const ACTIVE_RESERVATION_STATUSES = ['Confirmed', 'Tentative'];
 const OPEN_STAY_STATUSES = ['Upcoming', 'Active', 'Checkout Due', 'Overdue'];
@@ -616,6 +617,10 @@ async function createWebsiteReservationRecord({
     .lean();
   if (populated) {
     populated.balanceAmount = Math.max(0, (Number(populated.totalAmount) || 0) - (Number(populated.advancePaid) || 0));
+    triggerAutoReservationVoucher({
+      hostelId: hostelDoc._id,
+      reservation: populated
+    });
   }
   return populated;
 }

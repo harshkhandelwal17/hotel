@@ -11,6 +11,7 @@ const {
   getAllHostels, 
   toggleHostelAiOcr, 
   toggleHostelWhatsAppSync, 
+  toggleHostelWhatsAppAutoSend,
   toggleHostelLaundry,
   toggleHostelDailyRegister,
   toggleHostelRestaurantPos,
@@ -50,6 +51,7 @@ router.put('/users/:id/reset-password', resetUserPassword);
 router.put('/hostels/:id/toggle-status', toggleHostelStatus);
 router.put('/hostels/:id/toggle-ai-ocr', toggleHostelAiOcr);
 router.put('/hostels/:id/toggle-whatsapp-sync', toggleHostelWhatsAppSync);
+router.put('/hostels/:id/toggle-whatsapp-auto-send', toggleHostelWhatsAppAutoSend);
 router.put('/hostels/:id/toggle-laundry', toggleHostelLaundry);
 router.put('/hostels/:id/toggle-daily-register', toggleHostelDailyRegister);
 router.put('/hostels/:id/toggle-restaurant-pos', toggleHostelRestaurantPos);

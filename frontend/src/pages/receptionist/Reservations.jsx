@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react';
 import { useOutletContext, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { format, addDays, isSameDay, startOfDay } from 'date-fns';
@@ -28,16 +28,23 @@ import {
   CalendarRange,
   AlertTriangle,
   Utensils,
-  ShieldCheck
+  ShieldCheck,
+  Share2
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { apiCache } from '../../utils/apiCache';
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
+import { printInvoice } from '../../utils/invoice';
+import { getStayWhatsAppUrl } from '../../utils/whatsapp';
 import {
   buildReservationVoucherHtml,
   printReservationVoucher,
   getReservationWhatsAppUrl,
   getReservationRoomsList
 } from '../../utils/reservationVoucher';
+
+const StayManageModal = lazyWithRetry(() => import('./StayManageModal'));
+const CheckoutModal = lazyWithRetry(() => import('./CheckoutModal'));
 
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
 
@@ -128,6 +135,8 @@ export default function Reservations({ initialView = null }) {
   const [calLoading, setCalLoading] = useState(false);
   const [calActionCell, setCalActionCell] = useState(null); // { room, day }
   const [calSelectedStay, setCalSelectedStay] = useState(null); // { stay, room }
+  const [calCheckoutStay, setCalCheckoutStay] = useState(null);
+  const [calCheckoutToast, setCalCheckoutToast] = useState(null);
 
   // Create / Edit Reservation Modal state
   const [showModal, setShowModal] = useState(false);
@@ -2984,67 +2993,101 @@ export default function Reservations({ initialView = null }) {
         </div>
       )}
 
-      {/* Calendar Occupied Stay Quick Preview */}
+      {/* Mews / Cloudbeds Style Direct Slide-Over Folio & Stay Management Drawer */}
       {calSelectedStay && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4" onClick={() => setCalSelectedStay(null)}>
-          <div className="bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-slate-200" onClick={(e) => e.stopPropagation()}>
-            <div className={`p-5 text-white flex items-start justify-between ${calSelectedStay.isOverdue ? 'bg-rose-950' : 'bg-slate-950'}`}>
+        <Suspense fallback={null}>
+          <StayManageModal
+            variant="drawer"
+            stay={{
+              ...calSelectedStay.stay,
+              room:
+                typeof calSelectedStay.stay?.room === 'object' && calSelectedStay.stay?.room !== null
+                  ? calSelectedStay.stay.room
+                  : calSelectedStay.room
+            }}
+            onClose={() => {
+              setCalSelectedStay(null);
+              fetchCalendar();
+            }}
+            onChanged={() => {
+              fetchCalendar();
+              fetchReservations();
+            }}
+            onCheckout={(freshStay) => {
+              setCalSelectedStay(null);
+              setCalCheckoutStay(freshStay);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* Direct Checkout Modal right inside Room Calendar */}
+      {calCheckoutStay && (
+        <Suspense fallback={null}>
+          <CheckoutModal
+            stay={calCheckoutStay}
+            onClose={() => setCalCheckoutStay(null)}
+            onSuccess={(completedStay, stayPayments) => {
+              setCalCheckoutStay(null);
+              setCalSelectedStay(null);
+              apiCache.invalidate('stays');
+              apiCache.invalidate('rooms');
+              apiCache.invalidate('dashboard');
+              fetchCalendar();
+              fetchReservations();
+              setCalCheckoutToast({
+                stay: completedStay,
+                payments: stayPayments || []
+              });
+              setTimeout(() => setCalCheckoutToast(null), 15000);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* Instant Checkout Completed Toast inside Calendar */}
+      {calCheckoutToast && (
+        <div className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-[9999] bg-slate-900 text-white p-4 sm:p-5 rounded-2xl shadow-2xl border border-slate-700 max-w-sm sm:max-w-md w-[92%] sm:w-auto animate-in slide-in-from-bottom-5 duration-300">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+                <CheckCircle2 size={22} />
+              </div>
               <div>
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                  calSelectedStay.isOverdue
-                    ? 'bg-amber-400 text-slate-950'
-                    : calSelectedStay.stay?.status === 'Checked Out'
-                    ? 'bg-slate-700 text-slate-200'
-                    : 'bg-emerald-500/20 text-emerald-300'
-                }`}>
-                  Room {calSelectedStay.room?.roomNumber} • {calSelectedStay.isOverdue ? 'OVERDUE IN-HOUSE' : calSelectedStay.stay?.status || 'In-House Stay'}
-                </span>
-                <h3 className="text-lg font-black mt-1">{calSelectedStay.stay?.guest?.fullName || 'Guest'}</h3>
-                <p className="text-xs text-slate-300 font-mono mt-0.5">{calSelectedStay.stay?.guest?.mobileNumber || '—'}</p>
-              </div>
-              <button onClick={() => setCalSelectedStay(null)} className="p-1.5 rounded-full hover:bg-white/10 text-slate-300 cursor-pointer">
-                <X size={16} />
-              </button>
-            </div>
-            <div className="p-5 space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                  <p className="text-[10px] font-bold uppercase text-slate-400">Check-In</p>
-                  <p className="font-bold text-slate-900 mt-0.5">{format(new Date(calSelectedStay.stay.checkInDate), 'dd MMM, hh:mm a')}</p>
-                </div>
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                  <p className="text-[10px] font-bold uppercase text-slate-400">Expected Out</p>
-                  <p className="font-bold text-slate-900 mt-0.5">{format(new Date(calSelectedStay.stay.expectedCheckOutDate), 'dd MMM, hh:mm a')}</p>
-                </div>
-              </div>
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
-                <span className="font-bold text-slate-600">Folio Balance Due:</span>
-                <span className="text-sm font-black text-rose-600">
-                  ₹{Math.max(0, (Number(calSelectedStay.stay.totalAmount) || 0) - (Number(calSelectedStay.stay.paidAmount) || 0)).toLocaleString('en-IN')}
-                </span>
-              </div>
-              <div className="flex gap-2 pt-1">
-                {calSelectedStay.stay?.guest?.mobileNumber && (
-                  <a
-                    href={`tel:${calSelectedStay.stay.guest.mobileNumber}`}
-                    className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-900 rounded-xl font-bold flex items-center gap-1.5"
-                  >
-                    <Phone size={14} /> Call
-                  </a>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const stId = calSelectedStay.stay._id;
-                    setCalSelectedStay(null);
-                    navigate(`/checkouts?stay=${stId}`);
-                  }}
-                  className="flex-1 py-2.5 bg-slate-950 hover:bg-slate-800 text-white rounded-xl font-black cursor-pointer"
-                >
-                  Open in Stays / Check-Out →
-                </button>
+                <h4 className="font-black text-sm text-white">
+                  Room {calCheckoutToast.stay?.room?.roomNumber} Checked Out!
+                </h4>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  {calCheckoutToast.stay?.guest?.fullName} &bull; ₹{calCheckoutToast.stay?.totalAmount} settled
+                </p>
               </div>
             </div>
+            <button
+              type="button"
+              onClick={() => setCalCheckoutToast(null)}
+              className="text-slate-400 hover:text-white p-1 rounded-lg transition-colors cursor-pointer"
+            >
+              <X size={16} />
+            </button>
+          </div>
+          <div className="flex items-center gap-2 mt-3 pt-3 border-t border-slate-800">
+            <button
+              type="button"
+              onClick={() => printInvoice(calCheckoutToast.stay, calCheckoutToast.payments)}
+              className="flex-1 py-2 px-3 bg-white hover:bg-slate-100 text-slate-900 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer shadow-xs"
+            >
+              <Printer size={13} /> Print Bill
+            </button>
+            {calCheckoutToast.stay?.guest?.mobileNumber && (
+              <a
+                href={getStayWhatsAppUrl(calCheckoutToast.stay, 'bill') || '#'}
+                target="_blank"
+                rel="noreferrer"
+                className="flex-1 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-all active:scale-95 text-center cursor-pointer shadow-xs"
+              >
+                <Share2 size={13} /> WhatsApp
+              </a>
+            )}
           </div>
         </div>
       )}

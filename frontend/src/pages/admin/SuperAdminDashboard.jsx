@@ -485,9 +485,27 @@ const SuperAdminDashboard = () => {
     try {
       const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
       const res = await axios.put(`${API}/api/superadmin/hostels/${hostelId}/toggle-whatsapp-sync`);
-      setHostels(hostels.map(h => h._id === hostelId ? { ...h, whatsappSyncEnabled: res.data.data.whatsappSyncEnabled } : h));
+      setHostels(hostels.map(h => h._id === hostelId ? {
+        ...h,
+        whatsappSyncEnabled: res.data.data.whatsappSyncEnabled,
+        whatsappAutoSendEnabled: res.data.data.whatsappAutoSendEnabled
+      } : h));
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to toggle WhatsApp Sync status');
+    }
+  };
+
+  const handleToggleWhatsAppAutoSend = async (hostelId) => {
+    try {
+      const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
+      const res = await axios.put(`${API}/api/superadmin/hostels/${hostelId}/toggle-whatsapp-auto-send`);
+      setHostels(hostels.map(h => h._id === hostelId ? {
+        ...h,
+        whatsappSyncEnabled: res.data.data.whatsappSyncEnabled,
+        whatsappAutoSendEnabled: res.data.data.whatsappAutoSendEnabled
+      } : h));
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to toggle Auto WhatsApp messaging');
     }
   };
 
@@ -1098,6 +1116,7 @@ const SuperAdminDashboard = () => {
           onToggleHostelStatus={handleToggleHostelStatus}
           onToggleAiOcr={handleToggleAiOcr}
           onToggleWhatsAppSync={handleToggleWhatsAppSync}
+          onToggleWhatsAppAutoSend={handleToggleWhatsAppAutoSend}
           onToggleLaundry={handleToggleLaundry}
           onToggleDailyRegister={handleToggleDailyRegister}
           onToggleRestaurantPos={handleToggleRestaurantPos}
@@ -1875,6 +1894,18 @@ const SuperAdminDashboard = () => {
                           >
                             <MessageSquare size={11} className={h.whatsappSyncEnabled ? 'text-emerald-500 fill-emerald-500' : 'text-gray-400'} />
                             {h.whatsappSyncEnabled ? 'WA On' : 'WA Off'}
+                          </button>
+                          <button
+                            onClick={() => handleToggleWhatsAppAutoSend(h._id)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase transition-all shadow-sm active:scale-95 ${
+                              h.whatsappAutoSendEnabled
+                                ? 'bg-teal-600 text-white border border-teal-700'
+                                : 'bg-gray-100 text-gray-400 border border-gray-200'
+                            }`}
+                            title="Enable/Disable Auto WhatsApp PDF & Guest Messages (Check-in, Reservation, Checkout Bill PDF)"
+                          >
+                            <MessageSquare size={11} className={h.whatsappAutoSendEnabled ? 'text-white' : 'text-gray-400'} />
+                            {h.whatsappAutoSendEnabled ? 'Auto WA On' : 'Auto WA Off'}
                           </button>
                           <button
                             onClick={() => handleToggleLaundry(h._id)}

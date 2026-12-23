@@ -24,6 +24,7 @@ const EcosystemView = ({
   onToggleHostelStatus, 
   onToggleAiOcr, 
   onToggleWhatsAppSync, 
+  onToggleWhatsAppAutoSend,
   onToggleLaundry,
   onToggleDailyRegister,
   onToggleRestaurantPos,
@@ -534,6 +535,19 @@ const EcosystemView = ({
                                 <MessageSquare size={11} />
                                 <span>WhatsApp: {h.whatsappSyncEnabled ? 'ON' : 'OFF'}</span>
                               </button>
+
+                              {onToggleWhatsAppAutoSend && (
+                                <button
+                                  onClick={() => onToggleWhatsAppAutoSend(h._id)}
+                                  className={`px-2 py-1 rounded-lg font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                                    h.whatsappAutoSendEnabled ? 'bg-emerald-700 text-white' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                                  }`}
+                                  title="Enable or disable Automatic WhatsApp Guest Messages & PDF Vouchers/Bills"
+                                >
+                                  <MessageSquare size={11} />
+                                  <span>Auto Msg: {h.whatsappAutoSendEnabled ? 'ON' : 'OFF'}</span>
+                                </button>
+                              )}
 
                               <button
                                 onClick={() => onToggleLaundry(h._id)}

@@ -1439,12 +1439,21 @@ const initAllSavedWhatsAppSessions = async () => {
   }
 };
 
+const getLiveWhatsAppSocket = (hostelId) => {
+  if (!hostelId) return null;
+  const key = String(hostelId);
+  if (explicitlyDisconnected.has(key)) return null;
+  const sock = sessions.get(key);
+  return isSocketAlive(sock) ? sock : null;
+};
+
 module.exports = {
   startHostelWhatsApp,
   getHostelWhatsAppStatus,
   disconnectHostelWhatsApp,
   requestHostelPairingCode,
   initAllSavedWhatsAppSessions,
-  isSocketAlive
+  isSocketAlive,
+  getLiveWhatsAppSocket
 };
 

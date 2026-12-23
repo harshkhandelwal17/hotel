@@ -122,6 +122,10 @@ const hostelSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  whatsappAutoSendEnabled: {
+    type: Boolean,
+    default: false
+  },
   whatsappStatus: {
     type: String,
     enum: ['disconnected', 'connecting', 'connected'],
