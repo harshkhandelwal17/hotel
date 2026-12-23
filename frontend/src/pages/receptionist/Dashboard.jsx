@@ -554,7 +554,9 @@ const ReceptionistDashboard = () => {
           <div className="mt-3 pt-2 border-t border-slate-100 space-y-1 text-[10.5px] font-semibold tabular-nums">
             <div className="flex items-center justify-between text-slate-500">
               <span>{t('dashboard.cashIn', 'In')}: ₹{(stats?.todayCashCollected || 0).toLocaleString('en-IN')}</span>
-              <span className="text-rose-600">{t('dashboard.cashExp', 'Exp')}: -₹{(stats?.todayCashExpense || 0).toLocaleString('en-IN')}</span>
+              <span className={(stats?.todayCashExpense || 0) > 0 ? 'text-rose-600' : 'text-slate-400'}>
+                {t('dashboard.cashExp', 'Exp')}: -₹{(stats?.todayCashExpense || 0).toLocaleString('en-IN')}
+              </span>
             </div>
             {stats?.isRestaurantEnabled && stats?.restaurantRevenue && (
               <div className="flex items-center justify-between text-[10px] font-bold text-slate-600">
@@ -769,12 +771,12 @@ const ReceptionistDashboard = () => {
                   {/* Left Column: Room & Guest Info */}
                   <div className="flex items-center gap-3.5 min-w-0">
                     {/* Room Pill */}
-                    <div className={`w-13 h-13 rounded-2xl text-white flex flex-col items-center justify-center shrink-0 shadow-sm ${
+                    <div className={`w-14 h-14 rounded-2xl text-white flex flex-col items-center justify-center shrink-0 shadow-sm ${
                       isOverdue
                         ? 'bg-gradient-to-b from-rose-600 to-rose-800'
                         : 'bg-gradient-to-b from-slate-800 to-slate-950'
                     }`}>
-                      <span className="text-[9px] font-bold uppercase tracking-wider opacity-70 leading-none">Room</span>
+                      <span className="text-[9px] font-bold uppercase tracking-wider opacity-75 leading-none">Room</span>
                       <span className="text-base font-black leading-tight mt-0.5 tabular-nums">{stay.room?.roomNumber || '—'}</span>
                     </div>
 
