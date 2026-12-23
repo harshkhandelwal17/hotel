@@ -19,7 +19,9 @@ import {
   User,
   MessageSquare,
   Sparkles,
-  X
+  X,
+  CalendarRange,
+  ArrowUpRight
 } from 'lucide-react';
 import { AuthContext } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
@@ -272,44 +274,53 @@ const ReceptionistDashboard = () => {
   return (
     <div className="space-y-5 sm:space-y-6 animate-in fade-in duration-300 w-full mx-auto pb-12">
       
-      {/* ─── Compact Executive Greeting Bar ─── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 pb-1">
-        <div>
+      {/* ─── Executive Greeting & Quick-Action Bar ─── */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 px-4 py-3.5 sm:px-5 sm:py-4 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="min-w-0">
           <div className="flex items-center gap-2.5 flex-wrap">
-            <h1 className="text-xl sm:text-2xl font-black text-gray-950 tracking-tight flex items-center gap-1.5">
+            <h1 className="text-lg sm:text-2xl font-black text-slate-950 tracking-tight flex items-center gap-1.5">
               <span>{getGreeting()},</span>
-              <span className="text-gray-500 font-bold">{user?.name || 'Reception'}</span>
+              <span className="text-slate-600 font-bold">{user?.name || 'Reception'}</span>
               <span>👋</span>
             </h1>
-            <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded-md border border-emerald-200/80 flex items-center gap-1 shadow-2xs">
+            <span className="text-[11px] font-bold bg-emerald-50 text-emerald-800 px-2.5 py-0.5 rounded-full border border-emerald-200/80 inline-flex items-center gap-1.5 shadow-2xs tabular-nums">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              {stats?.occupiedRooms || 0}/{totalRooms} {t('dashboard.occupiedSummary', 'rooms occupied')} ({occupancyRate}% {t('dashboard.capacity', 'Capacity')})
+              {stats?.occupiedRooms || 0}/{totalRooms} {t('dashboard.occupiedSummary', 'rooms occupied')} · {occupancyRate}%
             </span>
           </div>
-          <p className="text-xs text-gray-400 font-semibold mt-0.5">
-            {format(now, 'EEEE, MMMM do, yyyy')} • {format(now, 'hh:mm a')}
+          <p className="text-xs text-slate-400 font-semibold mt-0.5">
+            {format(now, 'EEEE, dd MMMM yyyy')} • {format(now, 'hh:mm a')}
           </p>
         </div>
 
         {/* Action Controls */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
           <button 
             type="button"
             onClick={() => fetchDashboardData(true)} 
-            className={`p-2 text-gray-600 hover:text-black bg-white hover:bg-gray-50 border border-gray-200 rounded-xl shadow-2xs transition-all cursor-pointer ${refreshing ? 'animate-spin' : 'hover:border-gray-300'}`}
+            className={`p-2.5 text-slate-600 hover:text-slate-950 bg-slate-50 hover:bg-slate-100 border border-slate-200/90 rounded-xl transition-all cursor-pointer ${refreshing ? 'animate-spin' : ''}`}
             title={t('common.refresh', 'Refresh')}
           >
             <RefreshCw size={15} />
           </button>
 
+          <Link
+            to="/calendar"
+            onMouseEnter={() => prefetchRoute('/calendar', globalProperty)}
+            className="px-3 py-2 bg-slate-50 hover:bg-slate-100 text-slate-700 hover:text-slate-950 border border-slate-200/90 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+          >
+            <CalendarRange size={14} className="text-indigo-600" />
+            <span>{isHindi ? 'कैलेंडर' : 'Calendar'}</span>
+          </Link>
+
           <Link 
             to="/checkin"
             onMouseEnter={() => prefetchRoute('/checkin', globalProperty)}
             onTouchStart={() => prefetchRoute('/checkin', globalProperty)}
-            className="px-4 py-2 bg-black hover:bg-gray-800 text-white rounded-xl font-black uppercase tracking-wider text-xs shadow-sm transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer"
+            className="px-4 py-2 bg-slate-950 hover:bg-black text-white rounded-xl font-black tracking-wide text-xs shadow-sm transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer"
           >
-            <PlusCircle size={14} />
-            <span>{t('dashboard.checkIn', 'Check-In')}</span>
+            <PlusCircle size={14} className="text-emerald-400" />
+            <span>{t('dashboard.checkIn', 'New Check-In')}</span>
           </Link>
         </div>
       </div>
@@ -406,167 +417,185 @@ const ReceptionistDashboard = () => {
         </div>
       )}
 
-      {/* ─── KPI Metrics Grid (Executive Luxury Design) ─── */}
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4">
+      {/* ─── KPI Metrics Grid (Clean Executive Cards) ─── */}
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-3.5">
         
         {/* 1. Occupied */}
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-gray-200/80 shadow-2xs flex flex-col justify-between hover:border-gray-400 transition-colors">
+        <Link
+          to="/rooms"
+          className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] hover:shadow-[0_10px_24px_-10px_rgba(15,23,42,0.14)] hover:border-slate-300 hover:-translate-y-0.5 flex flex-col justify-between transition-all group cursor-pointer"
+        >
           <div>
             <div className="flex justify-between items-center mb-2.5">
-              <span className="text-[10px] font-black text-gray-400 uppercase tracking-wider">{t('dashboard.occupiedTitle', 'Occupied')}</span>
-              <div className="w-7 h-7 rounded-lg bg-gray-100 flex items-center justify-center text-gray-700">
-                <BedDouble size={14} />
+              <span className="text-[11px] font-bold text-slate-500 tracking-wide">{t('dashboard.occupiedTitle', 'Occupied')}</span>
+              <div className="w-8 h-8 rounded-xl bg-slate-100 text-slate-700 group-hover:bg-slate-900 group-hover:text-white flex items-center justify-center transition-colors">
+                <BedDouble size={15} />
               </div>
             </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl sm:text-3xl font-black text-gray-950">{stats?.occupiedRooms || 0}</span>
-              <span className="text-xs font-bold text-gray-400">/ {totalRooms}</span>
+            <div className="flex items-baseline gap-1.5 tabular-nums">
+              <span className="text-2xl sm:text-[26px] font-black text-slate-950 leading-none">{stats?.occupiedRooms || 0}</span>
+              <span className="text-xs font-bold text-slate-400">/ {totalRooms}</span>
             </div>
           </div>
           <div className="mt-3.5">
-            <div className="w-full bg-gray-100 rounded-full h-1.5 overflow-hidden">
-              <div className="bg-black h-1.5 rounded-full transition-all duration-700" style={{ width: `${occupancyRate}%` }} />
+            <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+              <div className="bg-slate-900 h-1.5 rounded-full transition-all duration-700" style={{ width: `${occupancyRate}%` }} />
             </div>
-            <p className="text-[10px] text-gray-500 font-bold mt-1.5">{occupancyRate}% {t('dashboard.capacity', 'Occupancy')}</p>
+            <p className="text-[11px] text-slate-500 font-semibold mt-1.5 tabular-nums">{occupancyRate}% {t('dashboard.capacity', 'Occupancy')}</p>
           </div>
-        </div>
+        </Link>
 
         {/* 2. Available */}
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-gray-200/80 shadow-2xs flex flex-col justify-between hover:border-emerald-300 transition-colors">
+        <Link
+          to="/checkin"
+          onMouseEnter={() => prefetchRoute('/checkin', globalProperty)}
+          className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] hover:shadow-[0_10px_24px_-10px_rgba(16,185,129,0.18)] hover:border-emerald-300 hover:-translate-y-0.5 flex flex-col justify-between transition-all group cursor-pointer"
+        >
           <div>
             <div className="flex justify-between items-center mb-2.5">
-              <span className="text-[10px] font-black text-gray-400 uppercase tracking-wider">{t('dashboard.availableTitle', 'Available')}</span>
-              <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-100">
-                <CalendarCheck size={14} />
+              <span className="text-[11px] font-bold text-slate-500 tracking-wide">{t('dashboard.availableTitle', 'Available')}</span>
+              <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-100 group-hover:bg-emerald-600 group-hover:text-white flex items-center justify-center transition-colors">
+                <CalendarCheck size={15} />
               </div>
             </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl sm:text-3xl font-black text-emerald-700">{stats?.availableRooms || 0}</span>
-              <span className="text-xs font-bold text-gray-400">{t('dashboard.roomsFree', 'rooms free')}</span>
+            <div className="flex items-baseline gap-1.5 tabular-nums">
+              <span className="text-2xl sm:text-[26px] font-black text-emerald-700 leading-none">{stats?.availableRooms || 0}</span>
+              <span className="text-xs font-bold text-slate-400">{t('dashboard.roomsFree', 'free')}</span>
             </div>
           </div>
-          <p className="text-[10px] text-emerald-700 font-bold mt-3.5">{t('dashboard.readyToCheckIn', 'Ready for check-in')}</p>
-        </div>
+          <p className="text-[11px] text-emerald-700 font-semibold mt-3.5 flex items-center justify-between">
+            <span>{t('dashboard.readyToCheckIn', 'Ready for check-in')}</span>
+            <ArrowUpRight size={13} className="opacity-60 group-hover:opacity-100" />
+          </p>
+        </Link>
 
         {/* 3. Check-Ins Today */}
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-gray-200/80 shadow-2xs flex flex-col justify-between hover:border-gray-400 transition-colors">
+        <Link
+          to="/checkouts"
+          className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] hover:shadow-[0_10px_24px_-10px_rgba(59,130,246,0.16)] hover:border-blue-300 hover:-translate-y-0.5 flex flex-col justify-between transition-all group cursor-pointer"
+        >
           <div>
             <div className="flex justify-between items-center mb-2.5">
-              <span className="text-[10px] font-black text-gray-400 uppercase tracking-wider">{t('dashboard.checkinsToday', 'Check-Ins')}</span>
-              <div className="w-7 h-7 rounded-lg bg-gray-100 flex items-center justify-center text-gray-700">
-                <Users size={14} />
+              <span className="text-[11px] font-bold text-slate-500 tracking-wide">{t('dashboard.checkinsToday', 'Check-Ins')}</span>
+              <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 border border-blue-100 group-hover:bg-blue-600 group-hover:text-white flex items-center justify-center transition-colors">
+                <Users size={15} />
               </div>
             </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl sm:text-3xl font-black text-gray-950">{stats?.checkinsToday || 0}</span>
-              <span className="text-xs font-bold text-gray-400">{t('dashboard.arrivals', 'arrivals')}</span>
+            <div className="flex items-baseline gap-1.5 tabular-nums">
+              <span className="text-2xl sm:text-[26px] font-black text-slate-950 leading-none">{stats?.checkinsToday || 0}</span>
+              <span className="text-xs font-bold text-slate-400">{t('dashboard.arrivals', 'arrivals')}</span>
             </div>
           </div>
-          <p className="text-[10px] text-gray-500 font-bold mt-3.5">{t('dashboard.recordedToday', 'Recorded today')}</p>
-        </div>
+          <p className="text-[11px] text-slate-500 font-semibold mt-3.5">{t('dashboard.recordedToday', 'Recorded today')}</p>
+        </Link>
 
         {/* 4. Checkouts Today */}
         <Link 
           to="/checkouts" 
-          className="bg-white p-4 sm:p-5 rounded-2xl border border-gray-200/80 shadow-2xs flex flex-col justify-between hover:border-black transition-all group cursor-pointer"
+          className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] hover:shadow-[0_10px_24px_-10px_rgba(99,102,241,0.16)] hover:border-indigo-300 hover:-translate-y-0.5 flex flex-col justify-between transition-all group cursor-pointer"
         >
           <div>
             <div className="flex justify-between items-center mb-2.5">
-              <span className="text-[10px] font-black text-gray-400 uppercase tracking-wider">{t('dashboard.checkoutsToday', 'Checkouts')}</span>
-              <div className="w-7 h-7 rounded-lg bg-gray-100 flex items-center justify-center text-gray-700 group-hover:bg-black group-hover:text-white transition-colors">
-                <Clock size={14} />
+              <span className="text-[11px] font-bold text-slate-500 tracking-wide">{t('dashboard.checkoutsToday', 'Checkouts')}</span>
+              <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-100 group-hover:bg-indigo-600 group-hover:text-white flex items-center justify-center transition-colors">
+                <Clock size={15} />
               </div>
             </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl sm:text-3xl font-black text-gray-950">{stats?.checkoutsToday || 0}</span>
-              <span className="text-xs font-bold text-gray-400">{t('common.dueToday', 'today')}</span>
+            <div className="flex items-baseline gap-1.5 tabular-nums">
+              <span className="text-2xl sm:text-[26px] font-black text-slate-950 leading-none">{stats?.checkoutsToday || 0}</span>
+              <span className="text-xs font-bold text-slate-400">{t('common.dueToday', 'due')}</span>
             </div>
           </div>
-          <p className="text-[10px] text-gray-600 font-bold mt-3.5 flex items-center gap-1 group-hover:text-black">
-            <span>{t('dashboard.processDepartures', 'Process departures')}</span>
-            <ChevronRight size={11} />
+          <p className="text-[11px] text-slate-600 font-semibold mt-3.5 flex items-center justify-between group-hover:text-indigo-700">
+            <span>{t('dashboard.processDepartures', 'Departures')}</span>
+            <ChevronRight size={13} />
           </p>
         </Link>
 
         {/* 5. Pending Dues */}
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-gray-200/80 shadow-2xs flex flex-col justify-between hover:border-rose-200 transition-colors">
+        <Link
+          to="/checkouts"
+          className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] hover:shadow-[0_10px_24px_-10px_rgba(244,63,94,0.16)] hover:border-rose-300 hover:-translate-y-0.5 flex flex-col justify-between transition-all group cursor-pointer"
+        >
           <div>
             <div className="flex justify-between items-center mb-2.5">
-              <span className="text-[10px] font-black text-gray-400 uppercase tracking-wider">{t('dashboard.pendingDues', 'Pending Dues')}</span>
-              <div className="w-7 h-7 rounded-lg bg-gray-100 flex items-center justify-center text-gray-700">
-                <CreditCard size={14} />
+              <span className="text-[11px] font-bold text-slate-500 tracking-wide">{t('dashboard.pendingDues', 'Pending Dues')}</span>
+              <div className="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 border border-rose-100 group-hover:bg-rose-600 group-hover:text-white flex items-center justify-center transition-colors">
+                <CreditCard size={15} />
               </div>
             </div>
-            <div className="flex items-baseline">
-              <span className={`text-xl sm:text-2xl font-black ${(stats?.pendingPayments || 0) > 0 ? 'text-rose-600' : 'text-gray-900'}`}>
+            <div className="flex items-baseline tabular-nums">
+              <span className={`text-xl sm:text-2xl font-black leading-none ${(stats?.pendingPayments || 0) > 0 ? 'text-rose-600' : 'text-slate-900'}`}>
                 ₹{(stats?.pendingPayments || 0).toLocaleString('en-IN')}
               </span>
             </div>
           </div>
-          <p className="text-[10px] text-gray-500 font-bold mt-3.5">{t('dashboard.uncollectedBalance', 'Uncollected guest balance')}</p>
-        </div>
+          <p className="text-[11px] text-slate-500 font-semibold mt-3.5 truncate">{t('dashboard.uncollectedBalance', 'Uncollected balance')}</p>
+        </Link>
 
         {/* 6. Net Cash in Drawer */}
         <Link 
           to={user?.role === 'admin' ? '/admin/reports' : '/payments'} 
-          className="bg-white p-4 sm:p-5 rounded-2xl border border-gray-200/80 shadow-2xs flex flex-col justify-between hover:border-emerald-300 transition-all group cursor-pointer"
+          className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.05)] hover:shadow-[0_10px_24px_-10px_rgba(16,185,129,0.18)] hover:border-emerald-300 hover:-translate-y-0.5 flex flex-col justify-between transition-all group cursor-pointer"
         >
           <div>
             <div className="flex justify-between items-center mb-2.5">
-              <span className="text-[10px] font-black text-gray-400 uppercase tracking-wider">{t('dashboard.drawerCash', 'Drawer Cash')}</span>
-              <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-100 group-hover:bg-emerald-600 group-hover:text-white transition-colors">
-                <Banknote size={14} />
+              <span className="text-[11px] font-bold text-slate-500 tracking-wide">{t('dashboard.drawerCash', 'Drawer Cash')}</span>
+              <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-100 group-hover:bg-emerald-600 group-hover:text-white flex items-center justify-center transition-colors">
+                <Banknote size={15} />
               </div>
             </div>
-            <div className="flex items-baseline">
-              <span className="text-xl sm:text-2xl font-black text-emerald-700">
+            <div className="flex items-baseline tabular-nums">
+              <span className="text-xl sm:text-2xl font-black text-emerald-700 leading-none">
                 ₹{(stats?.todayNetCashInDrawer || 0).toLocaleString('en-IN')}
               </span>
             </div>
           </div>
-          <div className="text-[10px] text-gray-500 font-bold mt-3.5 flex items-center justify-between">
-            <span>{t('dashboard.cashIn', 'In')}: ₹{(stats?.todayCashCollected || 0).toLocaleString('en-IN')}</span>
-            <span className="text-rose-600">{t('dashboard.cashExp', 'Exp')}: -₹{(stats?.todayCashExpense || 0).toLocaleString('en-IN')}</span>
-          </div>
-          {stats?.isRestaurantEnabled && stats?.restaurantRevenue && (
-            <div className="mt-2 pt-2 border-t border-gray-100 flex items-center justify-between text-[10px] font-bold">
-              <span className="text-indigo-700">🏨 Room: ₹{(stats.roomRevenue?.todayTotal || 0).toLocaleString('en-IN')}</span>
-              <span className="text-orange-700">🍽️ Food: ₹{(stats.restaurantRevenue?.todaySales || 0).toLocaleString('en-IN')}</span>
+          <div className="mt-3 pt-2 border-t border-slate-100 space-y-1 text-[10.5px] font-semibold tabular-nums">
+            <div className="flex items-center justify-between text-slate-500">
+              <span>{t('dashboard.cashIn', 'In')}: ₹{(stats?.todayCashCollected || 0).toLocaleString('en-IN')}</span>
+              <span className="text-rose-600">{t('dashboard.cashExp', 'Exp')}: -₹{(stats?.todayCashExpense || 0).toLocaleString('en-IN')}</span>
             </div>
-          )}
+            {stats?.isRestaurantEnabled && stats?.restaurantRevenue && (
+              <div className="flex items-center justify-between text-[10px] font-bold text-slate-600">
+                <span className="truncate">Rm ₹{(stats.roomRevenue?.todayTotal || 0).toLocaleString('en-IN')}</span>
+                <span className="text-orange-600 truncate">Food ₹{(stats.restaurantRevenue?.todaySales || 0).toLocaleString('en-IN')}</span>
+              </div>
+            )}
+          </div>
         </Link>
       </div>
 
       {/* ─── Expected Reservation Arrivals Strip ─── */}
       {expectedArrivals.length > 0 && (
-        <div className="bg-indigo-50/70 rounded-2xl sm:rounded-3xl border border-indigo-200/80 shadow-2xs p-4 sm:p-5 space-y-3">
+        <div className="bg-white rounded-2xl border border-slate-200/90 border-l-4 border-l-indigo-600 shadow-[0_2px_12px_-4px_rgba(79,70,229,0.08)] p-4 sm:p-5 space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-100 flex items-center justify-center shrink-0">
                 <CalendarCheck size={16} />
               </div>
               <div>
-                <h2 className="text-sm sm:text-base font-black text-indigo-950 uppercase tracking-wide flex items-center gap-2">
+                <h2 className="text-sm font-black text-slate-950 flex items-center gap-2">
                   <span>{isHindi ? 'आज के आरक्षित आगमन' : 'Expected Arrivals'}</span>
-                  <span className="text-[11px] bg-indigo-600 text-white px-2 py-0.5 rounded-full font-black">
+                  <span className="text-[11px] bg-indigo-600 text-white px-2 py-0.5 rounded-full font-bold tabular-nums">
                     {expectedArrivals.length}
                   </span>
                 </h2>
-                <p className="text-[11px] text-indigo-700/90 font-semibold">
-                  {isHindi ? 'सीधे 1 क्लिक में Check-In शुरू करें' : 'Confirmed & tentative bookings arriving soon — click to pre-fill Check-In'}
+                <p className="text-[11px] text-slate-500 font-medium">
+                  {isHindi ? 'सीधे 1 क्लिक में Check-In शुरू करें' : 'Confirmed & tentative bookings arriving soon — 1-click Check-In'}
                 </p>
               </div>
             </div>
             <Link
               to="/reservations"
-              className="text-xs font-black text-indigo-700 hover:text-indigo-950 flex items-center gap-1 bg-white px-3 py-1.5 rounded-xl border border-indigo-200 shadow-2xs"
+              className="text-xs font-bold text-indigo-700 hover:text-indigo-950 flex items-center gap-1 bg-indigo-50/70 hover:bg-indigo-100 px-3 py-1.5 rounded-xl border border-indigo-200/70 transition-colors"
             >
               <span>{isHindi ? 'सभी बुकिंग देखें' : 'All Reservations'}</span>
               <ChevronRight size={13} />
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
             {expectedArrivals.slice(0, 6).map((rv) => {
               const roomLabel = Array.isArray(rv.rooms) && rv.rooms.length > 1
                 ? rv.rooms.map((r) => r?.roomNumber).filter(Boolean).join('+')
@@ -576,34 +605,34 @@ const ReceptionistDashboard = () => {
               return (
                 <div
                   key={rv._id}
-                  className="bg-white rounded-2xl p-3.5 border border-indigo-100 shadow-2xs flex items-center justify-between gap-3 hover:border-indigo-300 transition-colors"
+                  className="bg-slate-50/70 hover:bg-white rounded-xl p-3.5 border border-slate-200/80 hover:border-indigo-300 shadow-2xs flex items-center justify-between gap-3 transition-all"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="px-2 py-0.5 rounded-lg bg-indigo-950 text-white text-[11px] font-black font-mono">
+                      <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[11px] font-black font-mono">
                         Rm {roomLabel}
                       </span>
-                      <span className="text-xs font-black text-gray-950 truncate max-w-[140px]">
+                      <span className="text-xs font-bold text-slate-950 truncate max-w-[140px]">
                         {rv.guestName}
                       </span>
-                      <span className={`text-[9px] font-black px-1.5 py-0.5 rounded uppercase ${
+                      <span className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded uppercase ${
                         rv.status === 'Tentative'
                           ? 'bg-amber-100 text-amber-800'
                           : isLateOrToday
                             ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-gray-100 text-gray-700'
+                            : 'bg-slate-200/80 text-slate-700'
                       }`}>
                         {rv.status === 'Tentative' ? 'Hold' : isLateOrToday ? 'Due Today' : format(new Date(rv.checkInDate), 'dd MMM')}
                       </span>
                     </div>
-                    <div className="text-[11px] text-gray-500 font-bold flex items-center gap-2 flex-wrap">
+                    <div className="text-[11px] text-slate-500 font-semibold flex items-center gap-1.5 flex-wrap tabular-nums">
                       <span>{rv.nights || 1}N</span>
                       <span>•</span>
                       <span>{format(new Date(rv.checkInDate), 'dd MMM, hh:mm a')}</span>
                       {due > 0 ? (
-                        <span className="text-amber-700 font-black">• Bal ₹{due.toLocaleString('en-IN')}</span>
+                        <span className="text-amber-700 font-bold">• Bal ₹{due.toLocaleString('en-IN')}</span>
                       ) : (
-                        <span className="text-emerald-700 font-black">• Paid</span>
+                        <span className="text-emerald-700 font-bold">• Paid</span>
                       )}
                     </div>
                   </div>
@@ -611,7 +640,7 @@ const ReceptionistDashboard = () => {
                     to={`/checkin?reservationId=${rv._id}`}
                     onMouseEnter={() => prefetchRoute('/checkin', globalProperty)}
                     onTouchStart={() => prefetchRoute('/checkin', globalProperty)}
-                    className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[11px] font-black uppercase tracking-wider shrink-0 transition-all active:scale-95 flex items-center gap-1"
+                    className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[11px] font-bold tracking-wide shrink-0 transition-all active:scale-95 flex items-center gap-1 shadow-xs"
                   >
                     <span>Check-In</span>
                     <ChevronRight size={12} />
@@ -624,18 +653,18 @@ const ReceptionistDashboard = () => {
       )}
 
       {/* ─── Active Operations: In-House Guests Section ─── */}
-      <div className="bg-white rounded-2xl sm:rounded-3xl border border-gray-200/70 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] overflow-hidden">
         
         {/* Section Header with Tabs & Search */}
-        <div className="p-5 sm:p-6 border-b border-gray-100 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="px-4 py-4 sm:px-6 sm:py-5 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
           <div>
-            <h2 className="text-base sm:text-lg font-black text-gray-950 uppercase tracking-wider flex items-center gap-2">
+            <h2 className="text-base sm:text-lg font-black text-slate-950 tracking-tight flex items-center gap-2">
               <span>{t('dashboard.inHouseTitle', 'In-House Guests & Stays')}</span>
-              <span className="text-xs bg-gray-100 text-gray-700 px-2.5 py-0.5 rounded-full font-bold">
+              <span className="text-[11px] bg-slate-100 text-slate-700 px-2.5 py-0.5 rounded-full font-bold tabular-nums">
                 {recentStays.length} {t('common.active', 'Active')}
               </span>
             </h2>
-            <p className="text-xs text-gray-500 font-medium mt-0.5">
+            <p className="text-xs text-slate-500 font-medium mt-0.5">
               {t('dashboard.inHouseSubtitle', 'Real-time room occupancy, checkout schedule, and folio balances')}
             </p>
           </div>
@@ -740,9 +769,13 @@ const ReceptionistDashboard = () => {
                   {/* Left Column: Room & Guest Info */}
                   <div className="flex items-center gap-3.5 min-w-0">
                     {/* Room Pill */}
-                    <div className="w-14 h-14 rounded-2xl bg-gray-950 text-white flex flex-col items-center justify-center shrink-0 shadow-xs">
-                      <span className="text-[9px] font-black uppercase tracking-widest text-gray-400">Room</span>
-                      <span className="text-base font-black leading-tight">{stay.room?.roomNumber || '—'}</span>
+                    <div className={`w-13 h-13 rounded-2xl text-white flex flex-col items-center justify-center shrink-0 shadow-sm ${
+                      isOverdue
+                        ? 'bg-gradient-to-b from-rose-600 to-rose-800'
+                        : 'bg-gradient-to-b from-slate-800 to-slate-950'
+                    }`}>
+                      <span className="text-[9px] font-bold uppercase tracking-wider opacity-70 leading-none">Room</span>
+                      <span className="text-base font-black leading-tight mt-0.5 tabular-nums">{stay.room?.roomNumber || '—'}</span>
                     </div>
 
                     <div className="min-w-0">
@@ -750,25 +783,28 @@ const ReceptionistDashboard = () => {
                         {guestId ? (
                           <Link 
                             to={`/guests/${guestId}`}
-                            className="font-black text-gray-950 text-sm hover:underline hover:text-black truncate"
+                            className="font-black text-slate-950 text-[15px] hover:underline hover:text-indigo-700 truncate"
                             title="Open full guest profile"
                           >
                             {stay.guest?.fullName || 'Guest'}
                           </Link>
                         ) : (
-                          <span className="font-black text-gray-950 text-sm truncate">{stay.guest?.fullName || 'Guest'}</span>
+                          <span className="font-black text-slate-950 text-[15px] truncate">{stay.guest?.fullName || 'Guest'}</span>
                         )}
 
                         {isOverdue ? (
-                          <span className="px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider bg-red-100 text-red-800 border border-red-200">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200 inline-flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-rose-600 animate-pulse" />
                             {t('common.overdue', 'Overdue')}
                           </span>
                         ) : isTodayCheckout ? (
-                          <span className="px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider bg-amber-100 text-amber-900 border border-amber-200">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-200 inline-flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-600" />
                             {t('common.dueToday', 'Due Today')}
                           </span>
                         ) : (
-                          <span className="px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider bg-gray-100 text-gray-700">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200/70 inline-flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                             {t('common.active', 'Active')}
                           </span>
                         )}
