@@ -947,11 +947,11 @@ const AppLayout = ({ children }) => {
           className={`hidden lg:flex lg:flex-col shrink-0 bg-white border-r border-slate-200/90 lg:fixed lg:left-0 lg:bottom-0 ${
             isImpersonating ? 'lg:top-[38px]' : 'lg:top-0'
           } z-40 transition-all duration-200 select-none ${
-            effectiveCollapsed ? 'w-[72px]' : 'w-60'
+            effectiveCollapsed ? 'w-[72px]' : 'w-64'
           }`}
         >
           {/* Sidebar Brand Header */}
-          <div className="h-14 sm:h-16 px-3.5 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0">
+          <div className="h-14 sm:h-16 px-4 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0">
             <Link
               to={user?.role === 'superadmin' ? '/superadmin' : '/dashboard'}
               className={`flex items-center gap-2.5 min-w-0 ${effectiveCollapsed ? 'mx-auto' : ''}`}
@@ -965,11 +965,11 @@ const AppLayout = ({ children }) => {
               {!effectiveCollapsed && (
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
-                    <span className="font-extrabold text-slate-950 text-base tracking-tight">
+                    <span className="font-extrabold text-slate-950 text-[17px] tracking-tight leading-tight">
                       NX<span className="text-emerald-600">Hotel</span>
                     </span>
                   </div>
-                  <span className="block text-[9px] font-black uppercase tracking-wider text-slate-400 leading-none">
+                  <span className="block text-[10px] font-black uppercase tracking-wider text-slate-400 leading-none mt-0.5">
                     {user?.role === 'admin' ? 'Hotel Admin' : user?.role === 'superadmin' ? 'SuperAdmin' : 'Front Desk'}
                   </span>
                 </div>
@@ -1002,15 +1002,15 @@ const AppLayout = ({ children }) => {
           )}
 
           {/* Sidebar Scrollable Navigation */}
-          <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4 custom-scrollbar">
+          <nav className="flex-1 overflow-y-auto px-3 py-3.5 space-y-5 custom-scrollbar">
             {/* Front Desk Section */}
             <div>
               {!effectiveCollapsed && (
-                <p className="px-2.5 text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1.5">
+                <p className="px-3 text-[11px] font-black uppercase tracking-wider text-slate-400 mb-2">
                   {isHindi ? 'फ्रंट डेस्क' : 'Front Desk'}
                 </p>
               )}
-              <div className="space-y-0.5">
+              <div className="space-y-1">
                 {coreNavItems.map((item) => {
                   const Icon = item.icon;
                   const isActive = location.pathname.startsWith(item.path);
@@ -1020,15 +1020,15 @@ const AppLayout = ({ children }) => {
                       to={item.path}
                       onMouseEnter={() => prefetchRoute(item.path, globalProperty)}
                       title={item.name}
-                      className={`px-2.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2.5 ${
-                        effectiveCollapsed ? 'justify-center' : ''
+                      className={`px-3 py-2.5 rounded-xl text-[13.5px] leading-snug transition-all flex items-center gap-3 ${
+                        effectiveCollapsed ? 'justify-center px-2' : ''
                       } ${
                         isActive
-                          ? 'bg-slate-900 text-white shadow-xs'
-                          : 'text-slate-600 hover:text-slate-950 hover:bg-slate-100'
+                          ? 'bg-slate-900 text-white font-bold shadow-xs'
+                          : 'text-slate-700 font-semibold hover:text-slate-950 hover:bg-slate-100'
                       }`}
                     >
-                      <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : item.id === 'checkin' ? 'text-emerald-600' : 'text-slate-400'}`} />
+                      <Icon className={`h-[18px] w-[18px] shrink-0 ${isActive ? 'text-white' : item.id === 'checkin' ? 'text-emerald-600' : 'text-slate-400'}`} />
                       {!effectiveCollapsed && <span className="truncate">{item.name}</span>}
                     </Link>
                   );
@@ -1038,16 +1038,16 @@ const AppLayout = ({ children }) => {
 
             {/* Services & Operations Section */}
             {user?.role !== 'superadmin' && serviceNavItems.length > 0 && (
-              <div className="pt-2 border-t border-slate-100">
+              <div className="pt-3 border-t border-slate-100">
                 {!effectiveCollapsed && (
-                  <p className="px-2.5 text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1.5 flex items-center justify-between">
+                  <p className="px-3 text-[11px] font-black uppercase tracking-wider text-slate-400 mb-2 flex items-center justify-between">
                     <span>{isHindi ? 'सेवाएं व ऑपरेशन्स' : 'Services & Ops'}</span>
-                    <span className="text-[9px] font-bold bg-slate-100 text-slate-500 px-1.5 py-0.2 rounded-full">
+                    <span className="text-[10px] font-bold bg-slate-100 text-slate-500 px-1.5 py-0.2 rounded-full">
                       {serviceNavItems.length}
                     </span>
                   </p>
                 )}
-                <div className="space-y-0.5">
+                <div className="space-y-1">
                   {serviceNavItems.map((item) => {
                     const Icon = item.icon;
                     const isActive = location.pathname.startsWith(item.path);
@@ -1057,20 +1057,20 @@ const AppLayout = ({ children }) => {
                         to={item.path}
                         onMouseEnter={() => prefetchRoute(item.path, globalProperty)}
                         title={item.name}
-                        className={`px-2.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-between gap-2 ${
-                          effectiveCollapsed ? 'justify-center' : ''
+                        className={`px-3 py-2.5 rounded-xl text-[13.5px] leading-snug transition-all flex items-center justify-between gap-2 ${
+                          effectiveCollapsed ? 'justify-center px-2' : ''
                         } ${
                           isActive
-                            ? 'bg-slate-900 text-white shadow-xs'
-                            : 'text-slate-600 hover:text-slate-950 hover:bg-slate-100'
+                            ? 'bg-slate-900 text-white font-bold shadow-xs'
+                            : 'text-slate-700 font-semibold hover:text-slate-950 hover:bg-slate-100'
                         }`}
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : item.color || 'text-slate-400'}`} />
+                        <div className="flex items-center gap-3 min-w-0">
+                          <Icon className={`h-[18px] w-[18px] shrink-0 ${isActive ? 'text-white' : item.color || 'text-slate-400'}`} />
                           {!effectiveCollapsed && <span className="truncate">{item.name}</span>}
                         </div>
                         {!effectiveCollapsed && item.badge && !isActive && (
-                          <span className={`text-[9px] font-black uppercase tracking-wider px-1.5 py-0.2 rounded shrink-0 ${item.badgeClass}`}>
+                          <span className={`text-[9.5px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded shrink-0 ${item.badgeClass}`}>
                             {item.badge}
                           </span>
                         )}
@@ -1083,13 +1083,13 @@ const AppLayout = ({ children }) => {
 
             {/* Hotel Administration Section */}
             {user?.role === 'admin' && (
-              <div className="pt-2 border-t border-slate-100">
+              <div className="pt-3 border-t border-slate-100">
                 {!effectiveCollapsed && (
-                  <p className="px-2.5 text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1.5">
+                  <p className="px-3 text-[11px] font-black uppercase tracking-wider text-slate-400 mb-2">
                     {isHindi ? 'मैनेजमेंट' : 'Administration'}
                   </p>
                 )}
-                <div className="space-y-0.5">
+                <div className="space-y-1">
                   {adminMenuItems.map((item) => {
                     const Icon = item.icon;
                     const isActive = location.pathname.startsWith(item.path);
@@ -1098,15 +1098,15 @@ const AppLayout = ({ children }) => {
                         key={item.name}
                         to={item.path}
                         title={item.name}
-                        className={`px-2.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2.5 ${
-                          effectiveCollapsed ? 'justify-center' : ''
+                        className={`px-3 py-2.5 rounded-xl text-[13.5px] leading-snug transition-all flex items-center gap-3 ${
+                          effectiveCollapsed ? 'justify-center px-2' : ''
                         } ${
                           isActive
-                            ? 'bg-slate-900 text-white shadow-xs'
-                            : 'text-slate-600 hover:text-slate-950 hover:bg-slate-100'
+                            ? 'bg-slate-900 text-white font-bold shadow-xs'
+                            : 'text-slate-700 font-semibold hover:text-slate-950 hover:bg-slate-100'
                         }`}
                       >
-                        <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : item.color || 'text-slate-400'}`} />
+                        <Icon className={`h-[18px] w-[18px] shrink-0 ${isActive ? 'text-white' : item.color || 'text-slate-400'}`} />
                         {!effectiveCollapsed && <span className="truncate">{item.name}</span>}
                       </Link>
                     );
@@ -1118,16 +1118,16 @@ const AppLayout = ({ children }) => {
 
           {/* Pinned Sidebar Footer: Subtle Police Compliance Action */}
           {user && user.role !== 'superadmin' && (
-            <div className="p-2.5 border-t border-slate-100 shrink-0">
+            <div className="p-3 border-t border-slate-100 shrink-0">
               <button
                 type="button"
                 onClick={() => setShowPoliceModal(true)}
                 title={t('nav.policeReport', 'Police Verification Report')}
-                className={`w-full flex items-center gap-2.5 px-2.5 py-2 bg-indigo-50/80 hover:bg-indigo-100 text-indigo-800 border border-indigo-200/80 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                  effectiveCollapsed ? 'justify-center' : ''
+                className={`w-full flex items-center gap-2.5 px-3 py-2.5 bg-indigo-50/80 hover:bg-indigo-100 text-indigo-800 border border-indigo-200/80 rounded-xl text-[13px] font-bold transition-all cursor-pointer ${
+                  effectiveCollapsed ? 'justify-center px-2' : ''
                 }`}
               >
-                <ShieldCheck size={15} className="shrink-0 text-indigo-600" />
+                <ShieldCheck size={17} className="shrink-0 text-indigo-600" />
                 {!effectiveCollapsed && <span className="truncate">{t('nav.policeReport', 'Police Report')}</span>}
               </button>
             </div>
@@ -1135,7 +1135,7 @@ const AppLayout = ({ children }) => {
         </aside>
 
         {/* Right Main Column: Clean Slim Topbar + Page Content */}
-        <div className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${effectiveCollapsed ? 'lg:pl-[72px]' : 'lg:pl-60'}`}>
+        <div className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${effectiveCollapsed ? 'lg:pl-[72px]' : 'lg:pl-64'}`}>
           {/* Clean, Non-Crowded Top Utility Bar */}
           <header className={`bg-white/95 backdrop-blur-sm sticky ${isImpersonating ? 'top-[38px]' : 'top-0'} z-30 border-b border-slate-200/90 h-14 sm:h-16 px-3 sm:px-6 flex items-center justify-between gap-2 w-full`}>
             {/* Left: Mobile Menu + Brand (below lg) OR Active Property / Route Label (on lg+) */}
