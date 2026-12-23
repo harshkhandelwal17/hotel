@@ -990,6 +990,27 @@ export default function Reservations({ initialView = null }) {
     });
   }, [calData.rooms, calRoomTypeFilter, calSearch]);
 
+  const isOpenStayStatus = useCallback(
+    (status) => ['Active', 'Checkout Due', 'Overdue', 'Upcoming'].includes(status),
+    []
+  );
+
+  const getCalStayBounds = useCallback(
+    (s) => {
+      const ciMs = new Date(s.checkInDate).getTime();
+      const isOpen = isOpenStayStatus(s.status);
+      const rawOutMs = s.actualCheckOutDate
+        ? new Date(s.actualCheckOutDate).getTime()
+        : new Date(s.expectedCheckOutDate).getTime();
+      const todayEndMs = new Date().setHours(23, 59, 59, 999);
+      // Open stays (including Overdue or same-day short stays) occupy the room through Today until checked out
+      const effectiveOutMs = isOpen ? Math.max(rawOutMs, todayEndMs) : rawOutMs;
+      const isOverdue = isOpen && ['Active', 'Checkout Due', 'Overdue'].includes(s.status) && rawOutMs < Date.now();
+      return { ciMs, rawOutMs, effectiveOutMs, isOpen, isOverdue };
+    },
+    [isOpenStayStatus]
+  );
+
   const calDailyOccupancy = useMemo(() => {
     const total = calActiveRooms.length;
     const statsByDay = new Map();
@@ -1000,15 +1021,16 @@ export default function Reservations({ initialView = null }) {
       cellStart.setHours(12, 0, 0, 0);
       const cellEnd = addDays(cellStart, 1);
       cellEnd.setHours(11, 0, 0, 0);
+      const cellStartMs = cellStart.getTime();
+      const cellEndMs = cellEnd.getTime();
 
       let occ = 0;
       calActiveRooms.forEach((rm) => {
-        const stayHit = (calData.stays || []).some(
-          (s) =>
-            (s.room?._id || s.room) === rm._id &&
-            new Date(s.checkInDate) < cellEnd &&
-            new Date(s.expectedCheckOutDate) > cellStart
-        );
+        const stayHit = (calData.stays || []).some((s) => {
+          if ((s.room?._id || s.room) !== rm._id) return false;
+          const { ciMs, effectiveOutMs } = getCalStayBounds(s);
+          return ciMs < cellEndMs && effectiveOutMs > cellStartMs;
+        });
         if (stayHit) {
           occ += 1;
           return;
@@ -1031,8 +1053,9 @@ export default function Reservations({ initialView = null }) {
     const todayKey = calendarDays.find((d) => isSameDay(d, new Date()))?.toISOString();
     const todayStat = todayKey ? statsByDay.get(todayKey) : null;
     const avgPct = calendarDays.length > 0 ? Math.round(sumPct / calendarDays.length) : 0;
-    return { statsByDay, todayStat, avgPct, totalActiveRooms: total };
-  }, [calendarDays, calActiveRooms, calData]);
+    const liveInHouseCount = (calData.stays || []).filter((s) => isOpenStayStatus(s.status)).length;
+    return { statsByDay, todayStat, avgPct, totalActiveRooms: total, liveInHouseCount };
+  }, [calendarDays, calActiveRooms, calData, getCalStayBounds, isOpenStayStatus]);
 
   return (
     <div className="space-y-5 pb-20">
@@ -1231,7 +1254,7 @@ export default function Reservations({ initialView = null }) {
               <div className="flex items-end justify-between mt-1.5">
                 <span className="text-2xl font-black text-slate-950">{calDailyOccupancy.totalActiveRooms}</span>
                 <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-black">
-                  {calData.stays?.length || 0} In-House
+                  {calDailyOccupancy.liveInHouseCount} In-House
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 font-semibold mt-2">{calData.reservations?.length || 0} booking(s) in range</p>
@@ -1249,6 +1272,9 @@ export default function Reservations({ initialView = null }) {
                 </span>
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-900 text-white shadow-sm">
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" /> In-House Stay
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-700 text-white shadow-sm">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-300" /> Overdue Stay
                 </span>
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-indigo-600 text-white shadow-sm">
                   <span className="w-2.5 h-2.5 rounded-full bg-indigo-200" /> Confirmed Booking
@@ -1378,15 +1404,25 @@ export default function Reservations({ initialView = null }) {
                         cellStart.setHours(12, 0, 0, 0);
                         const cellEnd = addDays(cellStart, 1);
                         cellEnd.setHours(11, 0, 0, 0);
+                        const cellStartMs = cellStart.getTime();
+                        const cellEndMs = cellEnd.getTime();
 
-                        const stayHit = calData.stays.find(
-                          (s) =>
-                            (s.room?._id || s.room) === rm._id &&
-                            new Date(s.checkInDate) < cellEnd &&
-                            new Date(s.expectedCheckOutDate) > cellStart
-                        );
+                        const roomStays = (calData.stays || []).filter((s) => (s.room?._id || s.room) === rm._id);
+                        // Prioritize currently open stays (Active / Overdue / Due) over historical Checked Out records
+                        const stayHit =
+                          roomStays.find((s) => {
+                            if (!isOpenStayStatus(s.status)) return false;
+                            const { ciMs, effectiveOutMs } = getCalStayBounds(s);
+                            return ciMs < cellEndMs && effectiveOutMs > cellStartMs;
+                          }) ||
+                          roomStays.find((s) => {
+                            if (isOpenStayStatus(s.status)) return false;
+                            const { ciMs, effectiveOutMs } = getCalStayBounds(s);
+                            return ciMs < cellEndMs && effectiveOutMs > cellStartMs;
+                          });
                         if (stayHit) {
-                          return { type: 'stay', stay: stayHit, day, key: `stay_${stayHit._id}` };
+                          const { isOverdue, isOpen } = getCalStayBounds(stayHit);
+                          return { type: 'stay', stay: stayHit, isOverdue, isOpen, day, key: `stay_${stayHit._id}` };
                         }
 
                         const resHit = calData.reservations.find((rv) => {
@@ -1422,11 +1458,19 @@ export default function Reservations({ initialView = null }) {
                       const dotCls =
                         rm.status !== 'Active'
                           ? 'bg-slate-400'
-                          : todayCell?.type === 'stay'
+                          : todayCell?.type === 'stay' && todayCell?.isOverdue
+                          ? 'bg-rose-600 animate-pulse'
+                          : todayCell?.type === 'stay' && todayCell?.isOpen
                           ? 'bg-slate-900'
                           : todayCell?.type === 'res'
                           ? 'bg-indigo-600'
                           : 'bg-emerald-500';
+                      const rateLabel =
+                        Number(rm.price24h) > 0
+                          ? `₹${rm.price24h}`
+                          : Number(rm.price12h) > 0
+                          ? `₹${rm.price12h}/12h`
+                          : 'Flexible';
 
                       return (
                         <tr key={rm._id} className="group/row hover:bg-indigo-50/20 transition-colors">
@@ -1438,7 +1482,7 @@ export default function Reservations({ initialView = null }) {
                                 <span className="font-black text-slate-950 text-xs">Room {rm.roomNumber}</span>
                               </div>
                               <span className="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200/80 text-[10px] font-black text-slate-700 shadow-2xs shrink-0">
-                                ₹{rm.price24h || 0}
+                                {rateLabel}
                               </span>
                             </div>
                             <div className="text-[10px] font-semibold text-slate-400 truncate mt-0.5 pl-4">
@@ -1460,20 +1504,28 @@ export default function Reservations({ initialView = null }) {
                               const st = seg.stay;
                               const dueAmt = Math.max(0, (Number(st.totalAmount) || 0) - (Number(st.paidAmount) || 0));
                               const guestFirst = st.guest?.fullName || 'In-House Guest';
+                              const isCheckedOut = !seg.isOpen;
+                              const isOverdue = Boolean(seg.isOverdue);
+                              const barClass = isCheckedOut
+                                ? 'bg-slate-200/90 hover:bg-slate-300 text-slate-800 border border-slate-300 shadow-2xs'
+                                : isOverdue
+                                ? 'bg-gradient-to-b from-rose-700 to-rose-950 hover:from-rose-600 hover:to-rose-900 text-white shadow-[0_5px_12px_-3px_rgba(190,18,60,0.45),inset_0_1px_0_rgba(255,255,255,0.22)] hover:-translate-y-0.5'
+                                : 'bg-gradient-to-b from-slate-800 to-slate-950 hover:from-slate-700 hover:to-slate-900 text-white shadow-[0_5px_12px_-3px_rgba(15,23,42,0.4),inset_0_1px_0_rgba(255,255,255,0.2)] hover:-translate-y-0.5 hover:shadow-[0_8px_18px_-4px_rgba(15,23,42,0.45)]';
+                              const tagText = isCheckedOut ? 'OUT' : isOverdue ? 'OVERDUE' : `${seg.span}N`;
                               return (
                                 <td key={seg.key} colSpan={seg.span} className="p-1.5 border-r border-slate-100">
                                   <button
                                     type="button"
-                                    onClick={() => setCalSelectedStay({ stay: st, room: rm })}
-                                    title={`In-House: ${guestFirst} (${seg.span}N visible) • Click to Manage / Check-Out`}
-                                    className="w-full py-2 px-2.5 rounded-xl bg-gradient-to-b from-slate-800 to-slate-950 hover:from-slate-700 hover:to-slate-900 text-white text-[10.5px] font-black flex items-center justify-between gap-1.5 shadow-[0_5px_12px_-3px_rgba(15,23,42,0.4),inset_0_1px_0_rgba(255,255,255,0.2)] hover:-translate-y-0.5 hover:shadow-[0_8px_18px_-4px_rgba(15,23,42,0.45)] transition-all cursor-pointer"
+                                    onClick={() => setCalSelectedStay({ stay: st, room: rm, isOverdue })}
+                                    title={`${isOverdue ? 'OVERDUE' : isCheckedOut ? 'Checked Out' : 'In-House'}: ${guestFirst} • Click to Manage / Check-Out`}
+                                    className={`w-full py-2 px-2.5 rounded-xl text-[10.5px] font-black flex items-center justify-between gap-1.5 transition-all cursor-pointer ${barClass}`}
                                   >
                                     <span className="flex items-center gap-1.5 truncate">
-                                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dueAmt > 0 ? 'bg-amber-400' : 'bg-emerald-400'}`} />
+                                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isCheckedOut ? 'bg-slate-500' : isOverdue ? 'bg-amber-300 animate-pulse' : dueAmt > 0 ? 'bg-amber-400' : 'bg-emerald-400'}`} />
                                       <span className="truncate">{guestFirst}</span>
                                     </span>
-                                    <span className="text-[9px] px-1.5 py-0.2 rounded bg-white/15 text-slate-200 shrink-0">
-                                      {seg.span}N
+                                    <span className={`text-[8.5px] px-1.5 py-0.2 rounded shrink-0 ${isCheckedOut ? 'bg-white/70 text-slate-700' : isOverdue ? 'bg-amber-400 text-slate-950 font-black' : 'bg-white/15 text-slate-200'}`}>
+                                      {tagText}
                                     </span>
                                   </button>
                                 </td>
@@ -2936,10 +2988,16 @@ export default function Reservations({ initialView = null }) {
       {calSelectedStay && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4" onClick={() => setCalSelectedStay(null)}>
           <div className="bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-slate-200" onClick={(e) => e.stopPropagation()}>
-            <div className="p-5 bg-slate-950 text-white flex items-start justify-between">
+            <div className={`p-5 text-white flex items-start justify-between ${calSelectedStay.isOverdue ? 'bg-rose-950' : 'bg-slate-950'}`}>
               <div>
-                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-black uppercase">
-                  Room {calSelectedStay.room?.roomNumber} • In-House Stay
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                  calSelectedStay.isOverdue
+                    ? 'bg-amber-400 text-slate-950'
+                    : calSelectedStay.stay?.status === 'Checked Out'
+                    ? 'bg-slate-700 text-slate-200'
+                    : 'bg-emerald-500/20 text-emerald-300'
+                }`}>
+                  Room {calSelectedStay.room?.roomNumber} • {calSelectedStay.isOverdue ? 'OVERDUE IN-HOUSE' : calSelectedStay.stay?.status || 'In-House Stay'}
                 </span>
                 <h3 className="text-lg font-black mt-1">{calSelectedStay.stay?.guest?.fullName || 'Guest'}</h3>
                 <p className="text-xs text-slate-300 font-mono mt-0.5">{calSelectedStay.stay?.guest?.mobileNumber || '—'}</p>

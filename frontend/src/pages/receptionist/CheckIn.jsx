@@ -1172,7 +1172,7 @@ const CheckIn = () => {
     const fetchWaMedia = async () => {
       if (typeof document !== 'undefined' && document.hidden) return;
       try {
-        const res = await axios.get(`${API}/api/whatsapp/recent-media?hostelId=${encodeURIComponent(hostelId)}&limit=80&_t=${Date.now()}`);
+        const res = await axios.get(`${API}/api/whatsapp/recent-media?hostelId=${encodeURIComponent(hostelId)}&limit=1000&_t=${Date.now()}`);
         if (isMounted && res.data?.success) {
           const rawMedia = res.data.data || [];
           const sorted = [...rawMedia].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
@@ -2112,7 +2112,7 @@ const CheckIn = () => {
     if (!hostelId) return;
     setSyncingWaMedia(true);
     try {
-      const res = await axios.get(`${API}/api/whatsapp/recent-media?hostelId=${encodeURIComponent(hostelId)}&_t=${Date.now()}`);
+      const res = await axios.get(`${API}/api/whatsapp/recent-media?hostelId=${encodeURIComponent(hostelId)}&limit=1000&_t=${Date.now()}`);
       if (res.data?.success) {
         const rawMedia = res.data.data || [];
         const sorted = [...rawMedia].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
@@ -4591,7 +4591,7 @@ const CheckIn = () => {
                         </div>
                         <p className="text-[10px] font-bold text-gray-500 truncate flex items-center gap-1 mt-0.5">
                           <span className={`w-1.5 h-1.5 rounded-full ${waStatus === 'connected' ? 'bg-emerald-500 animate-pulse' : waStatus === 'connecting' ? 'bg-amber-500' : 'bg-rose-500'}`}></span>
-                          <span>{waStatus === 'connected' ? 'Live (Newest on top)' : waStatus === 'connecting' ? 'Connecting...' : 'Disconnected'}</span>
+                          <span>{waStatus === 'connected' ? 'Live • 3d Auto-Clean' : waStatus === 'connecting' ? 'Connecting...' : 'Disconnected'}</span>
                           {waPhone && <span className="text-gray-400">• +{waPhone}</span>}
                         </p>
                       </div>
@@ -4868,7 +4868,7 @@ const CheckIn = () => {
                           {filteredWa.length > waVisibleLimit && (
                             <button
                               type="button"
-                              onClick={() => setWaVisibleLimit((n) => n + 24)}
+                              onClick={() => setWaVisibleLimit((n) => n + 40)}
                               className="w-full py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-xs font-black cursor-pointer"
                             >
                               Load More Photos ({filteredWa.length - waVisibleLimit} remaining)

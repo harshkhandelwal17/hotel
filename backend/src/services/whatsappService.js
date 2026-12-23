@@ -474,9 +474,9 @@ const processIncomingMessage = async (sock, hostelId, msg, hostel) => {
         whatsappLastError: ''
       }).catch(() => {});
 
-      // Keep rolling media buffer healthy asynchronously
+      // Keep rolling media buffer healthy asynchronously (1,000-photo rolling inbox per property)
       setImmediate(() => {
-        maintainHostelMediaBuffer(hostelId, 250).catch(() => {});
+        maintainHostelMediaBuffer(hostelId, 1000).catch(() => {});
       });
 
       // Push instant real-time UI refresh to CheckIn WhatsApp Inbox
@@ -958,7 +958,7 @@ const startHostelWhatsApp = async (hostelId, options = {}) => {
         const sixHoursAgo = Math.floor(Date.now() / 1000) - (6 * 60 * 60);
         const recentMediaMsgs = (messages || [])
           .filter((m) => toUnixSeconds(m.messageTimestamp) >= sixHoursAgo)
-          .slice(-25);
+          .slice(-60);
         for (const msg of recentMediaMsgs) {
           await processIncomingMessage(sock, hostelId, msg, hostel).catch(() => {});
         }

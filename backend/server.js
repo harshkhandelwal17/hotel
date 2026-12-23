@@ -30,6 +30,10 @@ connectDB().then(async () => {
     const { initAllSavedWhatsAppSessions } = require('./src/services/whatsappService');
     initAllSavedWhatsAppSessions();
 
+    // Auto-start 3-day rolling WhatsApp inbox media cleanup
+    const { startScheduledCleanup } = require('./src/services/mediaCleanupService');
+    startScheduledCleanup();
+
     // Auto-start periodic OTA iCal sync runner
     const { initOtaScheduler } = require('./src/services/otaSyncScheduler');
     initOtaScheduler();

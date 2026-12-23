@@ -16,31 +16,41 @@ if (process.env.R2_ACCOUNT_ID && process.env.R2_ACCESS_KEY_ID && process.env.R2_
   });
 }
 
+const RETENTION_HOURS = 72; // Auto-clean inbox photos older than 3 days (72 hours)
+const MAX_INBOX_BUFFER = 1000;
+
 /**
- * Perform comprehensive cleanup of unused WhatsApp media:
- * 1. Collects all image URLs currently linked to Guests (idProofImage / idProofImageBack).
- * 2. Deletes unused WhatsAppMedia records and their corresponding physical files (Cloudflare R2 / Disk).
- * 3. Scans Cloudflare R2 bucket for orphaned wa- files and purges them.
+ * Perform comprehensive cleanup of WhatsApp inbox media while preserving Guest ID proofs:
+ * 1. Collects all image URLs currently linked to Guests (idProofImage / idProofImageBack) — NEVER deleted from storage.
+ * 2. Deletes expired/unused WhatsAppMedia records and unreferenced physical files (Cloudflare R2 / local uploads).
+ * 3. Prunes expired (3+ day old) 'used' inbox queue entries safely (keeps guest physical files 100% intact).
+ * 4. Scans Cloudflare R2 & local uploads for orphaned wa- files past retention and purges them.
  *
  * @param {Object} options
- * @param {number} options.olderThanHours - delete unused items older than this (default 24h)
+ * @param {number} options.olderThanHours - delete items older than this (default 72h = 3 days)
  * @param {boolean} options.forceAllUnused - if true, deletes ALL unused items regardless of age
+ * @param {boolean} options.pruneExpiredUsed - if true and !forceAllUnused, removes expired 'used' queue items from inbox
  */
-const cleanupUnusedMedia = async ({ olderThanHours = 24, forceAllUnused = false, hostelId = null } = {}) => {
-  console.log(`[MediaCleanup] 🧹 Starting cleanup (olderThanHours: ${olderThanHours}, forceAll: ${forceAllUnused}, hostel: ${hostelId || 'all'})...`);
+const cleanupUnusedMedia = async ({ olderThanHours = RETENTION_HOURS, forceAllUnused = false, pruneExpiredUsed = true, hostelId = null } = {}) => {
+  console.log(`[MediaCleanup] 🧹 Starting cleanup (olderThanHours: ${olderThanHours}, forceAll: ${forceAllUnused}, pruneUsed: ${pruneExpiredUsed}, hostel: ${hostelId || 'all'})...`);
 
   let deletedDbCount = 0;
   let deletedR2Count = 0;
+  let deletedLocalCount = 0;
   let protectedCount = 0;
 
   try {
-    // 1. Gather all protected URLs from Guests
-    const guests = await Guest.find({
+    // 1. Gather all permanently protected URLs from checked-in Guests
+    const guestQuery = {
       $or: [
         { idProofImage: { $exists: true, $ne: '' } },
         { idProofImageBack: { $exists: true, $ne: '' } }
       ]
-    }).select('idProofImage idProofImageBack');
+    };
+    if (hostelId) {
+      guestQuery.hostel = hostelId;
+    }
+    const guests = await Guest.find(guestQuery).select('idProofImage idProofImageBack').lean();
 
     const protectedKeys = new Set();
     const protectedUrls = new Set();
@@ -58,108 +68,156 @@ const cleanupUnusedMedia = async ({ olderThanHours = 24, forceAllUnused = false,
       }
     });
 
-    // 2. Also protect any WhatsAppMedia explicitly marked as used
-    const usedMedia = await WhatsAppMedia.find({ status: 'used' }).select('imageUrl');
-    usedMedia.forEach(m => {
-      if (m.imageUrl) {
-        protectedUrls.add(m.imageUrl);
-        const k = extractStorageKey(m.imageUrl);
-        if (k) protectedKeys.add(k);
-      }
-    });
+    const cutoff = new Date(Date.now() - olderThanHours * 60 * 60 * 1000);
 
-    // 3. Find target unused WhatsAppMedia records to delete
-    const query = { status: 'new' };
+    // 2. Find target unused WhatsAppMedia records to delete
+    const unusedQuery = { status: 'new' };
     if (hostelId) {
-      query.hostel = hostelId;
+      unusedQuery.hostel = hostelId;
     }
     if (!forceAllUnused) {
-      const cutoff = new Date(Date.now() - olderThanHours * 60 * 60 * 1000);
-      query.createdAt = { $lt: cutoff };
+      unusedQuery.createdAt = { $lt: cutoff };
     }
 
-    const unselectedMedia = await WhatsAppMedia.find(query);
+    const unselectedMedia = await WhatsAppMedia.find(unusedQuery);
 
     for (const media of unselectedMedia) {
       const key = extractStorageKey(media.imageUrl);
+      const isLinkedToGuest = protectedUrls.has(media.imageUrl) || (key && protectedKeys.has(key));
 
-      // Verify that this file is not actually in protected list
-      if (protectedUrls.has(media.imageUrl) || (key && protectedKeys.has(key))) {
-        await WhatsAppMedia.updateOne({ _id: media._id }, { status: 'used' });
+      if (isLinkedToGuest) {
+        if (forceAllUnused) {
+          await WhatsAppMedia.updateOne({ _id: media._id }, { status: 'used' });
+        } else {
+          // Past 3-day retention: remove from inbox queue while preserving guest physical file forever
+          await WhatsAppMedia.deleteOne({ _id: media._id });
+          deletedDbCount++;
+        }
         protectedCount++;
         continue;
       }
 
-      // Delete file from Cloudflare R2 / disk
+      // Not linked to any guest: delete file from Cloudflare R2 / disk and DB
       await deleteMediaFile(media.imageUrl);
-
-      // Remove from MongoDB
       await WhatsAppMedia.deleteOne({ _id: media._id });
       deletedDbCount++;
     }
 
-    // 4. Clean up truly orphaned files in Cloudflare R2 (only on global sweep so single-hostel disconnect never affects other hostels)
-    if (!hostelId && s3Client && process.env.R2_BUCKET_NAME) {
-      const r2RetentionMs = Math.max(olderThanHours, 48) * 60 * 60 * 1000;
-      let continuationToken = null;
+    // 3. Auto-prune expired (3+ days old) 'used' inbox thumbnails so busy hotels never stay cluttered
+    if (!forceAllUnused && pruneExpiredUsed) {
+      const expiredUsedQuery = {
+        status: 'used',
+        createdAt: { $lt: cutoff }
+      };
+      if (hostelId) {
+        expiredUsedQuery.hostel = hostelId;
+      }
+      const expiredUsedMedia = await WhatsAppMedia.find(expiredUsedQuery).select('_id imageUrl').lean();
 
-      do {
-        const listParams = {
-          Bucket: process.env.R2_BUCKET_NAME,
-          Prefix: 'hotel_pms_uploads/wa-'
-        };
-        if (continuationToken) {
-          listParams.ContinuationToken = continuationToken;
+      for (const media of expiredUsedMedia) {
+        const key = extractStorageKey(media.imageUrl);
+        const isLinkedToGuest = protectedUrls.has(media.imageUrl) || (key && protectedKeys.has(key));
+
+        if (!isLinkedToGuest) {
+          await deleteMediaFile(media.imageUrl);
+        } else {
+          protectedCount++;
         }
-
-        const listCmd = new ListObjectsV2Command(listParams);
-
-        const listRes = await s3Client.send(listCmd);
-        if (listRes.Contents && listRes.Contents.length > 0) {
-          for (const item of listRes.Contents) {
-            const r2Key = item.Key;
-
-            // If protected by Guest or used WhatsAppMedia, skip
-            if (protectedKeys.has(r2Key)) {
-              continue;
-            }
-
-            // Protect ANY still-active WhatsAppMedia inbox item (already pruned in Step 3 if expired)
-            const escapedKey = r2Key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            const activeMedia = await WhatsAppMedia.findOne({
-              imageUrl: { $regex: escapedKey }
-            }).select('_id').lean();
-            if (activeMedia) {
-              continue;
-            }
-
-            // Respect retention grace period before purging unreferenced R2 objects
-            if (item.LastModified && (Date.now() - new Date(item.LastModified).getTime()) < r2RetentionMs) {
-              continue;
-            }
-
-            // Truly orphaned and past retention -> Safe to delete from R2
-            try {
-              await s3Client.send(new DeleteObjectCommand({
-                Bucket: process.env.R2_BUCKET_NAME,
-                Key: r2Key
-              }));
-              deletedR2Count++;
-            } catch (delErr) {
-              console.warn(`[MediaCleanup] Failed to delete R2 key ${r2Key}:`, delErr.message);
-            }
-          }
-        }
-
-        continuationToken = listRes.NextContinuationToken;
-      } while (continuationToken);
+        await WhatsAppMedia.deleteOne({ _id: media._id });
+        deletedDbCount++;
+      }
     }
 
-    console.log(`[MediaCleanup] ✅ Safe cleanup finished: Deleted DB: ${deletedDbCount}, Deleted R2/Disk: ${deletedR2Count}, Protected: ${protectedCount}`);
+    // 4. Clean up truly orphaned files in Cloudflare R2 & local uploads (only on global sweep)
+    if (!hostelId) {
+      const fs = require('fs');
+      const r2RetentionMs = Math.max(olderThanHours, RETENTION_HOURS) * 60 * 60 * 1000;
+
+      // Also collect all active WhatsAppMedia URLs/keys in bulk so Step 4 avoids per-item DB queries
+      const activeInbox = await WhatsAppMedia.find({}).select('imageUrl').lean();
+      const activeInboxKeys = new Set();
+      const activeInboxUrls = new Set();
+      activeInbox.forEach(m => {
+        if (m.imageUrl) {
+          activeInboxUrls.add(m.imageUrl);
+          const k = extractStorageKey(m.imageUrl);
+          if (k) activeInboxKeys.add(k);
+        }
+      });
+
+      if (s3Client && process.env.R2_BUCKET_NAME) {
+        let continuationToken = null;
+
+        do {
+          const listParams = {
+            Bucket: process.env.R2_BUCKET_NAME,
+            Prefix: 'hotel_pms_uploads/wa-'
+          };
+          if (continuationToken) {
+            listParams.ContinuationToken = continuationToken;
+          }
+
+          const listCmd = new ListObjectsV2Command(listParams);
+          const listRes = await s3Client.send(listCmd);
+          if (listRes.Contents && listRes.Contents.length > 0) {
+            for (const item of listRes.Contents) {
+              const r2Key = item.Key;
+
+              if (protectedKeys.has(r2Key) || activeInboxKeys.has(r2Key)) {
+                continue;
+              }
+
+              if (item.LastModified && (Date.now() - new Date(item.LastModified).getTime()) < r2RetentionMs) {
+                continue;
+              }
+
+              try {
+                await s3Client.send(new DeleteObjectCommand({
+                  Bucket: process.env.R2_BUCKET_NAME,
+                  Key: r2Key
+                }));
+                deletedR2Count++;
+              } catch (delErr) {
+                console.warn(`[MediaCleanup] Failed to delete R2 key ${r2Key}:`, delErr.message);
+              }
+            }
+          }
+
+          continuationToken = listRes.NextContinuationToken;
+        } while (continuationToken);
+      }
+
+      // Sweep stale orphaned local /uploads/wa-* files older than 3 days
+      const uploadsDir = path.join(__dirname, '../../uploads');
+      if (fs.existsSync(uploadsDir)) {
+        const files = await fs.promises.readdir(uploadsDir).catch(() => []);
+        for (const file of files) {
+          if (!file.startsWith('wa-')) continue;
+          const localUrl = `/uploads/${file}`;
+          if (protectedUrls.has(localUrl) || activeInboxUrls.has(localUrl)) continue;
+          // Also check if any URL ending with this filename is protected
+          let matchedProtected = false;
+          for (const k of protectedKeys) {
+            if (k.endsWith(file)) { matchedProtected = true; break; }
+          }
+          if (matchedProtected) continue;
+
+          const filePath = path.join(uploadsDir, file);
+          const stat = await fs.promises.stat(filePath).catch(() => null);
+          if (stat && (Date.now() - stat.mtimeMs) >= r2RetentionMs) {
+            await fs.promises.unlink(filePath).catch(() => {});
+            deletedLocalCount++;
+          }
+        }
+      }
+    }
+
+    console.log(`[MediaCleanup] ✅ 3-day cleanup finished: Deleted DB: ${deletedDbCount}, R2: ${deletedR2Count}, Local: ${deletedLocalCount}, Protected Guest Files: ${protectedCount}`);
     return {
       success: true,
       deletedDbCount,
       deletedR2Count,
+      deletedLocalCount,
       protectedCount
     };
   } catch (err) {
@@ -171,12 +229,12 @@ const cleanupUnusedMedia = async ({ olderThanHours = 24, forceAllUnused = false,
 /**
  * Rolling FIFO Buffer:
  * Automatically ensures that the number of WhatsApp inbox images for a hotel
- * never exceeds maxBuffer (default 50).
- * When new images arrive, the oldest bottom images beyond 50 are automatically
- * removed from the queue so new photos can always arrive at the top.
- * Any photos linked to checked-in guests remain 100% permanently protected in Cloudflare R2!
+ * never exceeds maxBuffer (default 1000).
+ * When new images arrive beyond maxBuffer, oldest 'used' entries are evicted first,
+ * followed by oldest unused entries — keeping recent incoming photos safe at the top.
+ * Any photos linked to checked-in guests remain 100% permanently protected in Cloudflare R2 / Disk!
  */
-const maintainHostelMediaBuffer = async (hostelId, maxBuffer = 250) => {
+const maintainHostelMediaBuffer = async (hostelId, maxBuffer = MAX_INBOX_BUFFER) => {
   if (!hostelId) return { purgedCount: 0 };
 
   try {
@@ -185,15 +243,19 @@ const maintainHostelMediaBuffer = async (hostelId, maxBuffer = 250) => {
       hostel: hostelId
     })
       .sort({ createdAt: -1 })
-      .select('_id imageUrl status');
+      .select('_id imageUrl status')
+      .lean();
 
-    // If count is within limit, nothing to purge
     if (allMedia.length <= maxBuffer) {
       return { purgedCount: 0 };
     }
 
-    // 2. Identify the overflow items at the bottom (oldest ones beyond maxBuffer)
-    const excessItems = allMedia.slice(maxBuffer);
+    // 2. Evict oldest 'used' items first so unattached 'new' photos stay longest
+    const overflowCount = allMedia.length - maxBuffer;
+    const oldestFirst = [...allMedia].reverse();
+    const usedOldest = oldestFirst.filter(item => item.status === 'used');
+    const newOldest = oldestFirst.filter(item => item.status !== 'used');
+    const excessItems = [...usedOldest, ...newOldest].slice(0, overflowCount);
 
     // 3. Collect all protected image URLs from checked-in guests
     const guests = await Guest.find({
@@ -225,12 +287,10 @@ const maintainHostelMediaBuffer = async (hostelId, maxBuffer = 250) => {
       const isLinkedToGuest = protectedUrls.has(item.imageUrl) || (key && protectedKeys.has(key));
 
       if (isLinkedToGuest) {
-        // Physical file in Cloudflare R2 / disk is 100% PRESERVED for the guest!
-        // We only remove the intake queue record from WhatsAppMedia so the inbox stays within 50 items.
+        // Physical file is 100% PRESERVED for the guest; only trim inbox queue entry
         await WhatsAppMedia.deleteOne({ _id: item._id }).catch(() => {});
         purgedCount++;
       } else {
-        // Not used by any guest (unrelated/spam/abandoned): Safe to remove from storage and DB
         await deleteMediaFile(item.imageUrl).catch(() => {});
         await WhatsAppMedia.deleteOne({ _id: item._id }).catch(() => {});
         purgedCount++;
@@ -238,7 +298,7 @@ const maintainHostelMediaBuffer = async (hostelId, maxBuffer = 250) => {
     }
 
     if (purgedCount > 0) {
-      console.log(`[WhatsApp Rolling Buffer] 🔄 Auto-purged ${purgedCount} excess bottom photos for Hostel ${hostelId}. (Maintained top ${maxBuffer} newest photos).`);
+      console.log(`[WhatsApp Rolling Buffer] 🔄 Auto-trimmed ${purgedCount} excess oldest photos for Hostel ${hostelId} (Cap: ${maxBuffer}).`);
     }
 
     return { purgedCount };
@@ -249,19 +309,26 @@ const maintainHostelMediaBuffer = async (hostelId, maxBuffer = 250) => {
 };
 
 /**
- * Scheduled cleanup (Safe 7-day retention, no boot deletion)
+ * Scheduled automatic cleanup (3-day / 72-hour rolling retention)
  */
 let intervalHandle = null;
 const startScheduledCleanup = () => {
   if (intervalHandle) return;
 
-  // Repeat once every 24 hours (Safe 7-day retention, NEVER on boot)
-  const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000;
+  // Initial backlog sweep 45s after boot (non-blocking)
+  setTimeout(() => {
+    cleanupUnusedMedia({ olderThanHours: RETENTION_HOURS, forceAllUnused: false, pruneExpiredUsed: true }).catch(err => {
+      console.warn('[MediaCleanup] Boot sweep notice:', err.message);
+    });
+  }, 45 * 1000);
+
+  // Repeat every 6 hours so hotels never hit limits across busy multi-day check-ins
+  const SIX_HOURS = 6 * 60 * 60 * 1000;
   intervalHandle = setInterval(() => {
-    cleanupUnusedMedia({ olderThanHours: 24 * 7, forceAllUnused: false }).catch(err => {
+    cleanupUnusedMedia({ olderThanHours: RETENTION_HOURS, forceAllUnused: false, pruneExpiredUsed: true }).catch(err => {
       console.warn('[MediaCleanup] Periodic cleanup notice:', err.message);
     });
-  }, TWENTY_FOUR_HOURS);
+  }, SIX_HOURS);
 };
 
 module.exports = {

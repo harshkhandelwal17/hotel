@@ -148,8 +148,8 @@ exports.getRecentMedia = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Hostel context required' });
     }
 
-    // Return recent media items without artificial 50-item ceiling
-    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 150, 10), 300);
+    // Support up to 1,000 recent WhatsApp inbox items per property (auto-cleaned after 3 days)
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 500, 10), 1000);
     const media = await WhatsAppMedia.find({
       hostel: hostelId
     })
@@ -163,6 +163,8 @@ exports.getRecentMedia = async (req, res, next) => {
     res.status(200).json({ 
       success: true, 
       count: media.length, 
+      retentionDays: 3,
+      maxBuffer: 1000,
       whatsappStatus: statusInfo.status || 'disconnected',
       isLiveConnected: statusInfo.status === 'connected',
       phone: statusInfo.phone || '',

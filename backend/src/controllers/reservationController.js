@@ -441,19 +441,23 @@ exports.getReservationCalendar = async (req, res, next) => {
     const end = new Date(start.getTime() + numDays * 24 * 60 * 60 * 1000);
 
     const [rooms, stays, reservations] = await Promise.all([
-      Room.find(baseFilter).sort({ floor: 1, roomNumber: 1 }).lean(),
+      Room.find({ ...baseFilter, status: { $ne: 'Inactive' } }).sort({ floor: 1, roomNumber: 1 }).lean(),
       Stay.find({
         ...baseFilter,
-        status: { $in: OPEN_STAY_STATUSES },
+        status: { $ne: 'Cancelled' },
         checkInDate: { $lt: end },
-        expectedCheckOutDate: { $gt: start }
+        $or: [
+          { status: { $in: OPEN_STAY_STATUSES } },
+          { actualCheckOutDate: { $gte: start } },
+          { actualCheckOutDate: null, expectedCheckOutDate: { $gt: start } }
+        ]
       })
         .populate('guest', 'fullName mobileNumber')
-        .select('bookingNumber guest room checkInDate expectedCheckOutDate status totalAmount paidAmount')
+        .select('bookingNumber guest room checkInDate expectedCheckOutDate actualCheckOutDate status totalAmount paidAmount durationOption isGroupBooking groupName')
         .lean(),
       Reservation.find({
         ...baseFilter,
-        status: { $in: ['Confirmed', 'Tentative', 'Checked-In'] },
+        status: { $in: ['Confirmed', 'Tentative'] },
         checkInDate: { $lt: end },
         checkOutDate: { $gt: start }
       })
