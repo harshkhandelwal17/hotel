@@ -1,5 +1,5 @@
 import React, { useState, useContext } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
 import { Eye, EyeOff, ArrowRight, Hexagon, ShieldCheck } from 'lucide-react';
 
@@ -142,7 +142,10 @@ const Login = () => {
           </form>
 
           <p className="text-center text-xs text-slate-400 mt-10 font-medium">
-            NXHotel Enterprise SaaS • Secure Access
+            NXHotel Enterprise SaaS • Secure Access •{' '}
+            <Link to="/privacy-policy" className="text-slate-600 hover:text-slate-900 underline font-semibold">
+              Privacy Policy
+            </Link>
           </p>
         </div>
       </div>

@@ -448,7 +448,11 @@ exports.getStays = async (req, res, next) => {
     const filter = await getHostelFilter(req.user, req.query.hostel);
 
     if (req.query.status) {
-      filter.status = req.query.status;
+      if (req.query.status === 'open') {
+        filter.status = { $in: ['Active', 'Checkout Due', 'Overdue'] };
+      } else {
+        filter.status = req.query.status;
+      }
     }
 
     // Ultra-fast lightweight mode for background checkout bell / status polling
@@ -3166,7 +3170,7 @@ exports.groupAddCharge = async (req, res, next) => {
 
     res.status(201).json({
       success: true,
-      message: `Added ₹${amt.toLocaleString('en-IN')} (${String(title).trim()}) to ${leaderStay.groupName || 'group'} folio!`
+      message: `Added ₹${amt.toLocaleString('en-IN')} (${String(title).trim()}) to ${openLeader.groupName || 'group'} folio!`
     });
   } catch (error) {
     sendError(res, next, error);

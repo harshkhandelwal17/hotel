@@ -1,0 +1,64 @@
+{
+  "expo": {
+    "name": "NXHotel PMS",
+    "slug": "nxhotel-pms",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "scheme": "nxhotel",
+    "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0F172A"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.nexisparkx.nxhotel",
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Capture guest Photo ID cards (Aadhaar, Passport, DL) for AI auto-fill during hotel check-in.",
+        "NSPhotoLibraryUsageDescription": "Select guest ID card photos or property images from your gallery.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.nexisparkx.nxhotel",
+      "versionCode": 2,
+      "edgeToEdgeEnabled": true,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0F172A"
+      },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.RECORD_AUDIO"
+      ],
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "plugins": [
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow NXHotel to access photos for guest ID verification.",
+          "cameraPermission": "Allow NXHotel to use camera to scan guest ID cards."
+        }
+      ],
+      "expo-asset",
+      "expo-font",
+      "expo-status-bar"
+    ],
+    "extra": {
+      "defaultApiUrl": "https://nxhotel.nexisparkx.com",
+      "eas": {
+        "projectId": "82079eea-a450-46f3-8105-d8ba0fd7ae49"
+      }
+    },
+    "owner": "nexisparkx"
+  }
+}

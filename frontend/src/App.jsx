@@ -32,6 +32,7 @@ const OtaSyncPage = lazyWithRetry(() => import('./pages/admin/OtaSyncPage'));
 const BanquetHalls = lazyWithRetry(() => import('./pages/receptionist/BanquetHalls'));
 const WebsiteBuilder = lazyWithRetry(() => import('./pages/admin/WebsiteBuilder'));
 const HotelWebsite = lazyWithRetry(() => import('./pages/public/HotelWebsite'));
+const PrivacyPolicy = lazyWithRetry(() => import('./pages/public/PrivacyPolicy'));
 const SuperAdminDashboard = lazyWithRetry(() => import('./pages/admin/SuperAdminDashboard'));
 const PoliceDashboard = lazyWithRetry(() => import('./pages/police/PoliceDashboard'));
 const SalesDashboard = lazyWithRetry(() => import('./pages/sales/SalesDashboard'));
@@ -71,6 +72,8 @@ function App() {
               <RouteErrorBoundary>
                 <Suspense fallback={<div className="flex items-center justify-center h-screen w-screen bg-[#FAF8F5]"><div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#1F2421]"></div></div>}>
                   <Routes>
+                    <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+                    <Route path="/privacy" element={<PrivacyPolicy />} />
                     <Route path="/site/:slug/*" element={<HotelWebsite />} />
                     <Route path="/*" element={<HotelWebsite customDomainHost={customDomainHost} />} />
                   </Routes>
@@ -92,6 +95,8 @@ function App() {
         <Suspense fallback={<div className="flex items-center justify-center h-screen w-screen bg-[#F9FAFB]"><div className="animate-spin rounded-full h-10 w-10 border-b-2 border-black"></div></div>}>
           <Routes>
           <Route path="/login" element={<Login />} />
+          <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+          <Route path="/privacy" element={<PrivacyPolicy />} />
           <Route path="/site/:slug/*" element={<HotelWebsite />} />
 
           {/* Shared staff routes (Only for receptionists and hotel admins) */}
