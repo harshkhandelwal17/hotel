@@ -15,7 +15,7 @@ let onUnauthorizedCallback = null;
 
 export const api = axios.create({
   baseURL: currentBaseUrl,
-  timeout: 22000,
+  timeout: 15000,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -123,8 +123,27 @@ export async function uploadImageMultipart(localUri, fieldName = 'image') {
 
 const swrCache = new Map();
 const inflightMap = new Map();
+const DISK_CACHE_PREFIX = 'nx_swr_';
 
-export function getCachedSync(key, maxAgeMs = 60000) {
+export async function hydrateCacheFromStorage() {
+  try {
+    const keys = await AsyncStorage.getAllKeys();
+    const targetKeys = (keys || []).filter((k) => k.startsWith(DISK_CACHE_PREFIX));
+    if (targetKeys.length === 0) return;
+    const pairs = await AsyncStorage.multiGet(targetKeys);
+    pairs.forEach(([fullKey, raw]) => {
+      if (!raw) return;
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.data !== undefined) {
+          swrCache.set(fullKey.slice(DISK_CACHE_PREFIX.length), parsed);
+        }
+      } catch (_) {}
+    });
+  } catch (_) {}
+}
+
+export function getCachedSync(key, maxAgeMs = 24 * 3600 * 1000) {
   const entry = swrCache.get(key);
   if (!entry) return null;
   if (Date.now() - entry.ts > maxAgeMs) return null;
@@ -134,6 +153,12 @@ export function getCachedSync(key, maxAgeMs = 60000) {
 export function clearMemoryCache(prefix = '') {
   if (!prefix) {
     swrCache.clear();
+    AsyncStorage.getAllKeys()
+      .then((keys) => {
+        const del = (keys || []).filter((k) => k.startsWith(DISK_CACHE_PREFIX));
+        if (del.length > 0) AsyncStorage.multiRemove(del).catch(() => {});
+      })
+      .catch(() => {});
     return;
   }
   for (const k of swrCache.keys()) {
@@ -141,7 +166,7 @@ export function clearMemoryCache(prefix = '') {
   }
 }
 
-export async function cachedFetch(key, fetcher, { ttlMs = 10000, force = false } = {}) {
+export async function cachedFetch(key, fetcher, { ttlMs = 30000, force = false } = {}) {
   if (!force) {
     const existing = swrCache.get(key);
     if (existing && Date.now() - existing.ts < ttlMs) {
@@ -154,7 +179,9 @@ export async function cachedFetch(key, fetcher, { ttlMs = 10000, force = false }
   const promise = Promise.resolve()
     .then(fetcher)
     .then((data) => {
-      swrCache.set(key, { data, ts: Date.now() });
+      const payload = { data, ts: Date.now() };
+      swrCache.set(key, payload);
+      AsyncStorage.setItem(`${DISK_CACHE_PREFIX}${key}`, JSON.stringify(payload)).catch(() => {});
       return data;
     })
     .finally(() => {
@@ -172,6 +199,7 @@ export async function fetchOpenStays(hostelQueryParam = '', { lite = false, forc
       const statuses = ['Active', 'Checkout Due', 'Overdue'];
       const baseParts = [];
       if (lite) baseParts.push('lite=true');
+      else baseParts.push('listMode=true');
       if (hostelQueryParam) baseParts.push(`hostel=${encodeURIComponent(hostelQueryParam)}`);
 
       const results = await Promise.all(
@@ -195,7 +223,7 @@ export async function fetchOpenStays(hostelQueryParam = '', { lite = false, forc
         return tB - tA;
       });
     },
-    { ttlMs: 10000, force }
+    { ttlMs: 30000, force }
   );
 }
 

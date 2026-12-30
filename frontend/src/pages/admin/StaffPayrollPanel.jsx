@@ -16,8 +16,13 @@ import {
   History,
   Printer,
   Share2,
-  Shield
+  Shield,
+  Sliders,
+  ChevronDown,
+  ChevronUp,
+  Download
 } from 'lucide-react';
+import PayrollRulesTab from './PayrollRulesTab';
 
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
 
@@ -55,13 +60,18 @@ function todayDateValue() {
 }
 
 export default function StaffPayrollPanel({ hostels = [] }) {
-  const [subTab, setSubTab] = useState('salary'); // 'salary' | 'attendance'
+  const [subTab, setSubTab] = useState('salary'); // 'salary' | 'attendance' | 'rules'
+  const [selectedHostel, setSelectedHostel] = useState('all');
   const [month, setMonth] = useState(currentMonthValue);
   const [attDate, setAttDate] = useState(todayDateValue);
   const [rows, setRows] = useState([]);
   const [attRows, setAttRows] = useState([]);
+  const [rules, setRules] = useState([]);
+  const [expandedBreakdown, setExpandedBreakdown] = useState({});
+  const [showEmpOverrides, setShowEmpOverrides] = useState(false);
   const [summary, setSummary] = useState({
     totalBase: 0,
+    totalOvertime: 0,
     totalAddons: 0,
     totalDeductions: 0,
     totalNet: 0,
@@ -94,32 +104,54 @@ export default function StaffPayrollPanel({ hostels = [] }) {
   const fetchPayroll = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await axios.get(`${API}/api/staff-payroll/monthly?month=${month}`);
+      const hostelParam = selectedHostel !== 'all' ? `&hostel=${selectedHostel}` : '';
+      const res = await axios.get(`${API}/api/staff-payroll/monthly?month=${month}${hostelParam}`);
       setRows(res.data?.data || []);
       setSummary(res.data?.summary || {});
+      if (Array.isArray(res.data?.rules)) setRules(res.data.rules);
     } catch (err) {
       console.error('Payroll fetch error:', err);
     } finally {
       setLoading(false);
     }
-  }, [month]);
+  }, [month, selectedHostel]);
+
+  const fetchRulesOnly = useCallback(async () => {
+    try {
+      setLoading(true);
+      const hostelQ = selectedHostel !== 'all' ? `?hostel=${selectedHostel}` : '';
+      const res = await axios.get(`${API}/api/staff-payroll/rules${hostelQ}`);
+      setRules(res.data?.data || []);
+    } catch (err) {
+      console.error('Rules fetch error:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedHostel]);
 
   const fetchDailyAttendance = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await axios.get(`${API}/api/staff-payroll/attendance?date=${attDate}`);
-      setAttRows(res.data?.data || []);
+      const hostelParam = selectedHostel !== 'all' ? `&hostel=${selectedHostel}` : '';
+      const hostelQ = selectedHostel !== 'all' ? `?hostel=${selectedHostel}` : '';
+      const [attRes, rulesRes] = await Promise.all([
+        axios.get(`${API}/api/staff-payroll/attendance?date=${attDate}${hostelParam}`),
+        axios.get(`${API}/api/staff-payroll/rules${hostelQ}`)
+      ]);
+      setAttRows(attRes.data?.data || []);
+      if (Array.isArray(rulesRes.data?.data)) setRules(rulesRes.data.data);
     } catch (err) {
       console.error('Attendance fetch error:', err);
     } finally {
       setLoading(false);
     }
-  }, [attDate]);
+  }, [attDate, selectedHostel]);
 
   useEffect(() => {
     if (subTab === 'salary') fetchPayroll();
-    else fetchDailyAttendance();
-  }, [subTab, fetchPayroll, fetchDailyAttendance]);
+    else if (subTab === 'attendance') fetchDailyAttendance();
+    else fetchRulesOnly();
+  }, [subTab, fetchPayroll, fetchDailyAttendance, fetchRulesOnly]);
 
   const openHistoryModal = async (emp, targetMonth = month) => {
     setHistoryLoading(true);
@@ -139,9 +171,14 @@ export default function StaffPayrollPanel({ hostels = [] }) {
     }
   };
 
-  const handleMarkAttendance = async (employeeId, dateStr, status, refreshHistory = false) => {
+  const handleMarkAttendance = async (employeeId, dateStr, status, refreshHistory = false, extras = {}) => {
     try {
-      await axios.post(`${API}/api/staff-payroll/attendance`, { employeeId, date: dateStr, status });
+      await axios.post(`${API}/api/staff-payroll/attendance`, {
+        employeeId,
+        date: dateStr,
+        status,
+        ...extras
+      });
       if (subTab === 'attendance') fetchDailyAttendance();
       else fetchPayroll();
       if (refreshHistory && historyModal) {
@@ -152,7 +189,99 @@ export default function StaffPayrollPanel({ hostels = [] }) {
     }
   };
 
+  const handleBulkMarkPresent = async () => {
+    try {
+      const payload = {
+        date: attDate,
+        status: 'P',
+        overwriteExisting: false
+      };
+      if (selectedHostel !== 'all') payload.hostel = selectedHostel;
+      const res = await axios.post(`${API}/api/staff-payroll/attendance/bulk`, payload);
+      alert(`Marked ${res.data?.updatedCount || 0} unmarked employee(s) Present for ${attDate}.`);
+      fetchDailyAttendance();
+    } catch (err) {
+      alert(err.response?.data?.message || 'Bulk mark failed');
+    }
+  };
+
+  const handleExportCsv = () => {
+    if (!rows.length) return;
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const headers = [
+      'Employee',
+      'Phone',
+      'Designation',
+      'Property',
+      'Rule Applied',
+      'Monthly Base',
+      'Eligible Days',
+      'Present',
+      'Half Day',
+      'Leave',
+      'Week Off',
+      'OT Hours',
+      'Late Days',
+      'Earned Base',
+      'OT Pay',
+      'Auto Additions',
+      'Manual Add-ons',
+      'Att & Late Cut',
+      'Auto Deductions',
+      'Manual Deductions',
+      'Net Payable',
+      'Paid Amount',
+      'Balance Due',
+      'Status'
+    ];
+    const csvRows = [headers.map(esc).join(',')];
+    rows.forEach((p) => {
+      const emp = p.employee || {};
+      const att = p.attendanceSummary || {};
+      const autoAdd = (p.autoAdditions || []).reduce((s, x) => s + (Number(x.amount) || 0), 0);
+      const manAdd = (p.addons || []).reduce((s, x) => s + (Number(x.amount) || 0), 0);
+      const autoDed = (p.autoDeductions || []).reduce((s, x) => s + (Number(x.amount) || 0), 0);
+      const manDed = (p.deductions || []).reduce((s, x) => s + (Number(x.amount) || 0), 0);
+      const attLateCut = (p.attendanceDeduction || 0) + (p.latePenalty || 0);
+      const bal = Math.max(0, (p.netSalary || 0) - (p.paidAmount || 0));
+      csvRows.push([
+        emp.name || '',
+        emp.phone || '',
+        emp.designation || '',
+        emp.hostel?.name || '',
+        p.ruleApplied?.ruleName || 'Default Rule',
+        p.baseSalary || 0,
+        `${p.eligibleDays ?? p.daysInMonth}/${p.daysInMonth || 30}`,
+        att.present || 0,
+        att.halfDay || 0,
+        att.leave || 0,
+        att.weekOff || 0,
+        att.totalOvertimeHours || 0,
+        att.lateCount || 0,
+        p.proRataBase ?? p.baseSalary ?? 0,
+        p.overtimePay || 0,
+        autoAdd,
+        manAdd,
+        attLateCut,
+        autoDed,
+        manDed,
+        p.netSalary || 0,
+        p.paidAmount || 0,
+        bal,
+        p.status || 'Unpaid'
+      ].map(esc).join(','));
+    });
+    const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `payroll-${month}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const openCreateEmp = () => {
+    setShowEmpOverrides(false);
     setEmpModal({
       mode: 'create',
       data: {
@@ -165,6 +294,10 @@ export default function StaffPayrollPanel({ hostels = [] }) {
         idProofNumber: '',
         emergencyContact: '',
         baseSalary: '',
+        payrollRule: '',
+        shiftHoursOverride: '',
+        customDailyRate: '',
+        overtimeHourlyOverride: '',
         joiningDate: todayDateValue(),
         notes: ''
       }
@@ -172,6 +305,7 @@ export default function StaffPayrollPanel({ hostels = [] }) {
   };
 
   const openEditEmp = (emp) => {
+    setShowEmpOverrides(Boolean(emp.shiftHoursOverride || emp.customDailyRate || emp.overtimeHourlyOverride));
     const jd = emp.joiningDate ? String(emp.joiningDate).slice(0, 10) : todayDateValue();
     setEmpModal({
       mode: 'edit',
@@ -186,6 +320,10 @@ export default function StaffPayrollPanel({ hostels = [] }) {
         idProofNumber: emp.idProofNumber || '',
         emergencyContact: emp.emergencyContact || '',
         baseSalary: String(emp.baseSalary ?? 0),
+        payrollRule: emp.payrollRule?._id || emp.payrollRule || '',
+        shiftHoursOverride: emp.shiftHoursOverride ? String(emp.shiftHoursOverride) : '',
+        customDailyRate: emp.customDailyRate ? String(emp.customDailyRate) : '',
+        overtimeHourlyOverride: emp.overtimeHourlyOverride ? String(emp.overtimeHourlyOverride) : '',
         joiningDate: jd,
         notes: emp.notes || ''
       }
@@ -199,7 +337,11 @@ export default function StaffPayrollPanel({ hostels = [] }) {
     try {
       const payload = {
         ...empModal.data,
-        baseSalary: Math.max(0, Number(empModal.data.baseSalary) || 0)
+        baseSalary: Math.max(0, Number(empModal.data.baseSalary) || 0),
+        payrollRule: empModal.data.payrollRule || null,
+        shiftHoursOverride: empModal.data.shiftHoursOverride ? Number(empModal.data.shiftHoursOverride) : null,
+        customDailyRate: empModal.data.customDailyRate ? Number(empModal.data.customDailyRate) : null,
+        overtimeHourlyOverride: empModal.data.overtimeHourlyOverride ? Number(empModal.data.overtimeHourlyOverride) : null
       };
       if (empModal.mode === 'create') {
         await axios.post(`${API}/api/staff-payroll/employees`, payload);
@@ -329,19 +471,53 @@ export default function StaffPayrollPanel({ hostels = [] }) {
             >
               <Clock size={12} /> Daily Attendance
             </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('rules')}
+              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                subTab === 'rules' ? 'bg-indigo-600 text-white' : 'text-slate-600'
+              }`}
+            >
+              <Sliders size={12} /> Salary Rules
+            </button>
           </div>
 
+          {hostels.length > 1 && (
+            <select
+              value={selectedHostel}
+              onChange={(e) => setSelectedHostel(e.target.value)}
+              className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none cursor-pointer"
+            >
+              <option value="all">All Properties ({hostels.length})</option>
+              {hostels.map((h) => (
+                <option key={h._id} value={h._id}>{h.name}</option>
+              ))}
+            </select>
+          )}
+
           {subTab === 'salary' ? (
-            <div className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl">
-              <Calendar size={14} className="text-slate-500" />
-              <input
-                type="month"
-                value={month}
-                onChange={(e) => setMonth(e.target.value)}
-                className="bg-transparent text-xs font-bold text-slate-800 outline-none"
-              />
-            </div>
-          ) : (
+            <>
+              <div className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl">
+                <Calendar size={14} className="text-slate-500" />
+                <input
+                  type="month"
+                  value={month}
+                  onChange={(e) => setMonth(e.target.value)}
+                  className="bg-transparent text-xs font-bold text-slate-800 outline-none"
+                />
+              </div>
+              {rows.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  title="Export monthly payroll to CSV"
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
+                >
+                  <Download size={13} /> CSV
+                </button>
+              )}
+            </>
+          ) : subTab === 'attendance' ? (
             <div className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl">
               <Calendar size={14} className="text-slate-500" />
               <input
@@ -351,7 +527,7 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                 className="bg-transparent text-xs font-bold text-slate-800 outline-none"
               />
             </div>
-          )}
+          ) : null}
 
           <button
             type="button"
@@ -363,14 +539,23 @@ export default function StaffPayrollPanel({ hostels = [] }) {
         </div>
       </div>
 
-      {subTab === 'attendance' ? (
+      {subTab === 'rules' ? (
+        <PayrollRulesTab rules={rules} hostels={hostels} onRefresh={fetchRulesOnly} />
+      ) : subTab === 'attendance' ? (
         <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
-            <h3 className="text-sm font-black text-slate-900">Daily Attendance Register — {attDate}</h3>
-            <div className="flex flex-wrap gap-2 text-[11px] font-semibold text-slate-600">
-              <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700">P = Present (Full Day)</span>
-              <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800">HD = Half Day (0.5x Deduct)</span>
-              <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-700">L = Leave / Absent (1x Deduct)</span>
+            <h3 className="text-sm font-black text-slate-900">Daily Attendance, Overtime &amp; Late Log — {attDate}</h3>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600">
+              <button
+                type="button"
+                onClick={handleBulkMarkPresent}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold hover:bg-emerald-700 cursor-pointer"
+              >
+                <CheckCircle2 size={12} /> Mark Unmarked Present
+              </button>
+              <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700">P = Full Day</span>
+              <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800">HD = Half Day</span>
+              <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-700">L = Leave</span>
               <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-700">WO = Paid Week Off</span>
             </div>
           </div>
@@ -382,36 +567,146 @@ export default function StaffPayrollPanel({ hostels = [] }) {
             <div className="divide-y divide-slate-100">
               {attRows.map((item) => {
                 const emp = item.employee;
+                const curSt = item.status === 'UNMARKED' ? 'P' : item.status;
+                const curOt = Number(item.overtimeHours) || 0;
+                const curLate = Number(item.lateMinutes) || (item.isLate ? 20 : 0);
                 return (
-                  <div key={emp._id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-bold text-slate-900">{emp.name}</span>
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700">{emp.designation}</span>
+                  <div key={emp._id} className="py-3.5 space-y-2.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-slate-900">{emp.name}</span>
+                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700">{emp.designation}</span>
+                          {emp.payrollRule?.name && (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700">{emp.payrollRule.name}</span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-500">Joined: {emp.joiningDate ? String(emp.joiningDate).slice(0, 10) : '—'} • Base ₹{(emp.baseSalary || 0).toLocaleString('en-IN')}</p>
                       </div>
-                      <p className="text-xs text-slate-500">Joined: {emp.joiningDate ? String(emp.joiningDate).slice(0, 10) : '—'} • Base ₹{(emp.baseSalary || 0).toLocaleString('en-IN')}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {ATT_OPTIONS.map((opt) => {
+                          const active = item.status === opt.code;
+                          return (
+                            <button
+                              key={opt.code}
+                              type="button"
+                              onClick={() =>
+                                handleMarkAttendance(emp._id, attDate, opt.code, false, {
+                                  overtimeHours: curOt,
+                                  isLate: item.isLate,
+                                  lateMinutes: curLate,
+                                  isUninformedLeave: opt.code === 'L' ? item.isUninformedLeave : false
+                                })
+                              }
+                              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${active ? opt.cls : opt.idleCls}`}
+                            >
+                              {opt.short} • {opt.label.split(' ')[0]}
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          onClick={() => openHistoryModal(emp, attDate.slice(0, 7))}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
+                        >
+                          <History size={13} /> Calendar
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {ATT_OPTIONS.map((opt) => {
-                        const active = item.status === opt.code;
-                        return (
-                          <button
-                            key={opt.code}
-                            type="button"
-                            onClick={() => handleMarkAttendance(emp._id, attDate, opt.code)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${active ? opt.cls : opt.idleCls}`}
-                          >
-                            {opt.short} • {opt.label.split(' ')[0]}
-                          </button>
-                        );
-                      })}
-                      <button
-                        type="button"
-                        onClick={() => openHistoryModal(emp, attDate.slice(0, 7))}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
-                      >
-                        <History size={13} /> Calendar
-                      </button>
+
+                    {/* Overtime Hours & Late Coming Controls */}
+                    <div className="flex flex-wrap items-center gap-3 pl-0 sm:pl-1 text-[11px]">
+                      {item.status !== 'L' && (
+                        <div className="flex flex-wrap items-center gap-1.5 bg-emerald-50/70 border border-emerald-200/70 px-2.5 py-1 rounded-xl">
+                          <span className="font-bold text-emerald-800">OT Hrs:</span>
+                          {[0, 1, 2, 4].map((h) => (
+                            <button
+                              key={h}
+                              type="button"
+                              onClick={() =>
+                                handleMarkAttendance(emp._id, attDate, curSt, false, {
+                                  overtimeHours: h,
+                                  isLate: item.isLate,
+                                  lateMinutes: curLate
+                                })
+                              }
+                              className={`px-2 py-0.5 rounded-lg font-bold cursor-pointer ${
+                                curOt === h ? 'bg-emerald-600 text-white' : 'bg-white text-emerald-800 border border-emerald-200'
+                              }`}
+                            >
+                              {h === 0 ? 'None' : `+${h}h`}
+                            </button>
+                          ))}
+                          <input
+                            key={`${emp._id}-${attDate}-${curOt}`}
+                            type="number"
+                            min="0"
+                            max="24"
+                            step="0.5"
+                            defaultValue={curOt || ''}
+                            placeholder="hrs"
+                            onBlur={(e) => {
+                              const val = Math.max(0, Number(e.target.value) || 0);
+                              if (val !== curOt) {
+                                handleMarkAttendance(emp._id, attDate, curSt, false, {
+                                  overtimeHours: val,
+                                  isLate: item.isLate,
+                                  lateMinutes: curLate
+                                });
+                              }
+                            }}
+                            className="w-12 px-1.5 py-0.5 bg-white border border-emerald-200 rounded-lg font-bold text-slate-800 text-center"
+                          />
+                        </div>
+                      )}
+
+                      {['P', 'HD', 'UNMARKED'].includes(item.status) && (
+                        <div className="flex flex-wrap items-center gap-1.5 bg-amber-50/70 border border-amber-200/70 px-2.5 py-1 rounded-xl">
+                          <span className="font-bold text-amber-900">Late:</span>
+                          {[
+                            { lbl: 'On Time', mins: 0 },
+                            { lbl: '+20m', mins: 20 },
+                            { lbl: '+45m', mins: 45 },
+                            { lbl: '+90m', mins: 90 }
+                          ].map((lt) => {
+                            const active = lt.mins === 0 ? !item.isLate && curLate === 0 : curLate === lt.mins;
+                            return (
+                              <button
+                                key={lt.mins}
+                                type="button"
+                                onClick={() =>
+                                  handleMarkAttendance(emp._id, attDate, curSt, false, {
+                                    overtimeHours: curOt,
+                                    isLate: lt.mins > 0,
+                                    lateMinutes: lt.mins
+                                  })
+                                }
+                                className={`px-2 py-0.5 rounded-lg font-bold cursor-pointer ${
+                                  active ? 'bg-amber-600 text-white' : 'bg-white text-amber-900 border border-amber-200'
+                                }`}
+                              >
+                                {lt.lbl}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {item.status === 'L' && (
+                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 font-bold cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(item.isUninformedLeave)}
+                            onChange={(e) =>
+                              handleMarkAttendance(emp._id, attDate, 'L', false, {
+                                isUninformedLeave: e.target.checked
+                              })
+                            }
+                            className="accent-rose-600"
+                          />
+                          Uninformed Absent (Double 2x Cut)
+                        </label>
+                      )}
                     </div>
                   </div>
                 );
@@ -422,17 +717,21 @@ export default function StaffPayrollPanel({ hostels = [] }) {
       ) : (
         <>
           {/* Summary KPIs */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
             <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80">
               <p className="text-[10px] font-bold uppercase text-slate-400">Base Salary</p>
               <p className="text-base font-black text-slate-900 mt-0.5">₹{(summary.totalBase || 0).toLocaleString('en-IN')}</p>
             </div>
+            <div className="bg-sky-50/80 p-3.5 rounded-2xl border border-sky-200/70">
+              <p className="text-[10px] font-bold uppercase text-sky-700">+ Overtime Pay</p>
+              <p className="text-base font-black text-sky-800 mt-0.5">+₹{(summary.totalOvertime || 0).toLocaleString('en-IN')}</p>
+            </div>
             <div className="bg-emerald-50/70 p-3.5 rounded-2xl border border-emerald-200/70">
-              <p className="text-[10px] font-bold uppercase text-emerald-700">+ Add-ons / Bonus</p>
+              <p className="text-[10px] font-bold uppercase text-emerald-700">+ Add-ons / Rules</p>
               <p className="text-base font-black text-emerald-800 mt-0.5">+₹{(summary.totalAddons || 0).toLocaleString('en-IN')}</p>
             </div>
             <div className="bg-rose-50/70 p-3.5 rounded-2xl border border-rose-200/70">
-              <p className="text-[10px] font-bold uppercase text-rose-700">- Manual Deduct</p>
+              <p className="text-[10px] font-bold uppercase text-rose-700">- All Deductions</p>
               <p className="text-base font-black text-rose-800 mt-0.5">-₹{(summary.totalDeductions || 0).toLocaleString('en-IN')}</p>
             </div>
             <div className="bg-slate-900 text-white p-3.5 rounded-2xl">
@@ -500,12 +799,15 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                           <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-2">
                             <span>{emp.hostel?.name || 'Property'} {emp.phone ? `• ${emp.phone}` : ''}</span>
                             <span>• Joined: {emp.joiningDate ? String(emp.joiningDate).slice(0, 10) : '—'}</span>
-                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
-                              Cycle: {row.eligibleDays ?? row.daysInMonth}/{row.daysInMonth || 30} days
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold">
+                              {row.ruleApplied?.ruleName || 'Standard Rule'} • ₹{Math.round(row.ruleApplied?.dailyRate || 0)}/day
                             </span>
-                            {(attSum.halfDay > 0 || attSum.leave > 0 || attSum.present > 0) && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
+                              Payable Days: {row.eligibleDays ?? row.daysInMonth}/{row.daysInMonth || 30}
+                            </span>
+                            {(attSum.halfDay > 0 || attSum.leave > 0 || attSum.present > 0 || attSum.lateCount > 0 || attSum.totalOvertimeHours > 0) && (
                               <span className="text-[11px] font-semibold text-slate-600">
-                                ({attSum.present || 0}P • {attSum.halfDay || 0}HD • {attSum.leave || 0}L)
+                                ({attSum.present || 0}P • {attSum.halfDay || 0}HD • {attSum.leave || 0}L{attSum.lateCount > 0 ? ` • ${attSum.lateCount} Late` : ''}{attSum.totalOvertimeHours > 0 ? ` • ${attSum.totalOvertimeHours}h OT` : ''})
                               </span>
                             )}
                           </div>
@@ -515,11 +817,21 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                       {/* Numbers + Action Buttons */}
                       <div className="flex flex-wrap items-center gap-2">
                         <div className="text-xs bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200/70">
-                          Pro-Rata: <strong className="text-slate-900">₹{(row.proRataBase ?? row.baseSalary ?? 0).toLocaleString('en-IN')}</strong>
+                          Earned Base: <strong className="text-slate-900">₹{(row.proRataBase ?? row.baseSalary ?? 0).toLocaleString('en-IN')}</strong>
                         </div>
+                        {Number(row.overtimePay) > 0 && (
+                          <div className="text-xs bg-sky-50 text-sky-800 px-2.5 py-1.5 rounded-xl border border-sky-200/70 font-bold">
+                            Overtime +₹{Number(row.overtimePay).toLocaleString('en-IN')}
+                          </div>
+                        )}
                         {Number(row.attendanceDeduction) > 0 && (
                           <div className="text-xs bg-rose-50 text-rose-700 px-2.5 py-1.5 rounded-xl border border-rose-200/70 font-bold">
-                            Att. -₹{Number(row.attendanceDeduction).toLocaleString('en-IN')}
+                            Leave/HD -₹{Number(row.attendanceDeduction).toLocaleString('en-IN')}
+                          </div>
+                        )}
+                        {Number(row.latePenalty) > 0 && (
+                          <div className="text-xs bg-amber-50 text-amber-800 px-2.5 py-1.5 rounded-xl border border-amber-200/70 font-bold">
+                            Late -₹{Number(row.latePenalty).toLocaleString('en-IN')}
                           </div>
                         )}
                         <div className="text-xs bg-slate-900 text-white px-3 py-1.5 rounded-xl">
@@ -583,31 +895,66 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                       </div>
                     </div>
 
-                    {/* Add-ons & Deductions Chips */}
-                    {((row.addons || []).length > 0 || (row.deductions || []).length > 0) && (
-                      <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
-                        {(row.addons || []).map((a) => (
-                          <span
-                            key={a._id}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/70"
-                          >
-                            +₹{a.amount} {a.title} ({a.category})
-                            <button type="button" onClick={() => handleRemoveAdj(emp._id, 'addon', a._id)} className="hover:text-rose-600 cursor-pointer">
-                              <X size={11} />
+                    {/* Auto-Rules + Add-ons & Deductions Chips + Expandable Calculation Formula */}
+                    {((row.autoAdditions || []).length > 0 || (row.autoDeductions || []).length > 0 || (row.addons || []).length > 0 || (row.deductions || []).length > 0 || (row.calculationNotes || []).length > 0) && (
+                      <div className="pt-2 border-t border-slate-100 space-y-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(row.autoAdditions || []).map((a, idx) => (
+                            <span
+                              key={`aa-${idx}`}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200/70"
+                            >
+                              +₹{a.amount} {a.title} ({a.category})
+                            </span>
+                          ))}
+                          {(row.autoDeductions || []).map((d, idx) => (
+                            <span
+                              key={`ad-${idx}`}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-amber-50 text-amber-900 border border-amber-200/70"
+                            >
+                              -₹{d.amount} {d.title} ({d.category})
+                            </span>
+                          ))}
+                          {(row.addons || []).map((a) => (
+                            <span
+                              key={a._id}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200/70"
+                            >
+                              +₹{a.amount} {a.title} ({a.category})
+                              <button type="button" onClick={() => handleRemoveAdj(emp._id, 'addon', a._id)} className="hover:text-rose-600 cursor-pointer">
+                                <X size={11} />
+                              </button>
+                            </span>
+                          ))}
+                          {(row.deductions || []).map((d) => (
+                            <span
+                              key={d._id}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-rose-50 text-rose-800 border border-rose-200/70"
+                            >
+                              -₹{d.amount} {d.title} ({d.category})
+                              <button type="button" onClick={() => handleRemoveAdj(emp._id, 'deduction', d._id)} className="hover:text-slate-900 cursor-pointer">
+                                <X size={11} />
+                              </button>
+                            </span>
+                          ))}
+                          {(row.calculationNotes || []).length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setExpandedBreakdown((p) => ({ ...p, [emp._id]: !p[emp._id] }))}
+                              className="ml-auto inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-slate-900 cursor-pointer"
+                            >
+                              {expandedBreakdown[emp._id] ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                              See Calculation
                             </button>
-                          </span>
-                        ))}
-                        {(row.deductions || []).map((d) => (
-                          <span
-                            key={d._id}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-rose-50 text-rose-800 border border-rose-200/70"
-                          >
-                            -₹{d.amount} {d.title} ({d.category})
-                            <button type="button" onClick={() => handleRemoveAdj(emp._id, 'deduction', d._id)} className="hover:text-slate-900 cursor-pointer">
-                              <X size={11} />
-                            </button>
-                          </span>
-                        ))}
+                          )}
+                        </div>
+                        {expandedBreakdown[emp._id] && (
+                          <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-200/70 text-[11px] text-slate-600 space-y-0.5">
+                            {(row.calculationNotes || []).map((ln, idx) => (
+                              <div key={idx}>• {ln}</div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -652,11 +999,14 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                         {(() => {
                           const [yy, mm] = historyModal.month.split('-').map(Number);
                           const totalDays = new Date(yy, mm, 0).getDate();
-                          const attMap = new Map((historyModal.monthAttendance || []).map((a) => [a.date, a.status]));
+                          const attMap = new Map((historyModal.monthAttendance || []).map((a) => [a.date, a]));
                           const cells = [];
                           for (let d = 1; d <= totalDays; d++) {
                             const dateStr = `${historyModal.month}-${String(d).padStart(2, '0')}`;
-                            const st = attMap.get(dateStr) || '';
+                            const entry = attMap.get(dateStr);
+                            const st = entry?.status || '';
+                            const otH = Number(entry?.overtimeHours || 0);
+                            const isLate = Boolean(entry?.isLate);
                             const nextMap = { '': 'P', P: 'HD', HD: 'L', L: 'WO', WO: 'P' };
                             const nextSt = nextMap[st] || 'P';
                             const bg =
@@ -669,11 +1019,23 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                               <button
                                 key={dateStr}
                                 type="button"
-                                onClick={() => handleMarkAttendance(historyModal.employee._id, dateStr, nextSt, true)}
-                                className={`p-2 rounded-xl border text-center cursor-pointer hover:ring-2 hover:ring-slate-900/20 ${bg}`}
+                                onClick={() =>
+                                  handleMarkAttendance(historyModal.employee._id, dateStr, nextSt, true, {
+                                    overtimeHours: nextSt === 'L' ? 0 : otH,
+                                    isLate: ['P', 'HD'].includes(nextSt) ? isLate : false,
+                                    lateMinutes: ['P', 'HD'].includes(nextSt) ? (entry?.lateMinutes || 0) : 0
+                                  })
+                                }
+                                className={`p-1.5 rounded-xl border text-center cursor-pointer hover:ring-2 hover:ring-slate-900/20 ${bg}`}
                               >
                                 <div className="text-[11px] font-bold">{d}</div>
                                 <div className="text-[10px] font-black">{st || '—'}</div>
+                                {(otH > 0 || isLate) && (
+                                  <div className="flex items-center justify-center gap-0.5 mt-0.5 text-[9px] font-extrabold leading-none">
+                                    {otH > 0 && <span className="text-indigo-700">+{otH}h</span>}
+                                    {isLate && <span className="text-orange-700">Late</span>}
+                                  </div>
+                                )}
                               </button>
                             );
                           }
@@ -691,9 +1053,10 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                             <tr>
                               <th className="px-3 py-2 text-left">Month</th>
                               <th className="px-3 py-2 text-left">Days</th>
-                              <th className="px-3 py-2 text-left">Att. Ded</th>
-                              <th className="px-3 py-2 text-left">Add-ons</th>
-                              <th className="px-3 py-2 text-left">Manual Ded</th>
+                              <th className="px-3 py-2 text-left">OT Pay</th>
+                              <th className="px-3 py-2 text-left">Att/Late Cut</th>
+                              <th className="px-3 py-2 text-left">Additions</th>
+                              <th className="px-3 py-2 text-left">Deductions</th>
                               <th className="px-3 py-2 text-left">Net Salary</th>
                               <th className="px-3 py-2 text-left">Paid</th>
                               <th className="px-3 py-2 text-left">Status</th>
@@ -701,13 +1064,15 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                           </thead>
                           <tbody className="divide-y divide-slate-100">
                             {(historyModal.monthlyHistory || []).map((mh) => {
-                              const addSum = (mh.addons || []).reduce((s, x) => s + (Number(x.amount) || 0), 0);
-                              const dedSum = (mh.deductions || []).reduce((s, x) => s + (Number(x.amount) || 0), 0);
+                              const addSum = [...(mh.autoAdditions || []), ...(mh.addons || [])].reduce((s, x) => s + (Number(x.amount) || 0), 0);
+                              const dedSum = [...(mh.autoDeductions || []), ...(mh.deductions || [])].reduce((s, x) => s + (Number(x.amount) || 0), 0);
+                              const attLateCut = (mh.attendanceDeduction || 0) + (mh.latePenalty || 0);
                               return (
                                 <tr key={mh._id}>
                                   <td className="px-3 py-2 font-bold text-slate-900">{mh.month}</td>
                                   <td className="px-3 py-2">{mh.eligibleDays ?? mh.daysInMonth}/{mh.daysInMonth || 30}</td>
-                                  <td className="px-3 py-2 text-rose-700">-₹{(mh.attendanceDeduction || 0).toLocaleString('en-IN')}</td>
+                                  <td className="px-3 py-2 text-indigo-700 font-bold">+₹{(mh.overtimePay || 0).toLocaleString('en-IN')}</td>
+                                  <td className="px-3 py-2 text-rose-700">-₹{attLateCut.toLocaleString('en-IN')}</td>
                                   <td className="px-3 py-2 text-emerald-700">+₹{addSum.toLocaleString('en-IN')}</td>
                                   <td className="px-3 py-2 text-rose-700">-₹{dedSum.toLocaleString('en-IN')}</td>
                                   <td className="px-3 py-2 font-black text-slate-900">₹{(mh.netSalary || 0).toLocaleString('en-IN')}</td>
@@ -732,14 +1097,14 @@ export default function StaffPayrollPanel({ hostels = [] }) {
       {empModal &&
         createPortal(
           <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[9999] flex items-center justify-center p-4" onClick={() => setEmpModal(null)}>
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md border border-slate-200 overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[92vh] flex flex-col border border-slate-200 overflow-hidden" onClick={(e) => e.stopPropagation()}>
               <div className="px-5 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50">
                 <h3 className="text-sm font-black text-slate-900">
-                  {empModal.mode === 'create' ? 'Add Hotel Employee' : 'Edit Employee & Joining Date'}
+                  {empModal.mode === 'create' ? 'Add Hotel Employee' : 'Edit Employee & Salary Rule'}
                 </h3>
                 <button type="button" onClick={() => setEmpModal(null)} className="text-slate-400 hover:text-slate-700 p-1">✕</button>
               </div>
-              <form onSubmit={handleSaveEmployee} className="p-5 space-y-3.5">
+              <form onSubmit={handleSaveEmployee} className="p-5 space-y-3.5 overflow-y-auto">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Full Name</label>
                   <input
@@ -847,6 +1212,78 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                       placeholder="12-digit Aadhaar / ID"
                     />
                   </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Salary Rule Policy</label>
+                  <select
+                    value={empModal.data.payrollRule || ''}
+                    onChange={(e) => setEmpModal({ ...empModal, data: { ...empModal.data, payrollRule: e.target.value } })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm outline-none"
+                  >
+                    <option value="">Use Property Default Rule</option>
+                    {rules
+                      .filter((r) => !empModal.data.hostel || String(r.hostel?._id || r.hostel) === String(empModal.data.hostel))
+                      .map((r) => (
+                        <option key={r._id} value={r._id}>
+                          {r.name} ({r.standardShiftHours}h •{' '}
+                          {r.overtimeEnabled === false
+                            ? 'No OT'
+                            : r.overtimeCalculationMode === 'fixed_hourly_rate'
+                              ? `₹${r.overtimeFixedHourlyRate || 0}/hr OT`
+                              : `${r.overtimeMultiplier || 1.5}x OT`}
+                          )
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowEmpOverrides((v) => !v)}
+                    className="w-full flex items-center justify-between text-[11px] font-bold text-slate-700 cursor-pointer"
+                  >
+                    <span>Custom Rate Override (Optional — Leave blank for auto)</span>
+                    {showEmpOverrides ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                  </button>
+                  {showEmpOverrides && (
+                    <div className="grid grid-cols-3 gap-2 pt-2.5">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Shift Hrs</label>
+                        <input
+                          type="number"
+                          min="1"
+                          max="24"
+                          step="0.5"
+                          value={empModal.data.shiftHoursOverride || ''}
+                          onChange={(e) => setEmpModal({ ...empModal, data: { ...empModal.data, shiftHoursOverride: e.target.value } })}
+                          className="w-full px-2.5 py-2 bg-white border border-slate-200 rounded-xl text-xs outline-none"
+                          placeholder="Rule auto"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Daily ₹</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={empModal.data.customDailyRate || ''}
+                          onChange={(e) => setEmpModal({ ...empModal, data: { ...empModal.data, customDailyRate: e.target.value } })}
+                          className="w-full px-2.5 py-2 bg-white border border-slate-200 rounded-xl text-xs outline-none"
+                          placeholder="Rule auto"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">OT ₹/hr</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={empModal.data.overtimeHourlyOverride || ''}
+                          onChange={(e) => setEmpModal({ ...empModal, data: { ...empModal.data, overtimeHourlyOverride: e.target.value } })}
+                          className="w-full px-2.5 py-2 bg-white border border-slate-200 rounded-xl text-xs outline-none"
+                          placeholder="Rule auto"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Emergency Contact</label>
@@ -960,10 +1397,16 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                   <div><span className="text-slate-500">Cycle:</span> <strong>{slipModal.eligibleDays ?? slipModal.daysInMonth}/{slipModal.daysInMonth || 30} days</strong></div>
                 </div>
                 <div className="space-y-1.5 border-t border-b border-slate-100 py-3">
-                  <div className="flex justify-between"><span>Pro-Rata Base Salary</span><strong>₹{(slipModal.proRataBase ?? slipModal.baseSalary ?? 0).toLocaleString('en-IN')}</strong></div>
-                  <div className="flex justify-between text-emerald-700"><span>+ Add-ons / Bonus</span><strong>+₹{(slipModal.addonTotal || 0).toLocaleString('en-IN')}</strong></div>
-                  <div className="flex justify-between text-rose-700"><span>- Attendance Deduction</span><strong>-₹{(slipModal.attendanceDeduction || 0).toLocaleString('en-IN')}</strong></div>
-                  <div className="flex justify-between text-rose-700"><span>- Manual Deductions / Advance</span><strong>-₹{(slipModal.deductionTotal || 0).toLocaleString('en-IN')}</strong></div>
+                  <div className="flex justify-between"><span>Earned Base Salary</span><strong>₹{(slipModal.proRataBase ?? slipModal.baseSalary ?? 0).toLocaleString('en-IN')}</strong></div>
+                  {Number(slipModal.overtimePay) > 0 && (
+                    <div className="flex justify-between text-sky-700"><span>+ Overtime Pay ({slipModal.attendanceSummary?.totalOvertimeHours || 0}h)</span><strong>+₹{Number(slipModal.overtimePay).toLocaleString('en-IN')}</strong></div>
+                  )}
+                  <div className="flex justify-between text-emerald-700"><span>+ Add-ons &amp; Allowances</span><strong>+₹{((slipModal.addonTotal || 0) + (slipModal.autoAddonTotal || 0)).toLocaleString('en-IN')}</strong></div>
+                  <div className="flex justify-between text-rose-700"><span>- Attendance / Leave Cut</span><strong>-₹{(slipModal.attendanceDeduction || 0).toLocaleString('en-IN')}</strong></div>
+                  {Number(slipModal.latePenalty) > 0 && (
+                    <div className="flex justify-between text-amber-800"><span>- Late Coming Penalty ({slipModal.attendanceSummary?.lateCount || 0}x)</span><strong>-₹{Number(slipModal.latePenalty).toLocaleString('en-IN')}</strong></div>
+                  )}
+                  <div className="flex justify-between text-rose-700"><span>- Rules, Advances &amp; Deductions</span><strong>-₹{((slipModal.deductionTotal || 0) + (slipModal.autoDeductionTotal || 0)).toLocaleString('en-IN')}</strong></div>
                 </div>
                 <div className="flex justify-between text-sm font-black text-slate-900">
                   <span>Net Payable</span><span>₹{(slipModal.netSalary || 0).toLocaleString('en-IN')}</span>
@@ -984,10 +1427,12 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                     const txt = encodeURIComponent(
                       `*${emp.hostel?.name || 'NXHotel'} Salary Slip (${month})*\n` +
                       `Name: ${emp.name} (${emp.designation})\n` +
+                      `Policy: ${slipModal.ruleApplied?.ruleName || 'Standard Policy'}\n` +
                       `Cycle: ${slipModal.eligibleDays ?? slipModal.daysInMonth}/${slipModal.daysInMonth || 30} days\n` +
-                      `Pro-Rata Base: ₹${slipModal.proRataBase ?? slipModal.baseSalary ?? 0}\n` +
-                      `Add-ons: +₹${slipModal.addonTotal || 0}\n` +
-                      `Deductions: -₹${(slipModal.attendanceDeduction || 0) + (slipModal.deductionTotal || 0)}\n` +
+                      `Earned Base: ₹${slipModal.proRataBase ?? slipModal.baseSalary ?? 0}\n` +
+                      (Number(slipModal.overtimePay) > 0 ? `Overtime (${slipModal.attendanceSummary?.totalOvertimeHours || 0}h): +₹${slipModal.overtimePay}\n` : '') +
+                      `Add-ons & Allowances: +₹${(slipModal.addonTotal || 0) + (slipModal.autoAddonTotal || 0)}\n` +
+                      `Deductions & Cuts: -₹${(slipModal.attendanceDeduction || 0) + (slipModal.latePenalty || 0) + (slipModal.deductionTotal || 0) + (slipModal.autoDeductionTotal || 0)}\n` +
                       `*Net Salary: ₹${slipModal.netSalary || 0}*\nPaid: ₹${slipModal.paidAmount || 0} | Due: ₹${slipModal.balance || 0}`
                     );
                     window.open(phone ? `https://wa.me/91${phone}?text=${txt}` : `https://wa.me/?text=${txt}`, '_blank');

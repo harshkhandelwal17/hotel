@@ -8,6 +8,8 @@ const {
   getVapidKey,
   subscribePush,
   unsubscribePush,
+  registerExpoPush,
+  unregisterExpoPush,
   testPushNotification
 } = require('../controllers/notificationController');
 const { protect } = require('../middlewares/auth');
@@ -22,6 +24,8 @@ router.use(protect);
 
 router.post('/subscribe', subscribePush);
 router.post('/unsubscribe', unsubscribePush);
+router.post('/register-expo', registerExpoPush);
+router.post('/unregister-expo', unregisterExpoPush);
 router.post('/test-push', testPushNotification);
 router.get('/stream', streamNotifications);
 router.get('/', getNotifications);

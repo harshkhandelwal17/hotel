@@ -1,3 +1,4 @@
+const https = require('https');
 const webpush = require('web-push');
 const User = require('../models/User');
 
@@ -15,9 +16,48 @@ try {
   console.warn('[WebPush] Initialization warning:', err.message);
 }
 
+function postJsonHttps(urlStr, bodyObj) {
+  return new Promise((resolve, reject) => {
+    const raw = JSON.stringify(bodyObj);
+    const parsed = new URL(urlStr);
+    const req = https.request(
+      {
+        hostname: parsed.hostname,
+        port: 443,
+        path: parsed.pathname + parsed.search,
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Accept-Encoding': 'gzip, deflate',
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(raw)
+        },
+        timeout: 12000
+      },
+      (res) => {
+        let chunks = '';
+        res.on('data', (d) => { chunks += d; });
+        res.on('end', () => {
+          try {
+            resolve({ status: res.statusCode, data: JSON.parse(chunks || '{}') });
+          } catch (_) {
+            resolve({ status: res.statusCode, data: chunks });
+          }
+        });
+      }
+    );
+    req.on('error', reject);
+    req.on('timeout', () => {
+      req.destroy(new Error('Expo push timeout'));
+    });
+    req.write(raw);
+    req.end();
+  });
+}
+
 /**
- * Send real-time background Web Push notification to target user IDs
- * This works even when the PWA or browser is completely closed!
+ * Send real-time background Push notification (Web Push + Mobile Expo Push) to target user IDs.
+ * Works even when the browser or mobile app is completely closed!
  */
 const sendWebPushToUsers = async (userIds = 'all', payload = {}) => {
   try {
@@ -34,17 +74,25 @@ const sendWebPushToUsers = async (userIds = 'all', payload = {}) => {
 
     const users = await User.find(
       query,
-      '_id email role pushSubscriptions'
+      '_id email role pushSubscriptions expoPushTokens'
     ).lean();
 
     const usersWithSubs = users.filter(u => Array.isArray(u.pushSubscriptions) && u.pushSubscriptions.length > 0);
-
-    if (!usersWithSubs || usersWithSubs.length === 0) {
-      console.log('[WebPush] No active push subscriptions found on any active user in the database.');
-      return;
+    const expoTargets = [];
+    for (const u of users) {
+      if (Array.isArray(u.expoPushTokens)) {
+        for (const item of u.expoPushTokens) {
+          if (item?.token && /^Expo(nent)?PushToken\[.+\]$/.test(item.token)) {
+            expoTargets.push({ userId: u._id, token: item.token });
+          }
+        }
+      }
     }
 
-    console.log(`[WebPush] Dispatching to ${usersWithSubs.length} user(s) with registered push subscriptions:`, payload.title);
+    if ((!usersWithSubs || usersWithSubs.length === 0) && expoTargets.length === 0) {
+      console.log('[Push] No active web or mobile push subscriptions found on target users.');
+      return;
+    }
 
     const stringifiedPayload = JSON.stringify({
       title: payload.title || '🛎️ New Hotel Alert',
@@ -74,13 +122,12 @@ const sendWebPushToUsers = async (userIds = 'all', payload = {}) => {
 
         pushPromises.push(
           webpush.sendNotification(pushSub, stringifiedPayload, {
-            TTL: 60 * 60 * 24 * 28, // 28 days (Max standard TTL - queues and delivers even if phone/browser was closed for 10-25 days)
+            TTL: 60 * 60 * 24 * 28,
             urgency: 'high'
           }).then(res => {
             console.log(`[WebPush] Push delivered to user ${u.email} (${u.role}) - status ${res?.statusCode || 201}`);
           }).catch(err => {
             console.warn('[WebPush] Delivery warning:', err.statusCode || err.message);
-            // 410 Gone or 404 Not Found means the device unregistered the push subscription
             if (err.statusCode === 410 || err.statusCode === 404) {
               deadSubscriptions.push({ userId: u._id, endpoint: sub.endpoint });
             }
@@ -89,10 +136,47 @@ const sendWebPushToUsers = async (userIds = 'all', payload = {}) => {
       }
     }
 
-    console.log(`[WebPush] Dispatched push to ${pushPromises.length} registered device(s)`);
-    await Promise.allSettled(pushPromises);
+    if (expoTargets.length > 0) {
+      const deadExpoTokens = [];
+      for (let i = 0; i < expoTargets.length; i += 100) {
+        const chunk = expoTargets.slice(i, i + 100);
+        const messages = chunk.map((t) => ({
+          to: t.token,
+          sound: 'default',
+          priority: 'high',
+          channelId: 'nxhotel_alerts',
+          title: payload.title || '🛎️ NXHotel Alert',
+          body: payload.body || 'New guest activity recorded.',
+          data: payload.data || {},
+          badge: 1
+        }));
+        pushPromises.push(
+          postJsonHttps('https://exp.host/--/api/v2/push/send', messages)
+            .then(({ data }) => {
+              const tickets = Array.isArray(data?.data) ? data.data : [];
+              tickets.forEach((ticket, idx) => {
+                if (ticket?.status === 'error' && ticket?.details?.error === 'DeviceNotRegistered') {
+                  deadExpoTokens.push(chunk[idx]);
+                }
+              });
+            })
+            .catch((err) => console.warn('[ExpoPush] Delivery warning:', err.message))
+            .finally(async () => {
+              for (const dead of deadExpoTokens) {
+                await User.findByIdAndUpdate(dead.userId, {
+                  $pull: { expoPushTokens: { token: dead.token } }
+                }).catch(() => {});
+              }
+            })
+        );
+      }
+    }
 
-    // Clean up expired or revoked device subscriptions
+    if (pushPromises.length > 0) {
+      console.log(`[Push] Dispatching ${pushPromises.length} web/mobile push task(s):`, payload.title);
+      await Promise.allSettled(pushPromises);
+    }
+
     if (deadSubscriptions.length > 0) {
       for (const dead of deadSubscriptions) {
         await User.findByIdAndUpdate(dead.userId, {

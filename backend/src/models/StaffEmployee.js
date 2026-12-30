@@ -52,6 +52,27 @@ const staffEmployeeSchema = new mongoose.Schema({
     default: 0,
     min: 0
   },
+  payrollRule: {
+    type: mongoose.Schema.ObjectId,
+    ref: 'PayrollRule',
+    default: null
+  },
+  shiftHoursOverride: {
+    type: Number,
+    default: null,
+    min: 1,
+    max: 24
+  },
+  customDailyRate: {
+    type: Number,
+    default: null,
+    min: 0
+  },
+  overtimeHourlyOverride: {
+    type: Number,
+    default: null,
+    min: 0
+  },
   joiningDate: {
     type: Date,
     default: Date.now

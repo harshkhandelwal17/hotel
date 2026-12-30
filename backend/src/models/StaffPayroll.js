@@ -58,12 +58,49 @@ const staffPayrollSchema = new mongoose.Schema({
     default: 0,
     min: 0
   },
+  leaveDeduction: {
+    type: Number,
+    default: 0,
+    min: 0
+  },
+  halfDayDeduction: {
+    type: Number,
+    default: 0,
+    min: 0
+  },
+  latePenalty: {
+    type: Number,
+    default: 0,
+    min: 0
+  },
+  overtimePay: {
+    type: Number,
+    default: 0,
+    min: 0
+  },
+  ruleApplied: {
+    ruleId: { type: mongoose.Schema.ObjectId, ref: 'PayrollRule', default: null },
+    ruleName: { type: String, default: 'Standard Policy' },
+    salaryBasis: { type: String, default: 'calendar_days' },
+    standardShiftHours: { type: Number, default: 9 },
+    dailyRate: { type: Number, default: 0 },
+    hourlyRate: { type: Number, default: 0 }
+  },
   attendanceSummary: {
     present: { type: Number, default: 0 },
     halfDay: { type: Number, default: 0 },
     leave: { type: Number, default: 0 },
-    weekOff: { type: Number, default: 0 }
+    uninformedLeave: { type: Number, default: 0 },
+    weekOff: { type: Number, default: 0 },
+    lateCount: { type: Number, default: 0 },
+    chargeableLateCount: { type: Number, default: 0 },
+    totalLateMinutes: { type: Number, default: 0 },
+    totalOvertimeHours: { type: Number, default: 0 },
+    sandwichWeekOffs: { type: Number, default: 0 }
   },
+  autoAdditions: [adjustmentItemSchema],
+  autoDeductions: [adjustmentItemSchema],
+  calculationNotes: [{ type: String }],
   addons: [adjustmentItemSchema],
   deductions: [adjustmentItemSchema],
   netSalary: {
@@ -90,11 +127,15 @@ staffPayrollSchema.index({ hostel: 1, month: 1 });
 staffPayrollSchema.methods.recalculate = function () {
   const addonSum = (this.addons || []).reduce((s, a) => s + (Number(a.amount) || 0), 0);
   const dedSum = (this.deductions || []).reduce((s, d) => s + (Number(d.amount) || 0), 0);
+  const autoAddSum = (this.autoAdditions || []).reduce((s, a) => s + (Number(a.amount) || 0), 0);
+  const autoDedSum = (this.autoDeductions || []).reduce((s, d) => s + (Number(d.amount) || 0), 0);
   const effectiveBase = this.proRataBase !== undefined && this.proRataBase !== null && this.eligibleDays !== undefined
     ? Number(this.proRataBase)
     : (Number(this.baseSalary) || 0);
   const attDed = Number(this.attendanceDeduction) || 0;
-  const net = Math.max(0, effectiveBase - attDed + addonSum - dedSum);
+  const latePen = Number(this.latePenalty) || 0;
+  const otPay = Number(this.overtimePay) || 0;
+  const net = Math.max(0, Math.round(effectiveBase - attDed - latePen + otPay + autoAddSum - autoDedSum + addonSum - dedSum));
   const paid = (this.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0);
   this.netSalary = net;
   this.paidAmount = paid;

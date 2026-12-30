@@ -466,6 +466,18 @@ exports.getStays = async (req, res, next) => {
       return res.status(200).json({ success: true, count: liteStays.length, data: liteStays });
     }
 
+    // Fast mobile/web Stays list mode (skips heavy ID images, coGuests & group rebalance writes)
+    if (req.query.listMode === 'true') {
+      const listStays = await Stay.find(filter)
+        .select('guest hostel room checkInDate expectedCheckOutDate actualCheckOutDate status totalAmount paidAmount occupants groupId groupName groupTotalRooms gstApplied gstRate gstInvoiceNumber nonGstInvoiceNumber mergedGstInvoiceNumber mergedNonGstInvoiceNumber bookingNumber')
+        .populate('guest', 'fullName mobileNumber')
+        .populate('room', 'roomNumber roomType')
+        .sort(req.query.status === 'Checked Out' ? '-actualCheckOutDate -expectedCheckOutDate' : '-expectedCheckOutDate')
+        .limit(req.query.status === 'Checked Out' ? 300 : 1000)
+        .lean();
+      return res.status(200).json({ success: true, count: listStays.length, data: listStays });
+    }
+
     // Fast Financial & Operating Reports mode (no group rebalance write-lock, compact fields, capped at latest 1500 stays)
     if (req.query.reports === 'true') {
       const reportStays = await Stay.find(filter)

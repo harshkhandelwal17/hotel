@@ -1,6 +1,7 @@
-import React, { useRef } from 'react';
+import React, { useRef, useEffect } from 'react';
 import { View, Text, TouchableOpacity, ActivityIndicator, StyleSheet } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import * as Notifications from 'expo-notifications';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -91,6 +92,21 @@ function RootNavigator() {
   const { user, booting, isAdmin, toastNotification, dismissToast } = useAuth();
   const insets = useSafeAreaInsets();
   const navRef = useRef(null);
+
+  useEffect(() => {
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const data = response?.notification?.request?.content?.data || {};
+      const stayId = data.stayId;
+      if (stayId) {
+        navRef.current?.navigate('StayDetail', { stayId: String(stayId) });
+      } else if (data.url === '/bookings' || data.type === 'reservation') {
+        navRef.current?.navigate('MainTabs', { screen: 'Bookings' });
+      } else {
+        navRef.current?.navigate('Notifications');
+      }
+    });
+    return () => sub.remove();
+  }, []);
 
   if (booting) {
     return (

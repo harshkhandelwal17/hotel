@@ -9,7 +9,7 @@ const SECTIONS = [
     title: '1. Overview & Scope',
     body: [
       'NXHotel PMS ("NXHotel", "we", "our", or "us"), operated by NexisParkX, provides a cloud-hosted Property Management System (Web Portal & Mobile Applications on Android and iOS) designed for hotels, lodges, resorts, and guest houses.',
-      'This Privacy Policy explains how information is collected, processed, stored, and safeguarded when hotel owners, property managers, receptionists, and authorized staff use the NXHotel Mobile App (package: com.nexisparkx.nxhotel) or web portal at https://nxhotel.nexisparkx.com.',
+      'This Privacy Policy explains how information is collected, processed, stored, and safeguarded when hotel owners, property managers, receptionists, and authorized staff use the NXHotel Mobile App (package: com.nexisparkx.hotel) or web portal at https://nxhotel.nexisparkx.com.',
     ],
   },
   {
@@ -114,7 +114,7 @@ export default function PrivacyPolicy() {
             Privacy Policy — NXHotel PMS
           </h1>
           <p className="mt-3 text-sm sm:text-base text-slate-300 max-w-2xl leading-relaxed">
-            How NXHotel Web &amp; Mobile App (<code className="text-emerald-300 font-semibold">com.nexisparkx.nxhotel</code>) operated by NexisParkX collects, safeguards, and processes property management and hospitality records.
+            How NXHotel Web &amp; Mobile App (<code className="text-emerald-300 font-semibold">com.nexisparkx.hotel</code>) operated by NexisParkX collects, safeguards, and processes property management and hospitality records.
           </p>
           <p className="mt-4 text-xs font-semibold text-slate-400">
             Effective Date: December 25, 2026 • Last Updated: December 25, 2026

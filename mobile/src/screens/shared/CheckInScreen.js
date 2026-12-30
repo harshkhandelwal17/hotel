@@ -162,6 +162,7 @@ export default function CheckInScreen() {
   const [waLoading, setWaLoading] = useState(false);
   const [waTarget, setWaTarget] = useState({ index: 0, side: 'front' });
   const [usedMediaIds, setUsedMediaIds] = useState([]);
+  const [zoomIdUri, setZoomIdUri] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Load Rooms & Arrivals
@@ -1192,51 +1193,125 @@ export default function CheckInScreen() {
                   placeholder="Full name as on ID"
                 />
 
-                {/* Photo ID Attach: Camera, Gallery, WhatsApp Inbox */}
-                <Text style={styles.miniLbl}>Photo ID Proof (Auto-Fills via AI OCR)</Text>
-                <View style={styles.idActionGrid}>
-                  <TouchableOpacity onPress={() => pickPhoto(idx, 'front', 'camera')} style={styles.idTile}>
-                    {g.localFrontUri || g.idProofImage ? (
-                      <Image source={{ uri: g.localFrontUri || resolveImageUrl(g.idProofImage) }} style={styles.idThumb} />
-                    ) : (
-                      <>
-                        <Ionicons name="camera-outline" size={20} color={COLORS.accent} />
-                        <Text style={styles.idTileTxt}>Front Cam</Text>
-                      </>
-                    )}
-                  </TouchableOpacity>
+                {/* Photo ID Attach: Separate Proper Front & Back Cards (Website Match) */}
+                <Text style={styles.miniLbl}>Government Photo ID (Front &amp; Back Side)</Text>
+                <View style={styles.idDualWrap}>
+                  {[
+                    {
+                      side: 'front',
+                      label: 'ID Front Side',
+                      img: g.localFrontUri || resolveImageUrl(g.idProofImage),
+                      remoteUrl: g.idProofImage,
+                      localKey: 'localFrontUri',
+                      remoteKey: 'idProofImage',
+                    },
+                    {
+                      side: 'back',
+                      label: 'ID Back (Address)',
+                      img: g.localBackUri || resolveImageUrl(g.idProofImageBack),
+                      remoteUrl: g.idProofImageBack,
+                      localKey: 'localBackUri',
+                      remoteKey: 'idProofImageBack',
+                    },
+                  ].map((slot) => (
+                    <View key={slot.side} style={styles.idSideCard}>
+                      <View style={styles.idSideHead}>
+                        <Text style={styles.idSideTitle}>{slot.label}</Text>
+                        <View style={[styles.idSideBadge, slot.img && { backgroundColor: COLORS.emeraldBg }]}>
+                          <Text style={[styles.idSideBadgeTxt, slot.img && { color: COLORS.emerald }]}>
+                            {slot.img ? '✓ Added' : slot.side === 'front' ? 'Front' : 'Opt'}
+                          </Text>
+                        </View>
+                      </View>
 
-                  <TouchableOpacity onPress={() => pickPhoto(idx, 'front', 'gallery')} style={styles.idTile}>
-                    <Ionicons name="images-outline" size={20} color={COLORS.ink} />
-                    <Text style={styles.idTileTxt}>Gallery</Text>
-                  </TouchableOpacity>
+                      {slot.img ? (
+                        <>
+                          <TouchableOpacity
+                            onPress={() => setZoomIdUri(slot.img)}
+                            activeOpacity={0.88}
+                            style={styles.idPreviewWrap}
+                          >
+                            <Image source={{ uri: slot.img }} style={styles.idThumb} />
+                            <View style={styles.idZoomTag}>
+                              <Ionicons name="expand-outline" size={12} color="#FFF" />
+                              <Text style={styles.idZoomTxt}>View</Text>
+                            </View>
+                          </TouchableOpacity>
 
-                  <TouchableOpacity
-                    onPress={() =>
-                      Alert.alert('Attach Back ID', 'Choose source for Back side ID:', [
-                        { text: 'Camera', onPress: () => pickPhoto(idx, 'back', 'camera') },
-                        { text: 'Gallery', onPress: () => pickPhoto(idx, 'back', 'gallery') },
-                        { text: 'Cancel', style: 'cancel' },
-                      ])
-                    }
-                    style={styles.idTile}
-                  >
-                    {g.localBackUri || g.idProofImageBack ? (
-                      <Image source={{ uri: g.localBackUri || resolveImageUrl(g.idProofImageBack) }} style={styles.idThumb} />
-                    ) : (
-                      <>
-                        <Ionicons name="card-outline" size={20} color={COLORS.emerald} />
-                        <Text style={styles.idTileTxt}>Back ID</Text>
-                      </>
-                    )}
-                  </TouchableOpacity>
+                          <View style={styles.idAttachedActions}>
+                            <TouchableOpacity
+                              onPress={() =>
+                                Alert.alert(`Replace ${slot.label}`, 'Choose image source:', [
+                                  { text: 'Camera', onPress: () => pickPhoto(idx, slot.side, 'camera') },
+                                  { text: 'Gallery', onPress: () => pickPhoto(idx, slot.side, 'gallery') },
+                                  ...(features.whatsappSync
+                                    ? [{ text: 'WA Inbox', onPress: () => openWhatsAppPicker(idx, slot.side) }]
+                                    : []),
+                                  { text: 'Cancel', style: 'cancel' },
+                                ])
+                              }
+                              style={styles.idMiniAct}
+                            >
+                              <Ionicons name="camera-reverse-outline" size={13} color={COLORS.ink} />
+                              <Text style={styles.idMiniActTxt}>Replace</Text>
+                            </TouchableOpacity>
 
-                  {features.whatsappSync && (
-                    <TouchableOpacity onPress={() => openWhatsAppPicker(idx, 'front')} style={[styles.idTile, { backgroundColor: COLORS.emeraldBg, borderColor: COLORS.emeraldBorder }]}>
-                      <Ionicons name="logo-whatsapp" size={20} color={COLORS.emerald} />
-                      <Text style={[styles.idTileTxt, { color: COLORS.emerald }]}>WA Inbox</Text>
-                    </TouchableOpacity>
-                  )}
+                            {features.aiOcr && slot.remoteUrl ? (
+                              <TouchableOpacity
+                                onPress={async () => {
+                                  setBusyScan(true);
+                                  await runOcrOnUrl(idx, slot.side, slot.remoteUrl);
+                                  setBusyScan(false);
+                                }}
+                                style={[styles.idMiniAct, { backgroundColor: COLORS.accentSoft }]}
+                              >
+                                <Ionicons name="sparkles-outline" size={13} color={COLORS.accent} />
+                                <Text style={[styles.idMiniActTxt, { color: COLORS.accent }]}>OCR</Text>
+                              </TouchableOpacity>
+                            ) : null}
+
+                            <TouchableOpacity
+                              onPress={() => {
+                                updateGuestField(idx, slot.localKey, '');
+                                updateGuestField(idx, slot.remoteKey, '');
+                              }}
+                              style={[styles.idMiniAct, { backgroundColor: COLORS.roseBg }]}
+                            >
+                              <Ionicons name="trash-outline" size={13} color={COLORS.rose} />
+                            </TouchableOpacity>
+                          </View>
+                        </>
+                      ) : (
+                        <View style={styles.idSourceRow}>
+                          <TouchableOpacity
+                            onPress={() => pickPhoto(idx, slot.side, 'camera')}
+                            style={styles.idSourceBtn}
+                          >
+                            <Ionicons name="camera-outline" size={18} color={COLORS.accent} />
+                            <Text style={styles.idTileTxt}>Camera</Text>
+                          </TouchableOpacity>
+
+                          <TouchableOpacity
+                            onPress={() => pickPhoto(idx, slot.side, 'gallery')}
+                            style={styles.idSourceBtn}
+                          >
+                            <Ionicons name="images-outline" size={18} color={COLORS.ink} />
+                            <Text style={styles.idTileTxt}>Gallery</Text>
+                          </TouchableOpacity>
+
+                          {features.whatsappSync && (
+                            <TouchableOpacity
+                              onPress={() => openWhatsAppPicker(idx, slot.side)}
+                              style={[styles.idSourceBtn, { backgroundColor: COLORS.emeraldBg, borderColor: COLORS.emeraldBorder }]}
+                            >
+                              <Ionicons name="logo-whatsapp" size={18} color={COLORS.emerald} />
+                              <Text style={[styles.idTileTxt, { color: COLORS.emerald }]}>WA</Text>
+                            </TouchableOpacity>
+                          )}
+                        </View>
+                      )}
+                    </View>
+                  ))}
                 </View>
 
                 {busyScan && (
@@ -1412,6 +1487,15 @@ export default function CheckInScreen() {
           setPropModal(false);
         }}
       />
+
+      <Modal visible={Boolean(zoomIdUri)} transparent animationType="fade" onRequestClose={() => setZoomIdUri(null)}>
+        <View style={styles.zoomOverlay}>
+          <TouchableOpacity onPress={() => setZoomIdUri(null)} style={styles.zoomClose}>
+            <Ionicons name="close" size={24} color="#FFF" />
+          </TouchableOpacity>
+          {zoomIdUri && <Image source={{ uri: zoomIdUri }} style={styles.zoomImg} resizeMode="contain" />}
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -1573,22 +1657,70 @@ const styles = StyleSheet.create({
   walletAlert: { backgroundColor: COLORS.emeraldBg, padding: 9, borderRadius: 10, marginBottom: 10 },
   walletTxt: { fontSize: 12, fontWeight: '800', color: COLORS.emerald },
   miniLbl: { fontSize: 11, fontWeight: '700', color: COLORS.muted, textTransform: 'uppercase', marginBottom: 6 },
-  idActionGrid: { flexDirection: 'row', gap: 8, marginBottom: 12 },
-  idTile: {
+  idDualWrap: { gap: 10, marginBottom: 12 },
+  idSideCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surfaceAlt,
+    padding: 10,
+  },
+  idSideHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
+  idSideTitle: { fontSize: 12, fontWeight: '800', color: COLORS.ink },
+  idSideBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 99, backgroundColor: '#E2E8F0' },
+  idSideBadgeTxt: { fontSize: 10, fontWeight: '800', color: COLORS.muted },
+  idSourceRow: { flexDirection: 'row', gap: 8 },
+  idSourceBtn: {
     flex: 1,
-    height: 68,
-    borderRadius: 11,
+    height: 58,
+    borderRadius: 10,
     borderWidth: 1,
     borderStyle: 'dashed',
     borderColor: COLORS.borderDark,
-    backgroundColor: COLORS.surfaceAlt,
+    backgroundColor: COLORS.surface,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 3,
-    overflow: 'hidden',
   },
+  idPreviewWrap: {
+    height: 116,
+    borderRadius: 10,
+    overflow: 'hidden',
+    backgroundColor: '#0F172A',
+    position: 'relative',
+  },
+  idZoomTag: {
+    position: 'absolute',
+    right: 8,
+    bottom: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(15,23,42,0.75)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 99,
+  },
+  idZoomTxt: { color: '#FFF', fontSize: 10, fontWeight: '800' },
+  idAttachedActions: { flexDirection: 'row', gap: 6, marginTop: 8 },
+  idMiniAct: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingVertical: 7,
+    borderRadius: 8,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  idMiniActTxt: { fontSize: 11, fontWeight: '800', color: COLORS.ink },
+  zoomOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', justifyContent: 'center', alignItems: 'center', padding: 16 },
+  zoomClose: { position: 'absolute', top: 48, right: 20, padding: 8, zIndex: 10, backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: 99 },
+  zoomImg: { width: '100%', height: '80%' },
   idThumb: { width: '100%', height: '100%', resizeMode: 'cover' },
-  idTileTxt: { fontSize: 10, fontWeight: '800', color: COLORS.inkSecondary },
+  idTileTxt: { fontSize: 10.5, fontWeight: '800', color: COLORS.inkSecondary },
   ocrBusy: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: COLORS.accentSoft, padding: 9, borderRadius: 10, marginBottom: 10 },
   frroBox: { marginTop: 8, padding: 12, borderRadius: 12, backgroundColor: COLORS.accentSoft },
   frroTitle: { fontSize: 12, fontWeight: '800', color: COLORS.accent, marginBottom: 8 },

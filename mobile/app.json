@@ -15,7 +15,7 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.nexisparkx.nxhotel",
+      "bundleIdentifier": "com.nexisparkx.hotel",
       "buildNumber": "1",
       "infoPlist": {
         "NSCameraUsageDescription": "Capture guest Photo ID cards (Aadhaar, Passport, DL) for AI auto-fill during hotel check-in.",
@@ -24,8 +24,8 @@
       }
     },
     "android": {
-      "package": "com.nexisparkx.nxhotel",
-      "versionCode": 2,
+      "package": "com.nexisparkx.hotel",
+      "versionCode": 6,
       "edgeToEdgeEnabled": true,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
@@ -34,7 +34,8 @@
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.READ_MEDIA_IMAGES",
-        "android.permission.RECORD_AUDIO"
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.VIBRATE"
       ],
       "blockedPermissions": [
         "android.permission.RECORD_AUDIO"
@@ -47,6 +48,13 @@
         {
           "photosPermission": "Allow NXHotel to access photos for guest ID verification.",
           "cameraPermission": "Allow NXHotel to use camera to scan guest ID cards."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon.png",
+          "color": "#0F172A"
         }
       ],
       "expo-asset",

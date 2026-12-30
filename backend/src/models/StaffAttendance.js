@@ -24,6 +24,32 @@ const staffAttendanceSchema = new mongoose.Schema({
     enum: ['P', 'HD', 'L', 'WO'], // Present, Half Day, Leave/Absent, Week Off (Paid)
     default: 'P'
   },
+  overtimeHours: {
+    type: Number,
+    default: 0,
+    min: 0,
+    max: 24
+  },
+  overtimeMinutes: {
+    type: Number,
+    default: 0,
+    min: 0,
+    max: 1440
+  },
+  isLate: {
+    type: Boolean,
+    default: false
+  },
+  lateMinutes: {
+    type: Number,
+    default: 0,
+    min: 0,
+    max: 600
+  },
+  isUninformedLeave: {
+    type: Boolean,
+    default: false
+  },
   note: {
     type: String,
     trim: true,

@@ -1,13 +1,26 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { api, initApiClient, saveAuthToken, setOnUnauthorized, clearMemoryCache } from '../config/api';
+import {
+  api,
+  initApiClient,
+  saveAuthToken,
+  setOnUnauthorized,
+  clearMemoryCache,
+  hydrateCacheFromStorage,
+} from '../config/api';
 import { hapticTap } from '../theme/tokens';
+import {
+  registerDeviceForExpoPushAsync,
+  unregisterExpoPushTokenAsync,
+  fireLocalSystemNotification,
+} from '../services/pushNotifications';
 
 const AuthContext = createContext(null);
 export const useAuth = () => useContext(AuthContext);
 
 const USER_CACHE_KEY = 'nxhotel_user_profile';
+const HOSTELS_CACHE_KEY = 'nxhotel_hostels_cache';
 const SELECTED_PROP_KEY = 'nxhotel_selected_property';
 
 export function AuthProvider({ children }) {
@@ -20,12 +33,14 @@ export function AuthProvider({ children }) {
   const [toastNotification, setToastNotification] = useState(null);
   const topNotifIdRef = useRef(null);
   const toastTimerRef = useRef(null);
+  const expoPushTokenRef = useRef(null);
 
   const loadHostels = useCallback(async () => {
     try {
       const res = await api.get('/api/hostels');
       const list = Array.isArray(res.data?.data) ? res.data.data : [];
       setHostels(list);
+      AsyncStorage.setItem(HOSTELS_CACHE_KEY, JSON.stringify(list)).catch(() => {});
       return list;
     } catch (_) {
       return [];
@@ -33,9 +48,11 @@ export function AuthProvider({ children }) {
   }, []);
 
   const logout = useCallback(async () => {
+    await unregisterExpoPushTokenAsync(expoPushTokenRef.current);
+    expoPushTokenRef.current = null;
     clearMemoryCache();
     await saveAuthToken(null);
-    await AsyncStorage.multiRemove([USER_CACHE_KEY, SELECTED_PROP_KEY]).catch(() => {});
+    await AsyncStorage.multiRemove([USER_CACHE_KEY, HOSTELS_CACHE_KEY, SELECTED_PROP_KEY]).catch(() => {});
     setUser(null);
     setHostels([]);
     setSelectedPropertyId('ALL');
@@ -47,21 +64,38 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     setOnUnauthorized(() => {
-      AsyncStorage.removeItem(USER_CACHE_KEY).catch(() => {});
+      AsyncStorage.multiRemove([USER_CACHE_KEY, HOSTELS_CACHE_KEY]).catch(() => {});
       setUser(null);
       setHostels([]);
     });
 
     (async () => {
+      let fastBooted = false;
       try {
-        const { token } = await initApiClient();
-        const savedUserStr = await AsyncStorage.getItem(USER_CACHE_KEY);
-        const savedProp = await AsyncStorage.getItem(SELECTED_PROP_KEY);
+        const [{ token }, savedUserStr, savedHostelsStr, savedProp] = await Promise.all([
+          initApiClient(),
+          AsyncStorage.getItem(USER_CACHE_KEY),
+          AsyncStorage.getItem(HOSTELS_CACHE_KEY),
+          AsyncStorage.getItem(SELECTED_PROP_KEY),
+          hydrateCacheFromStorage(),
+        ]);
+
         if (savedProp) setSelectedPropertyId(savedProp);
+        if (savedHostelsStr) {
+          try {
+            const parsedH = JSON.parse(savedHostelsStr);
+            if (Array.isArray(parsedH)) setHostels(parsedH);
+          } catch (_) {}
+        }
 
         if (savedUserStr && token) {
           try {
-            setUser(JSON.parse(savedUserStr));
+            const parsedU = JSON.parse(savedUserStr);
+            if (parsedU && ['admin', 'receptionist'].includes(parsedU.role)) {
+              setUser(parsedU);
+              setBooting(false);
+              fastBooted = true;
+            }
           } catch (_) {}
         }
 
@@ -83,7 +117,7 @@ export function AuthProvider({ children }) {
           await logout();
         }
       } finally {
-        setBooting(false);
+        if (!fastBooted) setBooting(false);
       }
     })();
   }, [loadHostels, logout]);
@@ -182,6 +216,14 @@ export function AuthProvider({ children }) {
           if (topNotifIdRef.current && topNotifIdRef.current !== top._id && !top.isRead && !silentNewToast) {
             hapticTap('success');
             setToastNotification(top);
+            fireLocalSystemNotification({
+              title: top.title || '🛎️ NXHotel Alert',
+              body: top.message || 'New hotel activity recorded.',
+              data: {
+                stayId: top.stay?._id || top.stay || top.metadata?.stayId,
+                type: top.type,
+              },
+            });
             if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
             toastTimerRef.current = setTimeout(() => setToastNotification(null), 6500);
           }
@@ -194,12 +236,15 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     if (!user) return;
+    registerDeviceForExpoPushAsync().then((res) => {
+      if (res?.token) expoPushTokenRef.current = res.token;
+    });
     refreshNotifications(true);
     const interval = setInterval(() => {
       if (AppState.currentState === 'active') {
         refreshNotifications(false);
       }
-    }, 25000);
+    }, 20000);
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         refreshNotifications(false);

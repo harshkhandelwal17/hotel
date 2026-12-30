@@ -84,6 +84,12 @@ const userSchema = new mongoose.Schema({
     },
     userAgent: { type: String },
     subscribedAt: { type: Date, default: Date.now }
+  }],
+  expoPushTokens: [{
+    token: { type: String, required: true },
+    platform: { type: String, default: 'android' },
+    deviceName: { type: String, default: '' },
+    updatedAt: { type: Date, default: Date.now }
   }]
 }, { timestamps: true });
 

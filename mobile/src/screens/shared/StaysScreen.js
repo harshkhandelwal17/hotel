@@ -40,12 +40,12 @@ export default function StaysScreen() {
             cacheKey,
             async () => {
               const q = hostelQueryParam
-                ? `?status=${encodeURIComponent(tab)}&hostel=${hostelQueryParam}`
-                : `?status=${encodeURIComponent(tab)}`;
+                ? `?status=${encodeURIComponent(tab)}&listMode=true&hostel=${hostelQueryParam}`
+                : `?status=${encodeURIComponent(tab)}&listMode=true`;
               const res = await api.get(`/api/stays${q}`);
               return Array.isArray(res.data?.data) ? res.data.data : [];
             },
-            { ttlMs: 12000, force }
+            { ttlMs: 30000, force }
           );
           setStays(list);
         }

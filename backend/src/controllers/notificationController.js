@@ -81,18 +81,69 @@ exports.unsubscribePush = async (req, res, next) => {
   }
 };
 
+// @desc    Register native mobile Expo Push Token for current user
+// @route   POST /api/notifications/register-expo
+// @access  Private
+exports.registerExpoPush = async (req, res, next) => {
+  try {
+    const { token, platform, deviceName } = req.body;
+    if (!token || typeof token !== 'string' || !/^Expo(nent)?PushToken\[.+\]$/.test(token.trim())) {
+      return res.status(400).json({ success: false, message: 'Valid Expo push token is required' });
+    }
+    const cleanToken = token.trim();
+
+    await User.updateMany(
+      { 'expoPushTokens.token': cleanToken },
+      { $pull: { expoPushTokens: { token: cleanToken } } }
+    );
+
+    await User.findByIdAndUpdate(req.user._id, {
+      $push: {
+        expoPushTokens: {
+          token: cleanToken,
+          platform: String(platform || 'android'),
+          deviceName: String(deviceName || ''),
+          updatedAt: new Date()
+        }
+      }
+    });
+
+    res.status(200).json({ success: true, message: 'Mobile push token registered' });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Unregister mobile Expo Push Token on logout
+// @route   POST /api/notifications/unregister-expo
+// @access  Private
+exports.unregisterExpoPush = async (req, res, next) => {
+  try {
+    const { token } = req.body;
+    if (token) {
+      await User.findByIdAndUpdate(req.user._id, {
+        $pull: { expoPushTokens: { token: String(token).trim() } }
+      });
+    }
+    res.status(200).json({ success: true, message: 'Mobile push token removed' });
+  } catch (error) {
+    next(error);
+  }
+};
+
 // @desc    Send test Web Push notification to current user's registered devices
 // @route   POST /api/notifications/test-push
 // @access  Private
 exports.testPushNotification = async (req, res, next) => {
   try {
-    const user = await User.findById(req.user._id, 'name email role pushSubscriptions').lean();
+    const user = await User.findById(req.user._id, 'name email role pushSubscriptions expoPushTokens').lean();
+    const totalDevices = (user?.pushSubscriptions?.length || 0) + (user?.expoPushTokens?.length || 0);
 
-    if (!user || !user.pushSubscriptions || user.pushSubscriptions.length === 0) {
+    if (!user || totalDevices === 0) {
       return res.status(200).json({
         success: false,
         registeredCount: 0,
-        message: 'No registered device found for this account. Please tap "Turn On" to register this mobile device.'
+        message: 'No registered device found for this account. Please allow notifications on your phone/browser first.'
       });
     }
 
@@ -110,8 +161,8 @@ exports.testPushNotification = async (req, res, next) => {
 
     res.status(200).json({
       success: true,
-      registeredCount: user.pushSubscriptions.length,
-      message: `Test alert dispatched to ${user.pushSubscriptions.length} device(s)! Status: 201 Created.`
+      registeredCount: totalDevices,
+      message: `Test alert dispatched to ${totalDevices} device(s)! Status: 201 Created.`
     });
   } catch (error) {
     console.error('[WebPush] testPush error:', error);

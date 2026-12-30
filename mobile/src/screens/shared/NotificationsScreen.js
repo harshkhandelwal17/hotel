@@ -13,6 +13,7 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { formatDistanceToNow } from 'date-fns';
 import { api } from '../../config/api';
 import { useAuth } from '../../context/AuthContext';
+import { fireLocalSystemNotification } from '../../services/pushNotifications';
 import { COLORS, SHADOWS, hapticTap } from '../../theme/tokens';
 import { ScreenHeader, StatusPill, EmptyState } from '../../components/UI';
 
@@ -55,6 +56,20 @@ export default function NotificationsScreen() {
     } catch (err) {
       Alert.alert('Error', err?.response?.data?.message || err.message);
     }
+  };
+
+  const handleTestPush = async () => {
+    hapticTap('success');
+    await fireLocalSystemNotification({
+      title: '🛎️ NXHotel Sound Alert Test',
+      body: 'Mobile system tray & sound notifications are active!',
+    });
+    try {
+      const res = await api.post('/api/notifications/test-push');
+      if (res?.data?.message) {
+        Alert.alert('Push Status', res.data.message);
+      }
+    } catch (_) {}
   };
 
   const handleTapNotification = async (item) => {
@@ -144,12 +159,18 @@ export default function NotificationsScreen() {
         subtitle={`${unreadCount} unread alert${unreadCount === 1 ? '' : 's'}`}
         onBack={() => navigation.goBack()}
         rightAction={
-          unreadCount > 0 ? (
-            <TouchableOpacity onPress={handleMarkAllRead} style={styles.markBtn}>
-              <Ionicons name="checkmark-done-outline" size={15} color="#FFF" />
-              <Text style={styles.markBtnTxt}>Read All</Text>
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            <TouchableOpacity onPress={handleTestPush} style={[styles.markBtn, { backgroundColor: COLORS.accent }]}>
+              <Ionicons name="notifications-outline" size={14} color="#FFF" />
+              <Text style={styles.markBtnTxt}>Test</Text>
             </TouchableOpacity>
-          ) : undefined
+            {unreadCount > 0 && (
+              <TouchableOpacity onPress={handleMarkAllRead} style={styles.markBtn}>
+                <Ionicons name="checkmark-done-outline" size={15} color="#FFF" />
+                <Text style={styles.markBtnTxt}>Read All</Text>
+              </TouchableOpacity>
+            )}
+          </View>
         }
       />
 
