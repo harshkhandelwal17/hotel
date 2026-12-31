@@ -40,7 +40,8 @@ function computeDailyRate(baseSalary, daysInMonth, rule, employee) {
   if (basis === 'fixed_30') divisor = 30;
   else if (basis === 'fixed_26') divisor = 26;
   else if (basis === 'working_days') {
-    const offs = Math.max(0, Number(rule?.paidWeekOffsPerMonth) || 4);
+    const rawOffs = rule?.paidWeekOffsPerMonth;
+    const offs = Math.max(0, rawOffs !== undefined && rawOffs !== null ? Number(rawOffs) : 4);
     divisor = Math.max(1, (daysInMonth || 30) - offs);
   }
   return divisor > 0 ? baseSalary / divisor : 0;
@@ -199,8 +200,10 @@ function computeMonthlyPayrollBreakdown({ employee, month, baseSalaryOverride, r
   const autoAdditions = [];
   const autoDeductions = [];
   const components = Array.isArray(rule?.dynamicComponents) ? rule.dynamicComponents : [];
+  const skipAutoComponentsForUnconfiguredZero = baseSalary <= 0 && present === 0 && halfDay === 0 && totalOvertimeHours === 0;
 
   for (const comp of components) {
+    if (skipAutoComponentsForUnconfiguredZero) continue;
     if (!comp || comp.isActive === false || !comp.title) continue;
     const minT = Math.max(0, Number(comp.minSalaryThreshold) || 0);
     const maxT = Math.max(0, Number(comp.maxSalaryThreshold) || 0);

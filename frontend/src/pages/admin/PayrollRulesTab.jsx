@@ -236,7 +236,7 @@ function otLabel(r) {
   return `${r.overtimeMultiplier || 1.5}x hourly pay • Holiday ${r.overtimeHolidayMultiplier || 2}x`;
 }
 
-export default function PayrollRulesTab({ rules = [], hostels = [], onRefresh }) {
+export default function PayrollRulesTab({ rules = [], hostels = [], selectedHostel = 'all', onRefresh }) {
   const [modal, setModal] = useState(null); // { mode: 'create'|'edit', id?, data }
   const [saving, setSaving] = useState(false);
   const [showCompAdvanced, setShowCompAdvanced] = useState({});
@@ -250,7 +250,8 @@ export default function PayrollRulesTab({ rules = [], hostels = [], onRefresh })
 
   const openCreate = (template = null) => {
     setShowCompAdvanced({});
-    const baseData = emptyRuleForm(hostels[0]?._id);
+    const targetHostelId = (selectedHostel && selectedHostel !== 'all') ? selectedHostel : hostels[0]?._id;
+    const baseData = emptyRuleForm(targetHostelId);
     if (template?.values) {
       setModal({
         mode: 'create',
@@ -347,10 +348,11 @@ export default function PayrollRulesTab({ rules = [], hostels = [], onRefresh })
     if (!modal) return null;
     const d = modal.data;
     const base = Math.max(0, Number(simBase) || 0);
+    const woCount = d.paidWeekOffsPerMonth !== undefined && d.paidWeekOffsPerMonth !== null ? Number(d.paidWeekOffsPerMonth) : 4;
     const divisor =
       d.salaryBasis === 'fixed_30' ? 30
         : d.salaryBasis === 'fixed_26' ? 26
-          : d.salaryBasis === 'working_days' ? Math.max(1, 30 - (Number(d.paidWeekOffsPerMonth) || 4))
+          : d.salaryBasis === 'working_days' ? Math.max(1, 30 - woCount)
             : 30;
     const daily = divisor > 0 ? base / divisor : 0;
     const shiftHrs = Math.max(1, Number(d.standardShiftHours) || 9);
@@ -377,15 +379,16 @@ export default function PayrollRulesTab({ rules = [], hostels = [], onRefresh })
     let otRatePerHr = 0;
     let otPay = 0;
     if (d.overtimeEnabled !== false) {
+      const otMultVal = Math.max(0.5, Number(d.overtimeMultiplier) || 1.5);
       if (d.overtimeCalculationMode === 'fixed_hourly_rate') {
-        otRatePerHr = Number(d.overtimeFixedHourlyRate) || 0;
+        otRatePerHr = Number(d.overtimeFixedHourlyRate) > 0 ? Number(d.overtimeFixedHourlyRate) : hourly * otMultVal;
         otPay = Math.round(Number(simOtHours) * otRatePerHr);
       } else if (d.overtimeCalculationMode === 'fixed_per_extra_shift') {
-        const shiftRate = Number(d.overtimeFixedShiftRate) || 0;
+        const shiftRate = Number(d.overtimeFixedShiftRate) > 0 ? Number(d.overtimeFixedShiftRate) : daily * otMultVal;
         otRatePerHr = shiftHrs > 0 ? shiftRate / shiftHrs : 0;
         otPay = Math.round((Number(simOtHours) / shiftHrs) * shiftRate);
       } else {
-        otRatePerHr = hourly * (Number(d.overtimeMultiplier) || 1.5);
+        otRatePerHr = hourly * otMultVal;
         otPay = Math.round(Number(simOtHours) * otRatePerHr);
       }
     }

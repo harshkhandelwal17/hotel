@@ -91,7 +91,7 @@ export default function StaffPayrollPanel({ hostels = [] }) {
 
   // Pay Salary Modal
   const [payModal, setPayModal] = useState(null);
-  const [payForm, setPayForm] = useState({ amount: '', paymentMethod: 'Cash', notes: '' });
+  const [payForm, setPayForm] = useState({ amount: '', paymentMethod: 'Cash', notes: '', includeInExpense: true });
   const [paySaving, setPaySaving] = useState(false);
 
   // Printable Salary Slip Modal
@@ -232,7 +232,8 @@ export default function StaffPayrollPanel({ hostels = [] }) {
       'Net Payable',
       'Paid Amount',
       'Balance Due',
-      'Status'
+      'Status',
+      'Count In Hotel Expense'
     ];
     const csvRows = [headers.map(esc).join(',')];
     rows.forEach((p) => {
@@ -268,7 +269,8 @@ export default function StaffPayrollPanel({ hostels = [] }) {
         p.netSalary || 0,
         p.paidAmount || 0,
         bal,
-        p.status || 'Unpaid'
+        p.status || 'Unpaid',
+        emp.includeInExpense !== false ? 'Yes' : 'No (Personal)'
       ].map(esc).join(','));
     });
     const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
@@ -298,6 +300,7 @@ export default function StaffPayrollPanel({ hostels = [] }) {
         shiftHoursOverride: '',
         customDailyRate: '',
         overtimeHourlyOverride: '',
+        includeInExpense: true,
         joiningDate: todayDateValue(),
         notes: ''
       }
@@ -324,6 +327,7 @@ export default function StaffPayrollPanel({ hostels = [] }) {
         shiftHoursOverride: emp.shiftHoursOverride ? String(emp.shiftHoursOverride) : '',
         customDailyRate: emp.customDailyRate ? String(emp.customDailyRate) : '',
         overtimeHourlyOverride: emp.overtimeHourlyOverride ? String(emp.overtimeHourlyOverride) : '',
+        includeInExpense: emp.includeInExpense !== false,
         joiningDate: jd,
         notes: emp.notes || ''
       }
@@ -339,6 +343,7 @@ export default function StaffPayrollPanel({ hostels = [] }) {
         ...empModal.data,
         baseSalary: Math.max(0, Number(empModal.data.baseSalary) || 0),
         payrollRule: empModal.data.payrollRule || null,
+        includeInExpense: empModal.data.includeInExpense !== false,
         shiftHoursOverride: empModal.data.shiftHoursOverride ? Number(empModal.data.shiftHoursOverride) : null,
         customDailyRate: empModal.data.customDailyRate ? Number(empModal.data.customDailyRate) : null,
         overtimeHourlyOverride: empModal.data.overtimeHourlyOverride ? Number(empModal.data.overtimeHourlyOverride) : null
@@ -414,7 +419,8 @@ export default function StaffPayrollPanel({ hostels = [] }) {
     setPayForm({
       amount: String(row.balance > 0 ? row.balance : row.netSalary || ''),
       paymentMethod: 'Cash',
-      notes: ''
+      notes: '',
+      includeInExpense: row.employee?.includeInExpense !== false
     });
   };
 
@@ -427,7 +433,8 @@ export default function StaffPayrollPanel({ hostels = [] }) {
         month,
         amount: Number(payForm.amount) || 0,
         paymentMethod: payForm.paymentMethod,
-        notes: payForm.notes
+        notes: payForm.notes,
+        includeInExpense: payForm.includeInExpense
       });
       setPayModal(null);
       fetchPayroll();
@@ -540,11 +547,20 @@ export default function StaffPayrollPanel({ hostels = [] }) {
       </div>
 
       {subTab === 'rules' ? (
-        <PayrollRulesTab rules={rules} hostels={hostels} onRefresh={fetchRulesOnly} />
+        <PayrollRulesTab rules={rules} hostels={hostels} selectedHostel={selectedHostel} onRefresh={fetchRulesOnly} />
       ) : subTab === 'attendance' ? (
         <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
-            <h3 className="text-sm font-black text-slate-900">Daily Attendance, Overtime &amp; Late Log — {attDate}</h3>
+            <div>
+              <h3 className="text-sm font-black text-slate-900">Daily Attendance, Overtime &amp; Late Log — {attDate}</h3>
+              {attRows.length > 0 && (
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Staff: <strong>{attRows.length}</strong> • Marked:{' '}
+                  <strong>{attRows.filter((x) => x.status !== 'UNMARKED').length}</strong> • Unmarked:{' '}
+                  <strong className="text-amber-700">{attRows.filter((x) => x.status === 'UNMARKED').length}</strong>
+                </p>
+              )}
+            </div>
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600">
               <button
                 type="button"
@@ -579,6 +595,9 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                           <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700">{emp.designation}</span>
                           {emp.payrollRule?.name && (
                             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700">{emp.payrollRule.name}</span>
+                          )}
+                          {emp.includeInExpense === false && (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">Non-Expense</span>
                           )}
                         </div>
                         <p className="text-xs text-slate-500">Joined: {emp.joiningDate ? String(emp.joiningDate).slice(0, 10) : '—'} • Base ₹{(emp.baseSalary || 0).toLocaleString('en-IN')}</p>
@@ -645,6 +664,9 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                             step="0.5"
                             defaultValue={curOt || ''}
                             placeholder="hrs"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') e.target.blur();
+                            }}
                             onBlur={(e) => {
                               const val = Math.max(0, Number(e.target.value) || 0);
                               if (val !== curOt) {
@@ -689,6 +711,29 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                               </button>
                             );
                           })}
+                          <input
+                            key={`late-${emp._id}-${attDate}-${curLate}`}
+                            type="number"
+                            min="0"
+                            max="360"
+                            step="5"
+                            defaultValue={curLate || ''}
+                            placeholder="mins"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') e.target.blur();
+                            }}
+                            onBlur={(e) => {
+                              const mins = Math.max(0, Number(e.target.value) || 0);
+                              if (mins !== curLate) {
+                                handleMarkAttendance(emp._id, attDate, curSt, false, {
+                                  overtimeHours: curOt,
+                                  isLate: mins > 0,
+                                  lateMinutes: mins
+                                });
+                              }
+                            }}
+                            className="w-12 px-1.5 py-0.5 bg-white border border-amber-200 rounded-lg font-bold text-slate-800 text-center"
+                          />
                         </div>
                       )}
 
@@ -790,6 +835,11 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                             {emp.idProofNumber && (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/60">
                                 <Shield size={10} /> KYC
+                              </span>
+                            )}
+                            {emp.includeInExpense === false && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                Non-Expense (Personal)
                               </span>
                             )}
                             <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${statusColor}`}>
@@ -1116,6 +1166,17 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                     placeholder="e.g. Ramesh Kumar"
                   />
                 </div>
+                {(payModal.row.payments || []).length > 0 && (
+                  <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 space-y-1">
+                    <div className="text-[10px] font-black uppercase text-slate-500">Previous Payouts This Month (₹{(payModal.row.paidAmount || 0).toLocaleString('en-IN')})</div>
+                    {payModal.row.payments.map((pm, idx) => (
+                      <div key={pm._id || idx} className="flex justify-between text-[11px] text-slate-700">
+                        <span>{pm.paidAt ? String(pm.paidAt).slice(0, 10) : month} • {pm.paymentMethod}{pm.notes ? ` — ${pm.notes}` : ''}</span>
+                        <strong className="text-emerald-700">₹{Number(pm.amount || 0).toLocaleString('en-IN')}</strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Designation</label>
@@ -1142,6 +1203,17 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                     />
                   </div>
                 </div>
+                {(payModal.row.payments || []).length > 0 && (
+                  <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 space-y-1">
+                    <div className="text-[10px] font-black uppercase text-slate-500">Previous Payouts This Month (₹{(payModal.row.paidAmount || 0).toLocaleString('en-IN')})</div>
+                    {payModal.row.payments.map((pm, idx) => (
+                      <div key={pm._id || idx} className="flex justify-between text-[11px] text-slate-700">
+                        <span>{pm.paidAt ? String(pm.paidAt).slice(0, 10) : month} • {pm.paymentMethod}{pm.notes ? ` — ${pm.notes}` : ''}</span>
+                        <strong className="text-emerald-700">₹{Number(pm.amount || 0).toLocaleString('en-IN')}</strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Joining Date</label>
@@ -1163,6 +1235,17 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                     />
                   </div>
                 </div>
+                {(payModal.row.payments || []).length > 0 && (
+                  <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 space-y-1">
+                    <div className="text-[10px] font-black uppercase text-slate-500">Previous Payouts This Month (₹{(payModal.row.paidAmount || 0).toLocaleString('en-IN')})</div>
+                    {payModal.row.payments.map((pm, idx) => (
+                      <div key={pm._id || idx} className="flex justify-between text-[11px] text-slate-700">
+                        <span>{pm.paidAt ? String(pm.paidAt).slice(0, 10) : month} • {pm.paymentMethod}{pm.notes ? ` — ${pm.notes}` : ''}</span>
+                        <strong className="text-emerald-700">₹{Number(pm.amount || 0).toLocaleString('en-IN')}</strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Shift</label>
@@ -1189,6 +1272,17 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                     </select>
                   </div>
                 </div>
+                {(payModal.row.payments || []).length > 0 && (
+                  <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 space-y-1">
+                    <div className="text-[10px] font-black uppercase text-slate-500">Previous Payouts This Month (₹{(payModal.row.paidAmount || 0).toLocaleString('en-IN')})</div>
+                    {payModal.row.payments.map((pm, idx) => (
+                      <div key={pm._id || idx} className="flex justify-between text-[11px] text-slate-700">
+                        <span>{pm.paidAt ? String(pm.paidAt).slice(0, 10) : month} • {pm.paymentMethod}{pm.notes ? ` — ${pm.notes}` : ''}</span>
+                        <strong className="text-emerald-700">₹{Number(pm.amount || 0).toLocaleString('en-IN')}</strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">KYC ID Type</label>
@@ -1236,6 +1330,52 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                       ))}
                   </select>
                 </div>
+                {(() => {
+                  const baseVal = Math.max(0, Number(empModal.data.baseSalary) || 0);
+                  const matchedRule =
+                    rules.find((r) => String(r._id) === String(empModal.data.payrollRule)) ||
+                    rules.find((r) => r.isDefault && (!empModal.data.hostel || String(r.hostel?._id || r.hostel) === String(empModal.data.hostel))) ||
+                    {};
+                  const shiftH = Number(empModal.data.shiftHoursOverride) || Number(matchedRule.standardShiftHours) || 9;
+                  const [mY, mM] = month.split('-').map(Number);
+                  const daysInSelected = mY && mM ? new Date(mY, mM, 0).getDate() : 30;
+                  const divisor =
+                    matchedRule.salaryBasis === 'fixed_30' ? 30
+                      : matchedRule.salaryBasis === 'fixed_26' ? 26
+                        : matchedRule.salaryBasis === 'working_days' ? Math.max(1, daysInSelected - (Number(matchedRule.paidWeekOffsPerMonth) || 4))
+                          : daysInSelected;
+                  const daily = Number(empModal.data.customDailyRate) > 0 ? Number(empModal.data.customDailyRate) : (baseVal / divisor);
+                  const hourly = daily / Math.max(1, shiftH);
+                  let otHrRate = hourly * (matchedRule.overtimeMultiplier || 1.5);
+                  if (Number(empModal.data.overtimeHourlyOverride) > 0) {
+                    otHrRate = Number(empModal.data.overtimeHourlyOverride);
+                  } else if (matchedRule.overtimeCalculationMode === 'fixed_hourly_rate' && Number(matchedRule.overtimeFixedHourlyRate) > 0) {
+                    otHrRate = Number(matchedRule.overtimeFixedHourlyRate);
+                  } else if (matchedRule.overtimeCalculationMode === 'fixed_per_extra_shift' && Number(matchedRule.overtimeFixedShiftRate) > 0) {
+                    otHrRate = Number(matchedRule.overtimeFixedShiftRate) / Math.max(1, shiftH);
+                  }
+                  if (!baseVal && !empModal.data.customDailyRate) return null;
+                  return (
+                    <div className="px-3 py-2 rounded-xl bg-indigo-50/70 border border-indigo-200/70 text-[11px] font-semibold text-indigo-900 flex flex-wrap items-center justify-between gap-2">
+                      <span>Auto Rate: <strong>₹{Math.round(daily)}/day</strong> • <strong>₹{Math.round(hourly)}/hr</strong> ({shiftH}h)</span>
+                      <span>OT: {matchedRule.overtimeEnabled === false ? 'Off' : `₹${Math.round(otHrRate)}/hr`}</span>
+                    </div>
+                  );
+                })()}
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50/70 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={empModal.data.includeInExpense !== false}
+                    onChange={(e) => setEmpModal({ ...empModal, data: { ...empModal.data, includeInExpense: e.target.checked } })}
+                    className="w-4 h-4 mt-0.5 accent-emerald-600 rounded"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">Count Salary in Hotel Expenses &amp; Cashflow</div>
+                    <div className="text-[11px] text-slate-500">
+                      ON: Salary pay karne par Hotel Expense me entry add hogi. OFF: Personal / non-hotel staff ke liye — hotel profit/expense par koi asar nahi padega.
+                    </div>
+                  </div>
+                </label>
                 <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-2.5">
                   <button
                     type="button"
@@ -1321,6 +1461,17 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                 <button type="button" onClick={() => setAdjModal(null)} className="text-slate-400 hover:text-slate-700 p-1">✕</button>
               </div>
               <form onSubmit={handleSaveAdj} className="p-5 space-y-3.5">
+                {(payModal.row.payments || []).length > 0 && (
+                  <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 space-y-1">
+                    <div className="text-[10px] font-black uppercase text-slate-500">Previous Payouts This Month (₹{(payModal.row.paidAmount || 0).toLocaleString('en-IN')})</div>
+                    {payModal.row.payments.map((pm, idx) => (
+                      <div key={pm._id || idx} className="flex justify-between text-[11px] text-slate-700">
+                        <span>{pm.paidAt ? String(pm.paidAt).slice(0, 10) : month} • {pm.paymentMethod}{pm.notes ? ` — ${pm.notes}` : ''}</span>
+                        <strong className="text-emerald-700">₹{Number(pm.amount || 0).toLocaleString('en-IN')}</strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Category</label>
@@ -1385,7 +1536,7 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                 <h3 className="text-sm font-black text-slate-900">Salary Slip — {slipModal.employee?.name} ({month})</h3>
                 <button type="button" onClick={() => setSlipModal(null)} className="text-slate-400 hover:text-slate-700 p-1">✕</button>
               </div>
-              <div className="p-5 space-y-3 text-xs">
+              <div className="p-5 space-y-3 text-xs max-h-[75vh] overflow-y-auto">
                 <div className="text-center border-b border-slate-100 pb-3">
                   <p className="text-base font-black text-slate-900">{slipModal.employee?.hostel?.name || 'NXHotel'}</p>
                   <p className="text-slate-500 font-semibold">Monthly Salary Slip • {month}</p>
@@ -1393,20 +1544,38 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                 <div className="grid grid-cols-2 gap-2 bg-slate-50 p-3 rounded-xl">
                   <div><span className="text-slate-500">Employee:</span> <strong className="text-slate-900">{slipModal.employee?.name}</strong></div>
                   <div><span className="text-slate-500">Role:</span> <strong>{slipModal.employee?.designation}</strong></div>
-                  <div><span className="text-slate-500">Shift:</span> <strong>{slipModal.employee?.shift || 'General'}</strong></div>
-                  <div><span className="text-slate-500">Cycle:</span> <strong>{slipModal.eligibleDays ?? slipModal.daysInMonth}/{slipModal.daysInMonth || 30} days</strong></div>
+                  <div><span className="text-slate-500">Policy:</span> <strong>{slipModal.ruleApplied?.ruleName || 'Standard'}</strong></div>
+                  <div><span className="text-slate-500">Payable Days:</span> <strong>{slipModal.eligibleDays ?? slipModal.daysInMonth}/{slipModal.daysInMonth || 30} days</strong></div>
                 </div>
                 <div className="space-y-1.5 border-t border-b border-slate-100 py-3">
-                  <div className="flex justify-between"><span>Earned Base Salary</span><strong>₹{(slipModal.proRataBase ?? slipModal.baseSalary ?? 0).toLocaleString('en-IN')}</strong></div>
+                  <div className="flex justify-between"><span>Earned Base Salary (₹{Math.round(slipModal.ruleApplied?.dailyRate || 0)}/day)</span><strong>₹{(slipModal.proRataBase ?? slipModal.baseSalary ?? 0).toLocaleString('en-IN')}</strong></div>
                   {Number(slipModal.overtimePay) > 0 && (
                     <div className="flex justify-between text-sky-700"><span>+ Overtime Pay ({slipModal.attendanceSummary?.totalOvertimeHours || 0}h)</span><strong>+₹{Number(slipModal.overtimePay).toLocaleString('en-IN')}</strong></div>
                   )}
-                  <div className="flex justify-between text-emerald-700"><span>+ Add-ons &amp; Allowances</span><strong>+₹{((slipModal.addonTotal || 0) + (slipModal.autoAddonTotal || 0)).toLocaleString('en-IN')}</strong></div>
-                  <div className="flex justify-between text-rose-700"><span>- Attendance / Leave Cut</span><strong>-₹{(slipModal.attendanceDeduction || 0).toLocaleString('en-IN')}</strong></div>
+                  {(slipModal.autoAdditions || []).map((a, idx) => (
+                    <div key={`sa-${idx}`} className="flex justify-between text-emerald-700"><span>+ {a.title} ({a.category})</span><strong>+₹{Number(a.amount || 0).toLocaleString('en-IN')}</strong></div>
+                  ))}
+                  {(slipModal.addons || []).map((a, idx) => (
+                    <div key={`sma-${idx}`} className="flex justify-between text-emerald-700"><span>+ {a.title} ({a.category})</span><strong>+₹{Number(a.amount || 0).toLocaleString('en-IN')}</strong></div>
+                  ))}
+                  {Number(slipModal.leaveDeduction) > 0 && (
+                    <div className="flex justify-between text-rose-700"><span>- Leave Deduction ({slipModal.attendanceSummary?.leave || 0}L)</span><strong>-₹{Number(slipModal.leaveDeduction).toLocaleString('en-IN')}</strong></div>
+                  )}
+                  {Number(slipModal.halfDayDeduction) > 0 && (
+                    <div className="flex justify-between text-rose-700"><span>- Half-Day Deduction ({slipModal.attendanceSummary?.halfDay || 0}HD)</span><strong>-₹{Number(slipModal.halfDayDeduction).toLocaleString('en-IN')}</strong></div>
+                  )}
+                  {Number(slipModal.attendanceDeduction) > 0 && !Number(slipModal.leaveDeduction) && !Number(slipModal.halfDayDeduction) && (
+                    <div className="flex justify-between text-rose-700"><span>- Attendance / Leave Cut</span><strong>-₹{Number(slipModal.attendanceDeduction).toLocaleString('en-IN')}</strong></div>
+                  )}
                   {Number(slipModal.latePenalty) > 0 && (
                     <div className="flex justify-between text-amber-800"><span>- Late Coming Penalty ({slipModal.attendanceSummary?.lateCount || 0}x)</span><strong>-₹{Number(slipModal.latePenalty).toLocaleString('en-IN')}</strong></div>
                   )}
-                  <div className="flex justify-between text-rose-700"><span>- Rules, Advances &amp; Deductions</span><strong>-₹{((slipModal.deductionTotal || 0) + (slipModal.autoDeductionTotal || 0)).toLocaleString('en-IN')}</strong></div>
+                  {(slipModal.autoDeductions || []).map((d, idx) => (
+                    <div key={`sd-${idx}`} className="flex justify-between text-rose-700"><span>- {d.title} ({d.category})</span><strong>-₹{Number(d.amount || 0).toLocaleString('en-IN')}</strong></div>
+                  ))}
+                  {(slipModal.deductions || []).map((d, idx) => (
+                    <div key={`smd-${idx}`} className="flex justify-between text-rose-700"><span>- {d.title} ({d.category})</span><strong>-₹{Number(d.amount || 0).toLocaleString('en-IN')}</strong></div>
+                  ))}
                 </div>
                 <div className="flex justify-between text-sm font-black text-slate-900">
                   <span>Net Payable</span><span>₹{(slipModal.netSalary || 0).toLocaleString('en-IN')}</span>
@@ -1417,6 +1586,17 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                 <div className="flex justify-between text-amber-800 font-bold">
                   <span>Balance Due</span><span>₹{(slipModal.balance || 0).toLocaleString('en-IN')}</span>
                 </div>
+                {(slipModal.payments || []).length > 0 && (
+                  <div className="pt-2 border-t border-slate-100 space-y-1">
+                    <div className="text-[10px] font-black uppercase text-slate-500">Payout History</div>
+                    {slipModal.payments.map((pm, idx) => (
+                      <div key={pm._id || idx} className="flex justify-between text-[11px] text-slate-600">
+                        <span>{pm.paidAt ? String(pm.paidAt).slice(0, 10) : month} • {pm.paymentMethod}{pm.notes ? ` (${pm.notes})` : ''}</span>
+                        <strong className="text-emerald-700">₹{Number(pm.amount || 0).toLocaleString('en-IN')}</strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
               <div className="px-5 py-3 bg-slate-50 border-t border-slate-100 flex justify-end gap-2 print:hidden">
                 <button
@@ -1464,10 +1644,37 @@ export default function StaffPayrollPanel({ hostels = [] }) {
                 <button type="button" onClick={() => setPayModal(null)} className="text-slate-400 hover:text-slate-700 p-1">✕</button>
               </div>
               <form onSubmit={handlePaySalary} className="p-5 space-y-3.5">
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200/70 text-xs text-emerald-800 flex items-center gap-2">
-                  <CheckCircle2 size={15} />
-                  <span>Automatically creates a &quot;Staff Salary / Advance&quot; expense entry for {month}.</span>
-                </div>
+                <label className={`flex items-start gap-2.5 p-3 rounded-xl border text-xs cursor-pointer ${
+                  payForm.includeInExpense
+                    ? 'bg-emerald-50 border-emerald-200/70 text-emerald-900'
+                    : 'bg-amber-50 border-amber-200/80 text-amber-900'
+                }`}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(payForm.includeInExpense)}
+                    onChange={(e) => setPayForm({ ...payForm, includeInExpense: e.target.checked })}
+                    className="w-4 h-4 mt-0.5 accent-emerald-600 rounded"
+                  />
+                  <div>
+                    <div className="font-bold">Add Payout to Hotel Expenses ({month})</div>
+                    <div className="text-[11px] opacity-90">
+                      {payForm.includeInExpense
+                        ? 'Creates a "Staff Salary / Advance" entry in Hotel Expenses & Cashflow.'
+                        : 'Personal / Non-Expense mode: Settles payroll record ONLY (NOT added to Hotel Expenses).'}
+                    </div>
+                  </div>
+                </label>
+                {(payModal.row.payments || []).length > 0 && (
+                  <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 space-y-1">
+                    <div className="text-[10px] font-black uppercase text-slate-500">Previous Payouts This Month (₹{(payModal.row.paidAmount || 0).toLocaleString('en-IN')})</div>
+                    {payModal.row.payments.map((pm, idx) => (
+                      <div key={pm._id || idx} className="flex justify-between text-[11px] text-slate-700">
+                        <span>{pm.paidAt ? String(pm.paidAt).slice(0, 10) : month} • {pm.paymentMethod}{pm.notes ? ` — ${pm.notes}` : ''}</span>
+                        <strong className="text-emerald-700">₹{Number(pm.amount || 0).toLocaleString('en-IN')}</strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Pay Amount (₹)</label>

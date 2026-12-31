@@ -329,7 +329,7 @@ exports.createEmployee = async (req, res, next) => {
   try {
     const {
       hostel, name, phone, designation, shift, idProofType, idProofNumber,
-      emergencyContact, baseSalary, joiningDate, notes,
+      emergencyContact, baseSalary, joiningDate, notes, includeInExpense,
       payrollRule, shiftHoursOverride, customDailyRate, overtimeHourlyOverride
     } = req.body;
     const owned = await userOwnsHostel(req.user, hostel);
@@ -351,6 +351,7 @@ exports.createEmployee = async (req, res, next) => {
       customDailyRate: customDailyRate ? Number(customDailyRate) : null,
       overtimeHourlyOverride: overtimeHourlyOverride ? Number(overtimeHourlyOverride) : null,
       joiningDate: joiningDate ? new Date(joiningDate) : new Date(),
+      includeInExpense: includeInExpense !== undefined ? Boolean(includeInExpense) : true,
       notes: notes || '',
       createdBy: userId(req.user)
     });
@@ -369,7 +370,7 @@ exports.updateEmployee = async (req, res, next) => {
 
     const {
       hostel, name, phone, designation, shift, idProofType, idProofNumber,
-      emergencyContact, baseSalary, joiningDate, isActive, notes,
+      emergencyContact, baseSalary, joiningDate, isActive, includeInExpense, notes,
       payrollRule, shiftHoursOverride, customDailyRate, overtimeHourlyOverride
     } = req.body;
 
@@ -393,6 +394,7 @@ exports.updateEmployee = async (req, res, next) => {
     if (overtimeHourlyOverride !== undefined) emp.overtimeHourlyOverride = overtimeHourlyOverride ? Number(overtimeHourlyOverride) : null;
     if (joiningDate) emp.joiningDate = new Date(joiningDate);
     if (isActive !== undefined) emp.isActive = Boolean(isActive);
+    if (includeInExpense !== undefined) emp.includeInExpense = Boolean(includeInExpense);
     if (notes !== undefined) emp.notes = notes;
     await emp.save();
 
@@ -574,7 +576,7 @@ exports.paySalary = async (req, res, next) => {
     const rawMonth = req.body.month || getCurrentMonthStr();
     const month = /^\d{4}-\d{2}$/.test(String(rawMonth)) ? String(rawMonth) : null;
     if (!month) return res.status(400).json({ success: false, message: 'Valid month (YYYY-MM) required' });
-    const { amount, paymentMethod = 'Cash', notes = '' } = req.body;
+    const { amount, paymentMethod = 'Cash', notes = '', includeInExpense } = req.body;
     const emp = await StaffEmployee.findById(employeeId);
     if (!emp) return res.status(404).json({ success: false, message: 'Employee not found' });
     const owned = await userOwnsHostel(req.user, emp.hostel);
@@ -587,26 +589,34 @@ exports.paySalary = async (req, res, next) => {
 
     const sheet = await syncSheetWithAttendanceAndProRata(emp, month);
 
-    const expense = await Expense.create({
-      hostel: emp.hostel,
-      title: `Salary: ${emp.name} (${emp.designation}) - ${month}`,
-      category: 'Staff Salary / Advance',
-      amount: payAmt,
-      paymentMethod: ['Cash', 'UPI', 'Card', 'Bank Transfer', 'Other'].includes(paymentMethod) ? paymentMethod : 'Cash',
-      notes: notes || `Monthly payroll payout (${month})`,
-      createdBy: userId(req.user)
-    });
+    const shouldCreateExpense = includeInExpense !== undefined
+      ? Boolean(includeInExpense)
+      : (emp.includeInExpense !== false);
+
+    let expenseId = null;
+    if (shouldCreateExpense) {
+      const expense = await Expense.create({
+        hostel: emp.hostel,
+        title: `Salary: ${emp.name} (${emp.designation}) - ${month}`,
+        category: 'Staff Salary / Advance',
+        amount: payAmt,
+        paymentMethod: ['Cash', 'UPI', 'Card', 'Bank Transfer', 'Other'].includes(paymentMethod) ? paymentMethod : 'Cash',
+        notes: notes || `Monthly payroll payout (${month})`,
+        createdBy: userId(req.user)
+      });
+      expenseId = expense._id;
+    }
 
     sheet.payments.push({
       amount: payAmt,
       paymentMethod,
       notes,
-      expenseId: expense._id
+      expenseId
     });
     sheet.recalculate();
     await sheet.save();
 
-    res.status(200).json({ success: true, data: sheet, expenseId: expense._id });
+    res.status(200).json({ success: true, data: sheet, expenseId, expenseCreated: shouldCreateExpense });
   } catch (err) {
     next(err);
   }
@@ -629,7 +639,7 @@ exports.getDailyAttendance = async (req, res, next) => {
       : hostelIds;
     const employees = await StaffEmployee.find({ hostel: { $in: scopedHostels }, isActive: true })
       .populate('hostel', 'name')
-      .populate('payrollRule', 'name standardShiftHours overtimeMultiplier')
+      .populate('payrollRule', 'name standardShiftHours overtimeEnabled overtimeCalculationMode overtimeMultiplier overtimeFixedHourlyRate')
       .sort({ name: 1 })
       .lean();
     const marks = await StaffAttendance.find({

@@ -81,6 +81,10 @@ const staffEmployeeSchema = new mongoose.Schema({
     type: Boolean,
     default: true
   },
+  includeInExpense: {
+    type: Boolean,
+    default: true
+  },
   notes: {
     type: String,
     trim: true,
