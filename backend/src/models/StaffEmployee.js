@@ -32,6 +32,20 @@ const staffEmployeeSchema = new mongoose.Schema({
     enum: ['Morning', 'Evening', 'Night', 'General'],
     default: 'General'
   },
+  shiftStartTime: {
+    type: String,
+    trim: true,
+    default: '' // HH:mm e.g. '09:00' (blank = auto from shift / rule)
+  },
+  shiftEndTime: {
+    type: String,
+    trim: true,
+    default: '' // HH:mm e.g. '18:00'
+  },
+  lateExempt: {
+    type: Boolean,
+    default: false // true = Late fine never cuts for this staff
+  },
   idProofType: {
     type: String,
     enum: ['Aadhaar', 'PAN', 'Voter ID', 'Driving License', 'Passport', 'Other'],

@@ -93,6 +93,7 @@ const staffPayrollSchema = new mongoose.Schema({
     uninformedLeave: { type: Number, default: 0 },
     weekOff: { type: Number, default: 0 },
     lateCount: { type: Number, default: 0 },
+    waivedLateCount: { type: Number, default: 0 },
     chargeableLateCount: { type: Number, default: 0 },
     totalLateMinutes: { type: Number, default: 0 },
     totalOvertimeHours: { type: Number, default: 0 },

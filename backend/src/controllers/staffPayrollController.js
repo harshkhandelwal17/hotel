@@ -6,7 +6,7 @@ const User = require('../models/User');
 const Hostel = require('../models/Hostel');
 const Expense = require('../models/Expense');
 const { userId } = require('../utils/hostelAccess');
-const { computeMonthlyPayrollBreakdown } = require('../utils/payrollCalculator');
+const { computeMonthlyPayrollBreakdown, computeShiftAttendanceMetrics, resolveEffectiveShiftTimes } = require('../utils/payrollCalculator');
 
 function getCurrentMonthStr() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7);
@@ -246,7 +246,7 @@ exports.updateRule = async (req, res, next) => {
 
     const allowedFields = [
       'name', 'description', 'isDefault', 'isActive',
-      'salaryBasis', 'standardShiftHours', 'paidWeekOffsPerMonth',
+      'salaryBasis', 'standardShiftHours', 'defaultShiftStartTime', 'defaultShiftEndTime', 'paidWeekOffsPerMonth',
       'freePaidLeavesPerMonth', 'leaveDeductionMultiplier', 'halfDayDeductionMultiplier', 'weeklyOffPolicy',
       'lateRuleMode', 'lateGraceMinutes', 'freeLatesPerMonth', 'latesPerHalfDay', 'fixedPenaltyPerLate', 'latePerMinuteMultiplier',
       'overtimeEnabled', 'overtimeMinThresholdMinutes', 'overtimeCalculationMode',
@@ -316,7 +316,7 @@ exports.getEmployees = async (req, res, next) => {
     const employees = await StaffEmployee.find(query)
       .populate('hostel', 'name')
       .populate('linkedUser', 'email isActive')
-      .populate('payrollRule', 'name salaryBasis standardShiftHours overtimeEnabled overtimeCalculationMode overtimeMultiplier overtimeFixedHourlyRate')
+      .populate('payrollRule', 'name salaryBasis standardShiftHours defaultShiftStartTime defaultShiftEndTime overtimeEnabled overtimeCalculationMode overtimeMultiplier overtimeFixedHourlyRate')
       .sort({ isActive: -1, createdAt: -1 })
       .lean();
     res.status(200).json({ success: true, count: employees.length, data: employees });
@@ -328,7 +328,7 @@ exports.getEmployees = async (req, res, next) => {
 exports.createEmployee = async (req, res, next) => {
   try {
     const {
-      hostel, name, phone, designation, shift, idProofType, idProofNumber,
+      hostel, name, phone, designation, shift, shiftStartTime, shiftEndTime, lateExempt, idProofType, idProofNumber,
       emergencyContact, baseSalary, joiningDate, notes, includeInExpense,
       payrollRule, shiftHoursOverride, customDailyRate, overtimeHourlyOverride
     } = req.body;
@@ -342,6 +342,9 @@ exports.createEmployee = async (req, res, next) => {
       phone: phone || '',
       designation: designation || 'Housekeeping',
       shift: shift || 'General',
+      shiftStartTime: String(shiftStartTime || '').trim(),
+      shiftEndTime: String(shiftEndTime || '').trim(),
+      lateExempt: Boolean(lateExempt),
       idProofType: idProofType || 'Aadhaar',
       idProofNumber: idProofNumber || '',
       emergencyContact: emergencyContact || '',
@@ -369,7 +372,7 @@ exports.updateEmployee = async (req, res, next) => {
     if (!owned) return res.status(403).json({ success: false, message: 'Not authorized' });
 
     const {
-      hostel, name, phone, designation, shift, idProofType, idProofNumber,
+      hostel, name, phone, designation, shift, shiftStartTime, shiftEndTime, lateExempt, idProofType, idProofNumber,
       emergencyContact, baseSalary, joiningDate, isActive, includeInExpense, notes,
       payrollRule, shiftHoursOverride, customDailyRate, overtimeHourlyOverride
     } = req.body;
@@ -384,6 +387,9 @@ exports.updateEmployee = async (req, res, next) => {
     if (phone !== undefined) emp.phone = phone;
     if (designation !== undefined) emp.designation = designation;
     if (shift !== undefined) emp.shift = shift;
+    if (shiftStartTime !== undefined) emp.shiftStartTime = String(shiftStartTime || '').trim();
+    if (shiftEndTime !== undefined) emp.shiftEndTime = String(shiftEndTime || '').trim();
+    if (lateExempt !== undefined) emp.lateExempt = Boolean(lateExempt);
     if (idProofType !== undefined) emp.idProofType = idProofType;
     if (idProofNumber !== undefined) emp.idProofNumber = idProofNumber;
     if (emergencyContact !== undefined) emp.emergencyContact = emergencyContact;
@@ -450,7 +456,7 @@ exports.getMonthlyPayroll = async (req, res, next) => {
         $or: [{ isActive: true }, { _id: { $in: existingPayrollEmpIds } }]
       })
         .populate('hostel', 'name')
-        .populate('payrollRule', 'name salaryBasis standardShiftHours overtimeEnabled overtimeCalculationMode overtimeMultiplier overtimeFixedHourlyRate')
+        .populate('payrollRule', 'name salaryBasis standardShiftHours defaultShiftStartTime defaultShiftEndTime overtimeEnabled overtimeCalculationMode overtimeMultiplier overtimeFixedHourlyRate')
         .sort({ name: 1 })
         .lean(),
       PayrollRule.find({ hostel: { $in: scopedHostelIds } }).populate('hostel', 'name').sort({ isDefault: -1, createdAt: 1 }).lean()
@@ -639,7 +645,7 @@ exports.getDailyAttendance = async (req, res, next) => {
       : hostelIds;
     const employees = await StaffEmployee.find({ hostel: { $in: scopedHostels }, isActive: true })
       .populate('hostel', 'name')
-      .populate('payrollRule', 'name standardShiftHours overtimeEnabled overtimeCalculationMode overtimeMultiplier overtimeFixedHourlyRate')
+      .populate('payrollRule', 'name standardShiftHours defaultShiftStartTime defaultShiftEndTime lateGraceMinutes overtimeMinThresholdMinutes overtimeEnabled overtimeCalculationMode overtimeMultiplier overtimeFixedHourlyRate')
       .sort({ name: 1 })
       .lean();
     const marks = await StaffAttendance.find({
@@ -647,21 +653,30 @@ exports.getDailyAttendance = async (req, res, next) => {
       date
     }).lean();
     const markByEmp = new Map(marks.map((m) => [String(m.employee), m]));
+    const ruleCache = new Map();
 
-    const data = employees.map((emp) => {
+    const data = [];
+    for (const emp of employees) {
       const m = markByEmp.get(String(emp._id));
-      return {
+      const effRule = emp.payrollRule && emp.payrollRule.standardShiftHours ? emp.payrollRule : await resolveRuleForEmployee(emp, ruleCache);
+      const effectiveShift = resolveEffectiveShiftTimes(emp, effRule);
+      data.push({
         employee: emp,
+        effectiveShift,
         date,
         status: m?.status || 'UNMARKED',
+        inTime: m?.inTime || '',
+        outTime: m?.outTime || '',
         overtimeHours: Number(m?.overtimeHours) || 0,
         overtimeMinutes: Number(m?.overtimeMinutes) || 0,
         isLate: Boolean(m?.isLate),
         lateMinutes: Number(m?.lateMinutes) || 0,
+        lateWaived: Boolean(m?.lateWaived),
+        lateWaivedReason: m?.lateWaivedReason || '',
         isUninformedLeave: Boolean(m?.isUninformedLeave),
         note: m?.note || ''
-      };
-    });
+      });
+    }
     res.status(200).json({ success: true, date, data });
   } catch (err) {
     next(err);
@@ -674,10 +689,15 @@ exports.markAttendance = async (req, res, next) => {
       employeeId,
       date,
       status,
+      inTime = '',
+      outTime = '',
+      autoCalcFromTimes = false,
       overtimeHours = 0,
       overtimeMinutes = 0,
       isLate = false,
       lateMinutes = 0,
+      lateWaived = false,
+      lateWaivedReason = '',
       isUninformedLeave = false,
       note = ''
     } = req.body;
@@ -690,10 +710,33 @@ exports.markAttendance = async (req, res, next) => {
     if (!owned) return res.status(403).json({ success: false, message: 'Not authorized' });
 
     const month = String(date).slice(0, 7);
-    const cleanOtHours = status === 'L' ? 0 : Math.max(0, Number(overtimeHours) || 0);
-    const cleanOtMins = status === 'L' ? 0 : Math.max(0, Number(overtimeMinutes) || 0);
-    const cleanLateMins = ['P', 'HD'].includes(status) ? Math.max(0, Number(lateMinutes) || 0) : 0;
-    const cleanIsLate = ['P', 'HD'].includes(status) && (Boolean(isLate) || cleanLateMins > 0);
+    const cleanInTime = ['P', 'HD'].includes(status) ? String(inTime || '').trim() : '';
+    const cleanOutTime = status !== 'L' ? String(outTime || '').trim() : '';
+
+    let finalLateMins = ['P', 'HD'].includes(status) ? Math.max(0, Number(lateMinutes) || 0) : 0;
+    let finalIsLate = ['P', 'HD'].includes(status) && (Boolean(isLate) || finalLateMins > 0);
+    let finalOtHours = status === 'L' ? 0 : Math.max(0, Number(overtimeHours) || 0);
+    let finalOtMins = status === 'L' ? 0 : Math.max(0, Number(overtimeMinutes) || 0);
+
+    if (autoCalcFromTimes && (cleanInTime || cleanOutTime)) {
+      const rule = await resolveRuleForEmployee(emp);
+      const metrics = computeShiftAttendanceMetrics({
+        inTime: cleanInTime,
+        outTime: cleanOutTime,
+        employee: emp,
+        rule
+      });
+      if (cleanInTime && ['P', 'HD'].includes(status)) {
+        finalLateMins = metrics.lateMinutes;
+        finalIsLate = metrics.isLate;
+      }
+      if (cleanOutTime && status !== 'L') {
+        finalOtHours = metrics.overtimeHours;
+        finalOtMins = metrics.overtimeMinutes;
+      }
+    }
+
+    const cleanWaived = ['P', 'HD'].includes(status) && Boolean(lateWaived);
     const cleanUninformed = status === 'L' && Boolean(isUninformedLeave);
 
     const record = await StaffAttendance.findOneAndUpdate(
@@ -704,10 +747,14 @@ exports.markAttendance = async (req, res, next) => {
         date,
         month,
         status,
-        overtimeHours: cleanOtHours,
-        overtimeMinutes: cleanOtMins,
-        isLate: cleanIsLate,
-        lateMinutes: cleanLateMins,
+        inTime: cleanInTime,
+        outTime: cleanOutTime,
+        overtimeHours: finalOtHours,
+        overtimeMinutes: finalOtMins,
+        isLate: finalIsLate,
+        lateMinutes: finalLateMins,
+        lateWaived: cleanWaived,
+        lateWaivedReason: cleanWaived ? String(lateWaivedReason || '').trim() : '',
         isUninformedLeave: cleanUninformed,
         note: String(note || '').trim(),
         markedBy: userId(req.user)

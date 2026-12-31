@@ -70,6 +70,8 @@ const FULL_RULE_TEMPLATES = [
       name: 'Standard Hotel Policy',
       salaryBasis: 'fixed_30',
       standardShiftHours: 9,
+      defaultShiftStartTime: '09:00',
+      defaultShiftEndTime: '18:00',
       paidWeekOffsPerMonth: 4,
       freePaidLeavesPerMonth: 1,
       leaveDeductionMultiplier: 1,
@@ -102,6 +104,8 @@ const FULL_RULE_TEMPLATES = [
       name: 'Kitchen & Housekeeping 10h',
       salaryBasis: 'fixed_30',
       standardShiftHours: 10,
+      defaultShiftStartTime: '08:00',
+      defaultShiftEndTime: '18:00',
       paidWeekOffsPerMonth: 4,
       freePaidLeavesPerMonth: 1,
       leaveDeductionMultiplier: 1,
@@ -136,6 +140,8 @@ const FULL_RULE_TEMPLATES = [
       name: 'Strict Attendance Policy',
       salaryBasis: 'fixed_30',
       standardShiftHours: 9,
+      defaultShiftStartTime: '09:00',
+      defaultShiftEndTime: '18:00',
       paidWeekOffsPerMonth: 4,
       freePaidLeavesPerMonth: 0,
       leaveDeductionMultiplier: 1,
@@ -168,6 +174,8 @@ const FULL_RULE_TEMPLATES = [
       name: 'Simple Fixed Salary',
       salaryBasis: 'calendar_days',
       standardShiftHours: 9,
+      defaultShiftStartTime: '09:00',
+      defaultShiftEndTime: '18:00',
       paidWeekOffsPerMonth: 4,
       freePaidLeavesPerMonth: 1,
       leaveDeductionMultiplier: 1,
@@ -746,7 +754,7 @@ export default function PayrollRulesTab({ rules = [], hostels = [], selectedHost
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="block text-[11px] font-bold text-slate-700 mb-1">1 Shift Kitne Ghante Ki Hai? (Hours/Day)</label>
                       <div className="flex items-center gap-1.5">
@@ -775,6 +783,25 @@ export default function PayrollRulesTab({ rules = [], hostels = [], selectedHost
                         />
                       </div>
                       <p className="text-[10px] text-slate-500 mt-1">Isse 1 ghante ka rate aur overtime calculate hota hai.</p>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Default Shift Start / End Time</label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="time"
+                          value={modal.data.defaultShiftStartTime || '09:00'}
+                          onChange={(e) => updateField('defaultShiftStartTime', e.target.value)}
+                          className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg font-bold"
+                        />
+                        <span className="text-slate-400 font-bold">–</span>
+                        <input
+                          type="time"
+                          value={modal.data.defaultShiftEndTime || '18:00'}
+                          onChange={(e) => updateField('defaultShiftEndTime', e.target.value)}
+                          className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg font-bold"
+                        />
+                      </div>
+                      <p className="text-[10px] text-slate-500 mt-1">In/Out time se auto Late aur OT nikalne ke liye.</p>
                     </div>
                     <div>
                       <label className="block text-[11px] font-bold text-slate-700 mb-1">Mahine Me Kitni Paid Week-Off Chhutti? (WO)</label>

@@ -58,6 +58,16 @@ const payrollRuleSchema = new mongoose.Schema({
     min: 1,
     max: 24
   },
+  defaultShiftStartTime: {
+    type: String,
+    trim: true,
+    default: '09:00'
+  },
+  defaultShiftEndTime: {
+    type: String,
+    trim: true,
+    default: '18:00'
+  },
   paidWeekOffsPerMonth: {
     type: Number,
     default: 4,

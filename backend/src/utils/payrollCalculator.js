@@ -2,6 +2,93 @@ function pad2(n) {
   return String(n).padStart(2, '0');
 }
 
+function parseHmToMins(hm) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(hm || '').trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+  return h * 60 + min;
+}
+
+function formatMinsToHm(totalMins) {
+  const normalized = ((Math.round(totalMins) % 1440) + 1440) % 1440;
+  return `${pad2(Math.floor(normalized / 60))}:${pad2(normalized % 60)}`;
+}
+
+const SHIFT_PRESET_STARTS = {
+  Morning: '07:00',
+  Evening: '14:00',
+  Night: '22:00',
+  General: '09:00'
+};
+
+function resolveEffectiveShiftTimes(employee = {}, rule = {}) {
+  const shiftHours = Math.max(
+    1,
+    Number(employee?.shiftHoursOverride) || Number(rule?.standardShiftHours) || 9
+  );
+  const presetStart = employee?.shift === 'General'
+    ? (rule?.defaultShiftStartTime || '09:00')
+    : (SHIFT_PRESET_STARTS[employee?.shift] || rule?.defaultShiftStartTime || '09:00');
+  const startStr = parseHmToMins(employee?.shiftStartTime) !== null ? employee.shiftStartTime : presetStart;
+  const startMins = parseHmToMins(startStr) ?? 540;
+  const endStr = parseHmToMins(employee?.shiftEndTime) !== null
+    ? employee.shiftEndTime
+    : (employee?.shift === 'General' && parseHmToMins(rule?.defaultShiftEndTime) !== null && parseHmToMins(employee?.shiftStartTime) === null
+      ? rule.defaultShiftEndTime
+      : formatMinsToHm(startMins + shiftHours * 60));
+  return { shiftStartTime: startStr, shiftEndTime: endStr, shiftHours };
+}
+
+/**
+ * Automatically compute lateMinutes, isLate, overtimeMinutes & overtimeHours
+ * from In Time & Out Time against Employee's Shift Timings and Payroll Rule.
+ */
+function computeShiftAttendanceMetrics({ inTime, outTime, employee = {}, rule = {} }) {
+  const { shiftStartTime, shiftEndTime, shiftHours } = resolveEffectiveShiftTimes(employee, rule);
+  const startMins = parseHmToMins(shiftStartTime);
+  const endMins = parseHmToMins(shiftEndTime);
+  const inMins = parseHmToMins(inTime);
+  const outMins = parseHmToMins(outTime);
+  const graceMins = Math.max(0, Number(rule?.lateGraceMinutes ?? 15));
+  const otThresholdMins = Math.max(0, Number(rule?.overtimeMinThresholdMinutes ?? 30));
+
+  let lateMinutes = 0;
+  if (inMins !== null && startMins !== null) {
+    let diff = inMins - startMins;
+    if (diff > 720) diff -= 1440;
+    if (diff < -720) diff += 1440;
+    lateMinutes = Math.max(0, diff);
+  }
+  const isLate = !employee?.lateExempt && lateMinutes > graceMins;
+
+  let extraMins = 0;
+  if (inMins !== null && outMins !== null) {
+    let workedMins = outMins - inMins;
+    if (workedMins < 0) workedMins += 1440;
+    extraMins = Math.max(0, workedMins - shiftHours * 60);
+  } else if (outMins !== null && endMins !== null) {
+    let diff = outMins - endMins;
+    if (diff > 720) diff -= 1440;
+    if (diff < -720) diff += 1440;
+    extraMins = Math.max(0, diff);
+  }
+
+  const otEnabled = rule?.overtimeEnabled !== false;
+  const overtimeMinutes = otEnabled && extraMins >= otThresholdMins ? Math.round(extraMins) : 0;
+  const overtimeHours = overtimeMinutes > 0 ? Math.round((overtimeMinutes / 60) * 100) / 100 : 0;
+
+  return {
+    shiftStartTime,
+    shiftEndTime,
+    lateMinutes,
+    isLate,
+    overtimeMinutes,
+    overtimeHours
+  };
+}
+
 function getMonthMetrics(monthStr, joiningDate) {
   const [y, m] = String(monthStr).split('-').map(Number);
   const daysInMonth = new Date(y, m, 0).getDate();
@@ -69,6 +156,7 @@ function computeMonthlyPayrollBreakdown({ employee, month, baseSalaryOverride, r
   let uninformedLeave = 0;
   let weekOff = 0;
   let lateCount = 0;
+  let waivedLateCount = 0;
   let totalLateMinutes = 0;
   const lateRecordsList = [];
   let totalOvertimeHours = 0;
@@ -115,15 +203,19 @@ function computeMonthlyPayrollBreakdown({ employee, month, baseSalaryOverride, r
       }
     }
 
-    // Late penalty evaluation (only on worked days)
+    // Late penalty evaluation (only on worked days; respect employee.lateExempt & daily lateWaived)
     const rawLateMins = Number(r.lateMinutes) || 0;
     const hasFlagOnlyLate = Boolean(r.isLate) && rawLateMins <= 0;
-    const isMarkedLate = hasFlagOnlyLate || rawLateMins > graceMins;
+    const isMarkedLate = !employee?.lateExempt && (hasFlagOnlyLate || rawLateMins > graceMins);
     if (isMarkedLate && ['P', 'HD'].includes(r.status)) {
-      lateCount += 1;
-      const excessMins = hasFlagOnlyLate ? 15 : (rawLateMins - graceMins);
-      totalLateMinutes += excessMins;
-      lateRecordsList.push(excessMins);
+      if (r.lateWaived) {
+        waivedLateCount += 1;
+      } else {
+        lateCount += 1;
+        const excessMins = hasFlagOnlyLate ? 15 : (rawLateMins - graceMins);
+        totalLateMinutes += excessMins;
+        lateRecordsList.push(excessMins);
+      }
     }
 
     // Overtime evaluation
@@ -256,9 +348,11 @@ function computeMonthlyPayrollBreakdown({ employee, month, baseSalaryOverride, r
   if (halfDay > 0) {
     calculationNotes.push(`Half Days: ${halfDay} × ${halfDayMult}x → Cut -₹${halfDayDeduction.toLocaleString('en-IN')}`);
   }
-  if (lateCount > 0) {
+  if (employee?.lateExempt) {
+    calculationNotes.push('Late Exemption: Staff is exempt from late penalties');
+  } else if (lateCount > 0 || waivedLateCount > 0) {
     calculationNotes.push(
-      `Late Coming: ${lateCount}x${freeLates > 0 ? ` (${freeLates} free)` : ''}, mode "${lateMode}" → Penalty -₹${latePenalty.toLocaleString('en-IN')}`
+      `Late Coming: ${lateCount} chargeable${freeLates > 0 ? ` (${freeLates} free)` : ''}${waivedLateCount > 0 ? `, ${waivedLateCount} waived/maaf` : ''}, mode "${lateMode}" → Penalty -₹${latePenalty.toLocaleString('en-IN')}`
     );
   }
   if (totalOvertimeHours > 0) {
@@ -288,6 +382,7 @@ function computeMonthlyPayrollBreakdown({ employee, month, baseSalaryOverride, r
       uninformedLeave,
       weekOff,
       lateCount,
+      waivedLateCount,
       chargeableLateCount,
       totalLateMinutes,
       totalOvertimeHours: Math.round(totalOvertimeHours * 100) / 100,
@@ -299,5 +394,7 @@ function computeMonthlyPayrollBreakdown({ employee, month, baseSalaryOverride, r
 
 module.exports = {
   getMonthMetrics,
+  resolveEffectiveShiftTimes,
+  computeShiftAttendanceMetrics,
   computeMonthlyPayrollBreakdown
 };
