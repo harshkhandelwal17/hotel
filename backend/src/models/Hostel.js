@@ -106,7 +106,7 @@ const hostelSchema = new mongoose.Schema({
   },
   websiteEnabled: {
     type: Boolean,
-    default: true
+    default: false
   },
   laundrySettings: {
     defaultVendorName: { type: String, default: '' },

@@ -647,7 +647,7 @@ exports.toggleHostelWebsite = async (req, res, next) => {
     const hostel = await Hostel.findById(req.params.id);
     if (!hostel) return res.status(404).json({ success: false, message: 'Property not found' });
 
-    hostel.websiteEnabled = hostel.websiteEnabled === false ? true : false;
+    hostel.websiteEnabled = !hostel.websiteEnabled;
     await hostel.save();
 
     res.status(200).json({

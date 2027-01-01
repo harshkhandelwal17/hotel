@@ -710,7 +710,7 @@ exports.markAttendance = async (req, res, next) => {
     if (!owned) return res.status(403).json({ success: false, message: 'Not authorized' });
 
     const month = String(date).slice(0, 7);
-    const cleanInTime = ['P', 'HD'].includes(status) ? String(inTime || '').trim() : '';
+    const cleanInTime = status !== 'L' ? String(inTime || '').trim() : '';
     const cleanOutTime = status !== 'L' ? String(outTime || '').trim() : '';
 
     let finalLateMins = ['P', 'HD'].includes(status) ? Math.max(0, Number(lateMinutes) || 0) : 0;
@@ -721,6 +721,7 @@ exports.markAttendance = async (req, res, next) => {
     if (autoCalcFromTimes && (cleanInTime || cleanOutTime)) {
       const rule = await resolveRuleForEmployee(emp);
       const metrics = computeShiftAttendanceMetrics({
+        status,
         inTime: cleanInTime,
         outTime: cleanOutTime,
         employee: emp,

@@ -1958,14 +1958,14 @@ const SuperAdminDashboard = () => {
                           <button
                             onClick={() => handleToggleWebsite(h._id)}
                             className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase transition-all shadow-sm active:scale-95 ${
-                              h.websiteEnabled !== false
+                              h.websiteEnabled
                                 ? 'bg-amber-50 text-amber-800 border border-amber-300'
                                 : 'bg-gray-100 text-gray-400 border border-gray-200'
                             }`}
                             title="Toggle White-Label Direct Website & Razorpay Booking Engine"
                           >
-                            <Globe size={11} className={h.websiteEnabled !== false ? 'text-amber-700' : 'text-gray-400'} />
-                            {h.websiteEnabled !== false ? 'Website On' : 'Website Off'}
+                            <Globe size={11} className={h.websiteEnabled ? 'text-amber-700' : 'text-gray-400'} />
+                            {h.websiteEnabled ? 'Website On' : 'Website Off'}
                           </button>
                           <button
                             onClick={() => handleToggleDigitalAadhaar(h._id)}

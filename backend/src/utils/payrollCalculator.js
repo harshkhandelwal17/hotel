@@ -45,7 +45,7 @@ function resolveEffectiveShiftTimes(employee = {}, rule = {}) {
  * Automatically compute lateMinutes, isLate, overtimeMinutes & overtimeHours
  * from In Time & Out Time against Employee's Shift Timings and Payroll Rule.
  */
-function computeShiftAttendanceMetrics({ inTime, outTime, employee = {}, rule = {} }) {
+function computeShiftAttendanceMetrics({ status = 'P', inTime, outTime, employee = {}, rule = {} }) {
   const { shiftStartTime, shiftEndTime, shiftHours } = resolveEffectiveShiftTimes(employee, rule);
   const startMins = parseHmToMins(shiftStartTime);
   const endMins = parseHmToMins(shiftEndTime);
@@ -55,20 +55,20 @@ function computeShiftAttendanceMetrics({ inTime, outTime, employee = {}, rule = 
   const otThresholdMins = Math.max(0, Number(rule?.overtimeMinThresholdMinutes ?? 30));
 
   let lateMinutes = 0;
-  if (inMins !== null && startMins !== null) {
+  if (['P', 'HD'].includes(status) && inMins !== null && startMins !== null) {
     let diff = inMins - startMins;
     if (diff > 720) diff -= 1440;
     if (diff < -720) diff += 1440;
     lateMinutes = Math.max(0, diff);
   }
-  const isLate = !employee?.lateExempt && lateMinutes > graceMins;
+  const isLate = ['P', 'HD'].includes(status) && !employee?.lateExempt && lateMinutes > graceMins;
 
   let extraMins = 0;
-  if (inMins !== null && outMins !== null) {
+  if (status !== 'L' && inMins !== null && outMins !== null) {
     let workedMins = outMins - inMins;
     if (workedMins < 0) workedMins += 1440;
-    extraMins = Math.max(0, workedMins - shiftHours * 60);
-  } else if (outMins !== null && endMins !== null) {
+    extraMins = status === 'WO' ? workedMins : Math.max(0, workedMins - shiftHours * 60);
+  } else if (status !== 'L' && outMins !== null && endMins !== null) {
     let diff = outMins - endMins;
     if (diff > 720) diff -= 1440;
     if (diff < -720) diff += 1440;
@@ -352,7 +352,7 @@ function computeMonthlyPayrollBreakdown({ employee, month, baseSalaryOverride, r
     calculationNotes.push('Late Exemption: Staff is exempt from late penalties');
   } else if (lateCount > 0 || waivedLateCount > 0) {
     calculationNotes.push(
-      `Late Coming: ${lateCount} chargeable${freeLates > 0 ? ` (${freeLates} free)` : ''}${waivedLateCount > 0 ? `, ${waivedLateCount} waived/maaf` : ''}, mode "${lateMode}" → Penalty -₹${latePenalty.toLocaleString('en-IN')}`
+      `Late Coming: ${lateCount} marked${freeLates > 0 ? ` (${freeLates} free)` : ''}${waivedLateCount > 0 ? `, ${waivedLateCount} maaf` : ''}, mode "${lateMode}" → Penalty -₹${latePenalty.toLocaleString('en-IN')}`
     );
   }
   if (totalOvertimeHours > 0) {

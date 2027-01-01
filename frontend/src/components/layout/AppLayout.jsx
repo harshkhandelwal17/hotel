@@ -447,13 +447,7 @@ const AppLayout = ({ children }) => {
   const isOtaSyncEnabledForUser = isFeatureEnabledForUser('otaSyncEnabled');
   const isAiVoiceEnabledForUser = isFeatureEnabledForUser('aiVoiceEnabled');
   const isBanquetEnabledForUser = isFeatureEnabledForUser('banquetEnabled');
-  const isWebsiteEnabledForUser =
-    user?.role === 'superadmin' ||
-    (user?.role === 'receptionist'
-      ? activeHostel?.websiteEnabled !== false
-      : (globalProperty !== 'all'
-          ? activeHostel?.websiteEnabled !== false
-          : hostels.length === 0 || hostels.some(h => h?.websiteEnabled !== false)));
+  const isWebsiteEnabledForUser = isFeatureEnabledForUser('websiteEnabled');
 
   // Global Keyboard Shortcuts (⌘K / Ctrl+K, single-key navigation & cheatsheet)
   useEffect(() => {

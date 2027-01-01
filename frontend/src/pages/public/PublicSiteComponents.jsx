@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   MapPin, Phone, Mail, Calendar, Users, ArrowRight, CheckCircle2,
   Star, Clock, X, Menu, Search, Maximize2, BedDouble,
@@ -320,7 +320,7 @@ export function PublicFooter({ site, onNavigate, onOpenLookup }) {
             </p>
             {(contact.instagramUrl || contact.facebookUrl) && (
               <div className="flex flex-wrap items-center gap-3 pt-1">
-                {contact.instagramUrl && (
+                {/^https?:\/\//i.test(contact.instagramUrl || '') && (
                   <a
                     href={contact.instagramUrl}
                     target="_blank"
@@ -330,7 +330,7 @@ export function PublicFooter({ site, onNavigate, onOpenLookup }) {
                     Instagram
                   </a>
                 )}
-                {contact.facebookUrl && (
+                {/^https?:\/\//i.test(contact.facebookUrl || '') && (
                   <a
                     href={contact.facebookUrl}
                     target="_blank"
@@ -450,13 +450,20 @@ export function PublicFooter({ site, onNavigate, onOpenLookup }) {
 export function BookingLookupModal({ open, onClose, onLookup }) {
   const [resNumber, setResNumber] = useState('');
   const [phone, setPhone] = useState('');
+  const [errMsg, setErrMsg] = useState('');
 
   if (!open) return null;
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    const cleanPhone = phone.replace(/\D/g, '').slice(-10);
     if (!resNumber.trim()) return;
-    onLookup(resNumber.trim().toUpperCase(), phone.trim());
+    if (cleanPhone.length < 10) {
+      setErrMsg('Please enter the 10-digit registered mobile number.');
+      return;
+    }
+    setErrMsg('');
+    onLookup(resNumber.trim().toUpperCase(), cleanPhone);
   };
 
   return (
@@ -505,17 +512,22 @@ export function BookingLookupModal({ open, onClose, onLookup }) {
           </div>
           <div>
             <label className="block text-[11px] uppercase tracking-[0.14em] font-semibold mb-1.5 opacity-75">
-              Guest Mobile Number (Optional Verification)
+              Registered Mobile Number *
             </label>
             <input
               type="tel"
+              required
               placeholder="10-digit mobile number"
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
+              onChange={(e) => {
+                setErrMsg('');
+                setPhone(e.target.value);
+              }}
               className="w-full h-11 px-3.5 border bg-white text-sm outline-none"
               style={{ borderColor: 'color-mix(in srgb, var(--site-primary) 20%, transparent)' }}
             />
           </div>
+          {errMsg && <div className="text-xs text-rose-700 font-medium">{errMsg}</div>}
           <button
             type="submit"
             className="w-full h-11 text-xs uppercase tracking-[0.16em] font-semibold transition hover:opacity-90"
@@ -531,6 +543,9 @@ export function BookingLookupModal({ open, onClose, onLookup }) {
 
 export function RoomDetailModal({ room, roomIndex = 0, onClose, onReserve }) {
   const [activePhoto, setActivePhoto] = useState(0);
+  useEffect(() => {
+    setActivePhoto(0);
+  }, [room]);
   if (!room) return null;
 
   const photos = (room.images?.length > 0 ? room.images : [getRoomDefaultImage(roomIndex)])

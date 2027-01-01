@@ -260,16 +260,21 @@ const StayManageModal = ({ stay: initialStay, onClose, onChanged, onCheckout, va
   const [isEditingNotes, setIsEditingNotes] = useState(false);
   const [savingNotes, setSavingNotes] = useState(false);
   const [groupSummary, setGroupSummary] = useState(null);
+  const [groupStaysList, setGroupStaysList] = useState([]);
 
   const fetchGroupSummary = useCallback(async (gId) => {
     if (!gId) {
       setGroupSummary(null);
+      setGroupStaysList([]);
       return;
     }
     try {
       const res = await axios.get(`${API}/api/stays/group/${gId}`);
       if (res.data?.data?.summary) {
         setGroupSummary(res.data.data.summary);
+      }
+      if (Array.isArray(res.data?.data?.stays)) {
+        setGroupStaysList(res.data.data.stays);
       }
     } catch (e) {
       // quiet fallback
@@ -2084,6 +2089,7 @@ const StayManageModal = ({ stay: initialStay, onClose, onChanged, onCheckout, va
         onClose={() => setShowGrcModal(false)}
         stayData={stay}
         roomData={stay.room}
+        groupStays={groupStaysList}
         guests={stay.guest ? [stay.guest, ...(stay.coGuests || [])] : []}
         hotelData={stay.hostel}
       />

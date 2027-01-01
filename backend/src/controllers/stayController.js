@@ -359,7 +359,14 @@ exports.createStay = async (req, res, next) => {
       roomDocs: roomDoc ? [roomDoc] : []
     });
 
-    res.status(201).json({ success: true, data: stay });
+    const populatedStay = await Stay.findById(stay._id)
+      .populate('guest', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
+      .populate('coGuests', 'fullName mobileNumber idProofType idProofNumber idProofImage idProofImageBack address gender dateOfBirth companyName gstin ledgerBalance isForeignGuest nationality passportNumber passportIssueDate passportPlaceOfIssue passportExpiry visaNumber visaType visaIssueDate visaPlaceOfIssue visaExpiry indiaArrivalDate arrivedFrom nextDestination purposeOfVisit employedInIndia cFormNumber cFormStatus')
+      .populate('room', 'roomNumber roomType price24h extraPerPerson24h')
+      .populate('hostel', 'name logo address contactNumber email billTerms')
+      .lean();
+
+    res.status(201).json({ success: true, data: populatedStay || stay });
   } catch (error) {
     if (error.statusCode) {
       return res.status(error.statusCode).json({ success: false, message: error.message });

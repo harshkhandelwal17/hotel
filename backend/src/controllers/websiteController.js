@@ -49,6 +49,17 @@ function isValidCustomDomain(hostname) {
   return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(hostname);
 }
 
+function sanitizeHttpUrl(rawUrl, { httpsOnly = false } = {}) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  if (httpsOnly) return /^https:\/\//i.test(s) ? s : '';
+  return /^https?:\/\//i.test(s) ? s : '';
+}
+
+function sanitizeCatalogForPublic(catalog = []) {
+  return catalog.map(({ availableRooms, ...rest }) => rest);
+}
+
 function getDomainVariants(hostname) {
   if (!hostname) return [];
   const bare = hostname.startsWith('www.') ? hostname.slice(4) : hostname;
@@ -196,7 +207,7 @@ function sanitizeSiteForPublic(siteDoc, hostelDoc) {
       gstEnabled: Boolean(hostelDoc.gstEnabled),
       gstin: hostelDoc.gstin || '',
       taxInclusive: hostelDoc.taxInclusive !== undefined ? Boolean(hostelDoc.taxInclusive) : true,
-      gstRate: Number(hostelDoc.gstRate) || 12,
+      gstRate: hostelDoc.gstRate !== undefined && hostelDoc.gstRate !== null ? Number(hostelDoc.gstRate) : 12,
       hsnSacCode: hostelDoc.hsnSacCode || '996311',
       state: hostelDoc.state || '',
       stateCode: hostelDoc.stateCode || '',
@@ -216,8 +227,20 @@ function parseBookingWindow(checkInStr, checkOutStr, hostelDoc) {
     err.statusCode = 400;
     throw err;
   }
+  // Reject past check-in dates (allow generous 18h buffer across timezone boundaries)
+  const earliestAllowed = new Date(Date.now() - 18 * 3600000);
+  if (inDate < earliestAllowed) {
+    const err = new Error('Check-in date cannot be in the past');
+    err.statusCode = 400;
+    throw err;
+  }
   const diffMs = outDate.getTime() - inDate.getTime();
   const nights = Math.max(1, Math.ceil(diffMs / 86400000));
+  if (nights > 60) {
+    const err = new Error('Maximum 60 nights per online reservation. Please contact our desk for long stays.');
+    err.statusCode = 400;
+    throw err;
+  }
   return { inDate, outDate, nights, checkInTime: hostelDoc?.checkInTime || '12:00 PM', checkOutTime: hostelDoc?.checkOutTime || '11:00 AM' };
 }
 
@@ -375,6 +398,16 @@ function calculatePublicQuote({ catalog, selections, nights, mealPlan, siteDoc, 
   }
 
   const mealTotal = Math.round(mealRatePerRoomNight * totalRoomCount * nights * 100) / 100;
+  if (totalRoomCount <= 0) {
+    const err = new Error('Please select at least 1 room to proceed');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (totalRoomCount > 20) {
+    const err = new Error('For bookings over 20 rooms, please contact our Reservations Desk directly.');
+    err.statusCode = 400;
+    throw err;
+  }
   const roomSubtotal = Math.round((roomOnlySubtotal + mealTotal) * 100) / 100;
   const combinedRatePerNight = nights > 0 ? Math.round((roomSubtotal / nights) * 100) / 100 : roomSubtotal;
 
@@ -504,6 +537,17 @@ async function createWebsiteReservationRecord({
     err.statusCode = 400;
     throw err;
   }
+  if (guestEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(guestEmail).trim())) {
+    const err = new Error('Please enter a valid email address');
+    err.statusCode = 400;
+    throw err;
+  }
+  const cleanGstin = String(gstin || '').trim().toUpperCase();
+  if (cleanGstin && !/^[0-9A-Z]{15}$/.test(cleanGstin)) {
+    const err = new Error('Company GSTIN must be 15 alphanumeric characters');
+    err.statusCode = 400;
+    throw err;
+  }
 
   // Re-verify no conflicts on exact rooms
   const conflictRes = await findRoomReservationConflict(quote.selectedRoomIds, inDate, outDate);
@@ -617,6 +661,7 @@ async function createWebsiteReservationRecord({
     .lean();
   if (populated) {
     populated.balanceAmount = Math.max(0, (Number(populated.totalAmount) || 0) - (Number(populated.advancePaid) || 0));
+    if (populated.onlinePayment) delete populated.onlinePayment.signature;
     triggerAutoReservationVoucher({
       hostelId: hostelDoc._id,
       reservation: populated
@@ -641,6 +686,9 @@ exports.getWebsiteConfig = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'No property found for your account' });
     }
     await assertHostelAccess(req.user, hostelDoc._id, false);
+    if (!hostelDoc.websiteEnabled && req.user?.role !== 'superadmin') {
+      return res.status(403).json({ success: false, message: 'Hotel Website module is not enabled for this property' });
+    }
 
     const site = await ensureWebsiteForHostel(hostelDoc, req.user._id || req.user.id);
     const rooms = await Room.find({ hostel: hostelDoc._id, status: 'Active' }).sort({ floor: 1, roomNumber: 1 }).lean();
@@ -740,6 +788,9 @@ exports.updateWebsiteConfig = async (req, res, next) => {
     if (!hostelDoc) {
       return res.status(404).json({ success: false, message: 'Property not found' });
     }
+    if (!hostelDoc.websiteEnabled && req.user?.role !== 'superadmin') {
+      return res.status(403).json({ success: false, message: 'Hotel Website module is not enabled for this property' });
+    }
 
     const existingSite = await ensureWebsiteForHostel(hostelDoc, req.user._id || req.user.id);
     const siteWithSecret = await HotelWebsite.findById(existingSite._id).select('+bookingSettings.razorpayKeySecret');
@@ -804,7 +855,13 @@ exports.updateWebsiteConfig = async (req, res, next) => {
     const sections = ['theme', 'brand', 'hero', 'about', 'policies', 'contact', 'seo'];
     for (const sec of sections) {
       if (req.body[sec] && typeof req.body[sec] === 'object') {
-        siteWithSecret[sec] = { ...(siteWithSecret[sec]?.toObject?.() || siteWithSecret[sec] || {}), ...req.body[sec] };
+        const merged = { ...(siteWithSecret[sec]?.toObject?.() || siteWithSecret[sec] || {}), ...req.body[sec] };
+        if (sec === 'contact') {
+          if (merged.mapEmbedUrl !== undefined) merged.mapEmbedUrl = sanitizeHttpUrl(merged.mapEmbedUrl, { httpsOnly: true });
+          if (merged.instagramUrl !== undefined) merged.instagramUrl = sanitizeHttpUrl(merged.instagramUrl);
+          if (merged.facebookUrl !== undefined) merged.facebookUrl = sanitizeHttpUrl(merged.facebookUrl);
+        }
+        siteWithSecret[sec] = merged;
       }
     }
 
@@ -876,6 +933,9 @@ exports.verifyCustomDomain = async (req, res, next) => {
     const hostelDoc = await Hostel.findById(hostelId);
     if (!hostelDoc) {
       return res.status(404).json({ success: false, message: 'Property not found' });
+    }
+    if (!hostelDoc.websiteEnabled && req.user?.role !== 'superadmin') {
+      return res.status(403).json({ success: false, message: 'Hotel Website module is not enabled for this property' });
     }
 
     const site = await ensureWebsiteForHostel(hostelDoc, req.user._id || req.user.id);
@@ -991,7 +1051,7 @@ async function loadPublishedSiteBySlug(slug) {
     throw err;
   }
   const hostel = await Hostel.findById(site.hostel).select(HOSTEL_PUBLIC_FIELDS + ' owner createdBy').lean();
-  if (!hostel || !hostel.isActive || hostel.websiteEnabled === false) {
+  if (!hostel || !hostel.isActive || !hostel.websiteEnabled) {
     const err = new Error('This hotel website is currently unavailable');
     err.statusCode = 404;
     throw err;
@@ -1013,7 +1073,7 @@ exports.getPublicSite = async (req, res, next) => {
       success: true,
       data: {
         site: sanitizeSiteForPublic(site, hostel),
-        roomCatalog: catalog
+        roomCatalog: sanitizeCatalogForPublic(catalog)
       }
     });
   } catch (err) {
@@ -1042,7 +1102,7 @@ exports.getPublicSiteByHost = async (req, res, next) => {
     }
 
     const hostel = await Hostel.findById(site.hostel).select(HOSTEL_PUBLIC_FIELDS + ' owner createdBy').lean();
-    if (!hostel || !hostel.isActive || hostel.websiteEnabled === false) {
+    if (!hostel || !hostel.isActive || !hostel.websiteEnabled) {
       return res.status(404).json({ success: false, message: 'This hotel website is currently unavailable' });
     }
 
@@ -1055,7 +1115,7 @@ exports.getPublicSiteByHost = async (req, res, next) => {
       data: {
         slug: site.slug,
         site: sanitizeSiteForPublic(site, hostel),
-        roomCatalog: catalog
+        roomCatalog: sanitizeCatalogForPublic(catalog)
       }
     });
   } catch (err) {
@@ -1078,7 +1138,7 @@ exports.getPublicAvailability = async (req, res, next) => {
         checkInDate: inDate,
         checkOutDate: outDate,
         nights,
-        roomCatalog: catalog
+        roomCatalog: sanitizeCatalogForPublic(catalog)
       }
     });
   } catch (err) {
@@ -1187,16 +1247,21 @@ exports.verifyRazorpayAndBook = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Missing Razorpay payment verification parameters' });
     }
 
-    // Idempotency check if payment was already processed
+    // Idempotency check if payment/order was already processed
     const existingRes = await Reservation.findOne({
       hostel: hostel._id,
-      'onlinePayment.paymentId': razorpay_payment_id
+      $or: [
+        { 'onlinePayment.paymentId': razorpay_payment_id },
+        { 'onlinePayment.orderId': razorpay_order_id }
+      ]
     })
       .populate('room', 'roomNumber roomType price24h')
       .populate('rooms', 'roomNumber roomType price24h')
       .populate('hostel', HOSTEL_PUBLIC_FIELDS)
       .lean();
     if (existingRes) {
+      if (existingRes.onlinePayment) delete existingRes.onlinePayment.signature;
+      existingRes.balanceAmount = Math.max(0, (Number(existingRes.totalAmount) || 0) - (Number(existingRes.advancePaid) || 0));
       return res.status(200).json({ success: true, data: existingRes });
     }
 
@@ -1225,27 +1290,37 @@ exports.verifyRazorpayAndBook = async (req, res, next) => {
 
     const isFull = payOption === 'full' && bs.allowFullPayment !== false;
     const expectedPayable = isFull ? quote.totalAmount : quote.advanceAmount;
+    const expectedPaise = Math.max(100, Math.round(expectedPayable * 100));
 
-    // Verify payment method/amount directly with Razorpay Payments API
+    // Verify exact order, currency, captured/authorized status & paid amount with Razorpay API
     let resolvedPayMethod = 'UPI';
-    try {
-      const authHeader = Buffer.from(`${bs.razorpayKeyId}:${bs.razorpayKeySecret}`).toString('base64');
-      const pRes = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpay_payment_id)}`, {
-        headers: { Authorization: `Basic ${authHeader}` },
-        signal: AbortSignal.timeout(8000)
-      });
-      if (pRes.ok) {
-        const pData = await pRes.json();
-        if (pData.order_id && pData.order_id !== razorpay_order_id) {
-          return res.status(400).json({ success: false, message: 'Payment order mismatch' });
-        }
-        if (pData.method === 'card') resolvedPayMethod = 'Card';
-        else if (pData.method === 'netbanking') resolvedPayMethod = 'Bank Transfer';
-        else resolvedPayMethod = 'UPI';
-      }
-    } catch (_) {
-      // Signature already verified cryptographically
+    const authHeader = Buffer.from(`${bs.razorpayKeyId}:${bs.razorpayKeySecret}`).toString('base64');
+    const pRes = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpay_payment_id)}`, {
+      headers: { Authorization: `Basic ${authHeader}` },
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!pRes.ok) {
+      return res.status(502).json({ success: false, message: 'Unable to verify payment status with Razorpay. Please retry or contact hotel desk.' });
     }
+    const pData = await pRes.json();
+    if (pData.order_id && pData.order_id !== razorpay_order_id) {
+      return res.status(400).json({ success: false, message: 'Payment order mismatch' });
+    }
+    if (pData.currency && String(pData.currency).toUpperCase() !== 'INR') {
+      return res.status(400).json({ success: false, message: 'Invalid payment currency' });
+    }
+    if (!['captured', 'authorized'].includes(String(pData.status || '').toLowerCase())) {
+      return res.status(400).json({ success: false, message: `Payment is ${pData.status || 'incomplete'}, not captured` });
+    }
+    if (Math.abs(Number(pData.amount) - expectedPaise) > 100) {
+      return res.status(400).json({
+        success: false,
+        message: 'Paid amount does not match booking quote. Please contact hotel desk with your Payment ID.'
+      });
+    }
+    if (pData.method === 'card') resolvedPayMethod = 'Card';
+    else if (pData.method === 'netbanking') resolvedPayMethod = 'Bank Transfer';
+    else resolvedPayMethod = 'UPI';
 
     const reservation = await createWebsiteReservationRecord({
       hostelDoc: hostel,
@@ -1344,11 +1419,15 @@ exports.getPublicBookingVoucher = async (req, res, next) => {
     }
     reservation.balanceAmount = Math.max(0, (Number(reservation.totalAmount) || 0) - (Number(reservation.advancePaid) || 0));
 
-    // Require matching last-10 phone digits if phone filter passed or protect guest PII
+    // Require matching 10-digit registered mobile number to protect guest PII
     const resPhone = String(reservation.guestPhone || '').replace(/\D/g, '').slice(-10);
-    if (phone && resPhone && phone !== resPhone) {
-      return res.status(403).json({ success: false, message: 'Mobile number does not match this booking' });
+    if (!phone || phone.length < 10 || (resPhone && phone !== resPhone)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Please enter the registered 10-digit mobile number to view this booking voucher.'
+      });
     }
+    if (reservation.onlinePayment) delete reservation.onlinePayment.signature;
 
     res.status(200).json({
       success: true,
@@ -1416,7 +1495,12 @@ exports.getPublicSitemapXml = async (req, res, next) => {
       const variants = getDomainVariants(cleanHost);
       site = await HotelWebsite.findOne({ customDomain: { $in: variants }, isPublished: true }).lean();
       if (!site) {
-        const allSites = await HotelWebsite.find({ isPublished: true, 'seo.noIndex': { $ne: true } })
+        const enabledHostelIds = await Hostel.find({ isActive: true, websiteEnabled: true }).distinct('_id');
+        const allSites = await HotelWebsite.find({
+          hostel: { $in: enabledHostelIds },
+          isPublished: true,
+          'seo.noIndex': { $ne: true }
+        })
           .select('slug customDomain domainStatus updatedAt')
           .lean();
         const platformBase = (process.env.FRONTEND_URL || 'https://nxhotel.nexisparkx.com').replace(/\/+$/, '');
@@ -1498,7 +1582,7 @@ exports.getPublicSeoCrawlerHtml = async (req, res, next) => {
       const siteDoc = await HotelWebsite.findOne({ customDomain: { $in: getDomainVariants(cleanHost) }, isPublished: true }).lean();
       if (!siteDoc) return res.status(404).send('Not Found');
       const hostelDoc = await Hostel.findById(siteDoc.hostel).select(HOSTEL_PUBLIC_FIELDS).lean();
-      if (!hostelDoc || !hostelDoc.isActive || hostelDoc.websiteEnabled === false) return res.status(404).send('Unavailable');
+      if (!hostelDoc || !hostelDoc.isActive || !hostelDoc.websiteEnabled) return res.status(404).send('Unavailable');
       loaded = { site: siteDoc, hostel: hostelDoc };
     }
 

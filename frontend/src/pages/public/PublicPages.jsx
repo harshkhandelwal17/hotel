@@ -656,7 +656,7 @@ export function PublicAboutContactPage({ site, onStartBooking }) {
             </div>
           </div>
 
-          {contact.mapEmbedUrl && (
+          {/^https:\/\//i.test(contact.mapEmbedUrl || '') && (
             <div className="aspect-[16/9] border overflow-hidden" style={{ borderColor: 'color-mix(in srgb, var(--site-primary) 14%, transparent)' }}>
               <iframe
                 src={contact.mapEmbedUrl}
@@ -754,11 +754,13 @@ export function PublicBookingVoucherPage({
   booking,
   loading,
   error,
+  initialRef = '',
   onLookupSubmit,
   onStartBooking,
 }) {
-  const [resInput, setResInput] = useState('');
+  const [resInput, setResInput] = useState(initialRef);
   const [phoneInput, setPhoneInput] = useState('');
+  const [lookupWarn, setLookupWarn] = useState('');
 
   if (loading) {
     return (
@@ -787,7 +789,14 @@ export function PublicBookingVoucherPage({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (resInput.trim()) onLookupSubmit(resInput.trim().toUpperCase(), phoneInput.trim());
+              const cleanPhone = phoneInput.replace(/\D/g, '').slice(-10);
+              if (!resInput.trim()) return;
+              if (cleanPhone.length < 10) {
+                setLookupWarn('Please enter your 10-digit registered mobile number.');
+                return;
+              }
+              setLookupWarn('');
+              onLookupSubmit(resInput.trim().toUpperCase(), cleanPhone);
             }}
             className="space-y-4"
           >
@@ -798,7 +807,7 @@ export function PublicBookingVoucherPage({
               <input
                 type="text"
                 required
-                placeholder="RES-20261220-XXXX"
+                placeholder="WEB-20261220-XXXX"
                 value={resInput}
                 onChange={(e) => setResInput(e.target.value)}
                 className="w-full px-3.5 py-2.5 border bg-white text-sm font-mono uppercase"
@@ -806,16 +815,21 @@ export function PublicBookingVoucherPage({
             </div>
             <div>
               <label className="block text-[11px] uppercase tracking-[0.14em] font-semibold mb-1.5 opacity-75">
-                Mobile Number (Optional)
+                Registered Mobile Number *
               </label>
               <input
                 type="tel"
+                required
                 placeholder="10-digit registered number"
                 value={phoneInput}
-                onChange={(e) => setPhoneInput(e.target.value)}
+                onChange={(e) => {
+                  setLookupWarn('');
+                  setPhoneInput(e.target.value);
+                }}
                 className="w-full px-3.5 py-2.5 border bg-white text-sm"
               />
             </div>
+            {lookupWarn && <div className="text-xs text-rose-700 font-medium">{lookupWarn}</div>}
             <button
               type="submit"
               className="w-full py-3.5 text-xs uppercase tracking-[0.16em] font-semibold"

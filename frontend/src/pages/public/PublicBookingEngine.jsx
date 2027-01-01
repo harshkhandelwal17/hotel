@@ -33,14 +33,15 @@ export default function PublicBookingEngine({
 }) {
   const today = toDateInputValue(new Date());
   const defaultOut = addDaysISO(today, 1);
+  const safeInitialIn = prefill.checkInDate && prefill.checkInDate >= today ? prefill.checkInDate : today;
+  const safeInitialOut =
+    prefill.checkOutDate && prefill.checkOutDate > safeInitialIn
+      ? prefill.checkOutDate
+      : addDaysISO(safeInitialIn, 1);
 
   const [step, setStep] = useState('rooms'); // 'rooms' | 'checkout'
-  const [checkInDate, setCheckInDate] = useState(prefill.checkInDate || today);
-  const [checkOutDate, setCheckOutDate] = useState(
-    prefill.checkOutDate && prefill.checkOutDate > (prefill.checkInDate || today)
-      ? prefill.checkOutDate
-      : defaultOut
-  );
+  const [checkInDate, setCheckInDate] = useState(safeInitialIn);
+  const [checkOutDate, setCheckOutDate] = useState(safeInitialOut);
   const [adults, setAdults] = useState(Number(prefill.adults) || 2);
   const [children, setChildren] = useState(0);
   const [mealPlan, setMealPlan] = useState('EP');
@@ -59,12 +60,12 @@ export default function PublicBookingEngine({
   });
 
   const bookingSettings = site?.bookingSettings || {};
-  const advancePercent = Number(bookingSettings.advancePercent) || 25;
+  const advancePercent = Math.min(100, Math.max(10, Number(bookingSettings.advancePercent) || 30));
   const allowFullPayment = bookingSettings.allowFullPayment !== false;
   const allowPayAtHotel = bookingSettings.allowPayAtHotel !== false;
   const razorpayReady = Boolean(bookingSettings.razorpayEnabled && bookingSettings.razorpayReady && bookingSettings.razorpayKeyId);
 
-  const [payOption, setPayOption] = useState(advancePercent < 100 ? 'advance' : 'full');
+  const [payOption, setPayOption] = useState(advancePercent < 100 || !allowFullPayment ? 'advance' : 'full');
 
   // Guest details form
   const [guestName, setGuestName] = useState('');
@@ -174,7 +175,7 @@ export default function PublicBookingEngine({
 
     const hotel = site?.hostel || {};
     const gstEnabled = Boolean(hotel.gstEnabled);
-    const gstRate = gstEnabled ? Number(hotel.gstRate) || 12 : 0;
+    const gstRate = gstEnabled ? Math.max(0, hotel.gstRate !== undefined && hotel.gstRate !== null ? Number(hotel.gstRate) : 12) : 0;
     const taxInclusive = Boolean(hotel.taxInclusive);
 
     let taxableAmount = baseTotal;
@@ -231,9 +232,17 @@ export default function PublicBookingEngine({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const totalGuestCapacitySelected = useMemo(
+    () => selectedLines.reduce((sum, item) => sum + (Number(item.maxGuests) || 2) * item.qty, 0),
+    [selectedLines]
+  );
+
   const validateBeforeSubmit = () => {
     if (totalRoomsSelected < 1) {
       return 'Please select at least 1 room to continue.';
+    }
+    if (totalRoomsSelected > 20) {
+      return 'For bookings over 20 rooms, please contact our Reservations Desk directly.';
     }
     if (!guestName.trim()) {
       return 'Please enter the primary guest full name.';
@@ -241,6 +250,13 @@ export default function PublicBookingEngine({
     const cleanPhone = guestPhone.replace(/\D/g, '');
     if (cleanPhone.length < 10) {
       return 'Please enter a valid 10-digit mobile number.';
+    }
+    if (guestEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guestEmail.trim())) {
+      return 'Please enter a valid email address.';
+    }
+    const cleanGstin = gstin.trim().toUpperCase();
+    if (cleanGstin && !/^[0-9A-Z]{15}$/.test(cleanGstin)) {
+      return 'Company GSTIN must be 15 alphanumeric characters.';
     }
     return '';
   };
@@ -946,6 +962,12 @@ export default function PublicBookingEngine({
                     <div className="flex justify-between gap-2 pt-2 border-t" style={{ borderColor: 'color-mix(in srgb, var(--site-primary) 8%, transparent)' }}>
                       <span>Meal Plan ({mealPlan})</span>
                       <span className="font-semibold">{formatCurrencyINR(quote.mealCharges)}</span>
+                    </div>
+                  )}
+
+                  {selectedLines.length > 0 && adults > totalGuestCapacitySelected && (
+                    <div className="p-2.5 border border-amber-300 bg-amber-50 text-amber-900 text-xs">
+                      Advisory: {adults} adults exceed standard suite capacity ({totalGuestCapacitySelected} guests). Extra bed charges may apply at check-in, or consider adding a room.
                     </div>
                   )}
 

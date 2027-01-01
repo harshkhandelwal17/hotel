@@ -6632,7 +6632,12 @@ const CheckIn = () => {
               groupName: isGroupMode ? (groupName || `${guests[0]?.companyName || guests[0]?.fullName || 'Guest'}'s Group`) : '',
               groupType: isGroupMode ? groupType : ''
             }}
-            roomData={selectedRoomDetails || (isGroupMode && groupSelectedRooms[0] ? resolveRoomMeta(groupSelectedRooms[0]) : undefined)}
+            roomData={
+              (typeof createdStayData?.room === 'object' && createdStayData?.room?.roomNumber ? createdStayData.room : null) ||
+              selectedRoomDetails ||
+              (stayInfo.room ? resolveRoomMeta(stayInfo.room) : null) ||
+              (isGroupMode && groupSelectedRooms[0] ? resolveRoomMeta(groupSelectedRooms[0]) : undefined)
+            }
             guests={guests}
             groupStays={
               createdGroupStays.length > 0

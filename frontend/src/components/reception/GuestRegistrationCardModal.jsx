@@ -1,5 +1,6 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import axios from 'axios';
 import { format } from 'date-fns';
 import {
   Printer,
@@ -12,6 +13,8 @@ import {
 } from 'lucide-react';
 import { getFullImageUrl } from '../../utils/imageUrl';
 import { useLanguage } from '../../context/LanguageContext';
+
+const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
 
 export default function GuestRegistrationCardModal({
   isOpen,
@@ -27,6 +30,8 @@ export default function GuestRegistrationCardModal({
   const scrollContainerRef = useRef(null);
   const [isPrinting, setIsPrinting] = useState(false);
   const [previewTab, setPreviewTab] = useState('both'); // 'both' | 'front' | 'back'
+  const [hydratedStay, setHydratedStay] = useState(null);
+  const [hydratedGroupStays, setHydratedGroupStays] = useState([]);
   const { isHindi } = useLanguage();
 
   // Auto-scroll to top when modal opens
@@ -35,6 +40,48 @@ export default function GuestRegistrationCardModal({
       scrollContainerRef.current.scrollTop = 0;
     }
   }, [isOpen]);
+
+  // Self-heal missing populated fields (roomNumber, roomType, guest IDs/address, hostel info, groupStays)
+  useEffect(() => {
+    if (!isOpen) {
+      setHydratedStay(null);
+      setHydratedGroupStays([]);
+      return;
+    }
+    const stayId = stayData?._id;
+    const gId = stayData?.groupId;
+    if (!stayId) return;
+
+    const hasRoom = Boolean(roomData?.roomNumber || (typeof stayData?.room === 'object' && stayData?.room?.roomNumber));
+    const hasHotel = Boolean(hotelData?.name || (typeof stayData?.hostel === 'object' && stayData?.hostel?.name));
+    const firstGuest = (Array.isArray(guests) && guests[0]) || (typeof stayData?.guest === 'object' ? stayData.guest : null);
+    const hasGuestDetails = Boolean(firstGuest?.fullName && (firstGuest?.idProofNumber || firstGuest?.address || firstGuest?.mobileNumber));
+    const needsGroupFetch = Boolean(gId && (!Array.isArray(groupStays) || groupStays.length <= 1));
+
+    let cancelled = false;
+    if (!hasRoom || !hasHotel || !hasGuestDetails) {
+      axios.get(`${API}/api/stays/${stayId}`)
+        .then((res) => {
+          if (cancelled) return;
+          const fresh = res.data?.data?.stay || res.data?.data;
+          if (fresh) setHydratedStay(fresh);
+        })
+        .catch(() => {});
+    }
+    if (needsGroupFetch) {
+      axios.get(`${API}/api/stays/group/${gId}`)
+        .then((res) => {
+          if (cancelled) return;
+          if (Array.isArray(res.data?.data?.stays) && res.data.data.stays.length > 0) {
+            setHydratedGroupStays(res.data.data.stays);
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, stayData?._id, stayData?.groupId]);
 
   // Lock body scroll when modal is open so background page doesn't shift
   useEffect(() => {
@@ -69,10 +116,28 @@ export default function GuestRegistrationCardModal({
 
   if (!isOpen) return null;
 
+  // Merge incoming stayData with hydratedStay fallback so no field is ever missing
+  const effectiveStay = hydratedStay
+    ? {
+        ...stayData,
+        ...hydratedStay,
+        room: (typeof hydratedStay.room === 'object' && hydratedStay.room?.roomNumber) ? hydratedStay.room : stayData?.room,
+        hostel: (typeof hydratedStay.hostel === 'object' && hydratedStay.hostel?.name) ? hydratedStay.hostel : stayData?.hostel,
+        guest: (typeof hydratedStay.guest === 'object' && hydratedStay.guest?.fullName) ? hydratedStay.guest : stayData?.guest,
+        coGuests: Array.isArray(hydratedStay.coGuests) && hydratedStay.coGuests.length > 0 ? hydratedStay.coGuests : stayData?.coGuests
+      }
+    : stayData;
+
+  const effectiveRoomData = (roomData?.roomNumber ? roomData : null)
+    || (typeof effectiveStay?.room === 'object' ? effectiveStay.room : null)
+    || roomData;
+
   // Resolve Group Stays if this is a Multi-Room Group Booking
-  const resolvedGroupStays = Array.isArray(groupStays) && groupStays.length > 0
-    ? groupStays
-    : (Array.isArray(stayData?.groupStays) ? stayData.groupStays : []);
+  const resolvedGroupStays = hydratedGroupStays.length > 0
+    ? hydratedGroupStays
+    : (Array.isArray(groupStays) && groupStays.length > 0
+        ? groupStays
+        : (Array.isArray(effectiveStay?.groupStays) ? effectiveStay.groupStays : []));
   const isGroupGrc = resolvedGroupStays.length > 1;
 
   // Extract ALL registered guests (Primary + Co-guests + Group Room Occupants, deduplicated)
@@ -102,6 +167,11 @@ export default function GuestRegistrationCardModal({
         idProofImageBack: prev.idProofImageBack || gObj.idProofImageBack,
         localFrontDataUrl: prev.localFrontDataUrl || gObj.localFrontDataUrl,
         localBackDataUrl: prev.localBackDataUrl || gObj.localBackDataUrl,
+        address: prev.address || gObj.address,
+        mobileNumber: prev.mobileNumber || gObj.mobileNumber,
+        gender: prev.gender || gObj.gender,
+        dateOfBirth: prev.dateOfBirth || gObj.dateOfBirth,
+        idProofNumber: prev.idProofNumber || gObj.idProofNumber,
         _dedupeKey: key
       };
     }
@@ -118,13 +188,13 @@ export default function GuestRegistrationCardModal({
         st.coGuests.forEach((cg) => pushUniqueGuest(cg, rLbl));
       }
     });
-  } else if (stayData?.guests) {
-    stayData.guests.forEach((g) => pushUniqueGuest(g));
-  } else if (stayData?.guest) {
-    const rLbl = roomData?.roomNumber || stayData?.room?.roomNumber ? `Rm ${roomData?.roomNumber || stayData?.room?.roomNumber}` : '';
-    pushUniqueGuest(stayData.guest, rLbl);
-    if (Array.isArray(stayData.coGuests)) {
-      stayData.coGuests.forEach((cg) => pushUniqueGuest(cg, rLbl));
+  } else if (effectiveStay?.guests) {
+    effectiveStay.guests.forEach((g) => pushUniqueGuest(g));
+  } else if (effectiveStay?.guest && typeof effectiveStay.guest === 'object') {
+    const rLbl = effectiveRoomData?.roomNumber || effectiveStay?.room?.roomNumber ? `Rm ${effectiveRoomData?.roomNumber || effectiveStay?.room?.roomNumber}` : '';
+    pushUniqueGuest(effectiveStay.guest, rLbl);
+    if (Array.isArray(effectiveStay.coGuests)) {
+      effectiveStay.coGuests.forEach((cg) => pushUniqueGuest(cg, rLbl));
     }
   }
 
@@ -139,41 +209,54 @@ export default function GuestRegistrationCardModal({
 
   // Room & Group metadata
   const groupRoomNumbers = isGroupGrc
-    ? Array.from(new Set(resolvedGroupStays.map((s) => s?.room?.roomNumber).filter(Boolean))).join(', ')
+    ? Array.from(new Set(resolvedGroupStays.map((s) => s?.room?.roomNumber || s?.roomNumber).filter(Boolean))).join(', ')
     : '';
-  const displayRoomNumber = groupRoomNumbers || roomData?.roomNumber || stayData?.room?.roomNumber || '—';
+  const displayRoomNumber =
+    groupRoomNumbers ||
+    effectiveRoomData?.roomNumber ||
+    effectiveStay?.room?.roomNumber ||
+    effectiveStay?.roomNumber ||
+    resolvedGroupStays[0]?.room?.roomNumber ||
+    '—';
   const groupRoomTypes = isGroupGrc
-    ? Array.from(new Set(resolvedGroupStays.map((s) => s?.room?.roomType).filter(Boolean))).join(' / ')
+    ? Array.from(new Set(resolvedGroupStays.map((s) => s?.room?.roomType || s?.roomType).filter(Boolean))).join(' / ')
     : '';
-  const displayRoomType = groupRoomTypes || roomData?.roomType || stayData?.room?.roomType || 'Standard';
+  const displayRoomType =
+    groupRoomTypes ||
+    effectiveRoomData?.roomType ||
+    effectiveStay?.room?.roomType ||
+    effectiveStay?.roomType ||
+    resolvedGroupStays[0]?.room?.roomType ||
+    'Standard';
   const displayOccupants = isGroupGrc
     ? Math.max(displayGuests.length, resolvedGroupStays.reduce((sum, s) => sum + (Number(s?.occupants) || 1), 0))
-    : (Number(stayData?.occupants) || displayGuests.length || 1);
-  const groupDisplayName = stayData?.groupName || resolvedGroupStays[0]?.groupName || '';
-  const groupDisplayType = stayData?.groupType || resolvedGroupStays[0]?.groupType || '';
+    : (Number(effectiveStay?.occupants) || displayGuests.length || 1);
+  const groupDisplayName = effectiveStay?.groupName || resolvedGroupStays[0]?.groupName || '';
+  const groupDisplayType = effectiveStay?.groupType || resolvedGroupStays[0]?.groupType || '';
 
   // Format Dates
   const now = new Date();
   const formattedGeneratedAt = format(now, 'dd MMM yyyy, hh:mm a');
 
-  const checkInDateObj = stayData?.checkInDate ? new Date(stayData.checkInDate) : now;
+  const rawCheckIn = effectiveStay?.checkInDate ? new Date(effectiveStay.checkInDate) : now;
+  const checkInDateObj = !Number.isNaN(rawCheckIn.getTime()) ? rawCheckIn : now;
   const formattedCheckIn = format(checkInDateObj, 'dd MMM yyyy, hh:mm a');
 
   let checkOutDateObj;
-  if (stayData?.actualCheckOutDate) {
-    checkOutDateObj = new Date(stayData.actualCheckOutDate);
-  } else if (stayData?.expectedCheckOutDate) {
-    checkOutDateObj = new Date(stayData.expectedCheckOutDate);
+  if (effectiveStay?.actualCheckOutDate && !Number.isNaN(new Date(effectiveStay.actualCheckOutDate).getTime())) {
+    checkOutDateObj = new Date(effectiveStay.actualCheckOutDate);
+  } else if (effectiveStay?.expectedCheckOutDate && !Number.isNaN(new Date(effectiveStay.expectedCheckOutDate).getTime())) {
+    checkOutDateObj = new Date(effectiveStay.expectedCheckOutDate);
   } else {
     checkOutDateObj = new Date(checkInDateObj);
-    checkOutDateObj.setDate(checkOutDateObj.getDate() + (Number(stayData?.durationDays) || 1));
-    checkOutDateObj.setHours(checkOutDateObj.getHours() + (Number(stayData?.durationHours) || 0));
+    checkOutDateObj.setDate(checkOutDateObj.getDate() + (Number(effectiveStay?.durationDays) || 1));
+    checkOutDateObj.setHours(checkOutDateObj.getHours() + (Number(effectiveStay?.durationHours) || 0));
   }
   const formattedCheckOut = format(checkOutDateObj, 'dd MMM yyyy, hh:mm a');
 
   const computedDurationLabel = (() => {
-    if (stayData?.durationDays !== undefined) {
-      return `${Number(stayData.durationDays) || 0}D ${Number(stayData.durationHours) || 0}H`;
+    if (effectiveStay?.durationDays !== undefined) {
+      return `${Number(effectiveStay.durationDays) || 0}D ${Number(effectiveStay.durationHours) || 0}H`;
     }
     const diffHrs = Math.max(1, Math.round((checkOutDateObj.getTime() - checkInDateObj.getTime()) / 3600000));
     if (diffHrs >= 20 && diffHrs <= 24) return '1D 0H';
@@ -183,10 +266,10 @@ export default function GuestRegistrationCardModal({
   })();
 
   // Format Stay ID / GR Number
-  const grNumber = stayData?.groupId
-    ? `GR-${stayData.groupId.slice(-6).toUpperCase()}`
-    : stayData?._id
-      ? `GR-${stayData._id.slice(-6).toUpperCase()}`
+  const grNumber = effectiveStay?.groupId
+    ? `GR-${effectiveStay.groupId.slice(-6).toUpperCase()}`
+    : effectiveStay?._id
+      ? `GR-${effectiveStay._id.slice(-6).toUpperCase()}`
       : `GR-${now.getTime().toString().slice(-6)}`;
 
   // Age calculation helper
@@ -203,10 +286,10 @@ export default function GuestRegistrationCardModal({
   };
 
   // Property info fallback
-  const hotelName = hotelData?.name || roomData?.hostel?.name || stayData?.hostel?.name || 'HOTEL & RESIDENCY';
-  const hotelAddress = hotelData?.address || roomData?.hostel?.address || stayData?.hostel?.address || 'Main Road, City Center';
-  const hotelContact = hotelData?.contactNumber || roomData?.hostel?.contactNumber || stayData?.hostel?.contactNumber || '+91 98765 43210';
-  const hotelEmail = hotelData?.email || roomData?.hostel?.email || stayData?.hostel?.email || '';
+  const hotelName = hotelData?.name || effectiveRoomData?.hostel?.name || effectiveStay?.hostel?.name || 'HOTEL & RESIDENCY';
+  const hotelAddress = hotelData?.address || effectiveRoomData?.hostel?.address || effectiveStay?.hostel?.address || 'Main Road, City Center';
+  const hotelContact = hotelData?.contactNumber || effectiveRoomData?.hostel?.contactNumber || effectiveStay?.hostel?.contactNumber || '+91 98765 43210';
+  const hotelEmail = hotelData?.email || effectiveRoomData?.hostel?.email || effectiveStay?.hostel?.email || '';
 
   const getWhatsAppWelcomeUrl = () => {
     const rawPhone = primaryGuest.mobileNumber ? primaryGuest.mobileNumber.replace(/\D/g, '') : '';

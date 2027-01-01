@@ -116,6 +116,8 @@ async function getEligibleHotelContext(hostelId) {
 
 async function getPublishedWebsiteUrl(hostelId) {
   try {
+    const hostel = await Hostel.findById(hostelId).select('isActive websiteEnabled').lean();
+    if (!hostel || !hostel.isActive || !hostel.websiteEnabled) return '';
     const site = await HotelWebsite.findOne({ hostel: hostelId, isPublished: true }).select('slug customDomain').lean();
     if (!site) return '';
     return site.customDomain ? `https://${site.customDomain}` : `https://nxhotel.nexisparkx.com/site/${site.slug}`;

@@ -140,14 +140,21 @@ export default function HotelWebsite({ customDomainHost = '' }) {
     }
 
     let mounted = true;
+    const phoneParam = String(searchParams.get('phone') || '').replace(/\D/g, '').slice(-10);
+    if (phoneParam.length < 10) {
+      setVoucherBooking(null);
+      setVoucherError('');
+      setVoucherLoading(false);
+      return;
+    }
+
     const fetchVoucher = async () => {
       setVoucherLoading(true);
       setVoucherError('');
       try {
-        const phoneParam = searchParams.get('phone') || '';
         const res = await axios.get(
           `${API}/api/public/site/${slug}/booking/${encodeURIComponent(reservationNumberParam)}`,
-          { params: phoneParam ? { phone: phoneParam } : undefined }
+          { params: { phone: phoneParam } }
         );
         if (!mounted) return;
         setVoucherBooking(res.data?.data?.reservation || null);
@@ -196,7 +203,9 @@ export default function HotelWebsite({ customDomainHost = '' }) {
     (reservation) => {
       if (!reservation?.reservationNumber) return;
       setVoucherBooking(reservation);
-      navigateSite(`booking/${reservation.reservationNumber}`, { reservation });
+      const phone = String(reservation.guestPhone || '').replace(/\D/g, '').slice(-10);
+      const qs = phone ? `?phone=${encodeURIComponent(phone)}` : '';
+      navigateSite(`booking/${reservation.reservationNumber}${qs}`, { reservation });
     },
     [navigateSite]
   );
@@ -299,6 +308,7 @@ export default function HotelWebsite({ customDomainHost = '' }) {
             booking={voucherBooking}
             loading={voucherLoading}
             error={voucherError}
+            initialRef={reservationNumberParam}
             onLookupSubmit={handleLookupSubmit}
             onStartBooking={handleStartBooking}
           />
